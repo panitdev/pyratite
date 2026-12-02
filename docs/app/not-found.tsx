@@ -1,10 +1,12 @@
 import { HomeLayout } from "fumadocs-ui/layouts/home"
 import Link from "next/link"
 
+import { Provider } from "@/components/provider"
 import { baseOptions } from "@/lib/layout.shared"
 
 export default function NotFound() {
   return (
+    <Provider lang="en">
     <HomeLayout {...baseOptions()}>
       <main className="flex flex-1 flex-col items-center justify-center gap-3 px-4 text-center">
         <h1 className="text-2xl font-semibold">Page not found</h1>
@@ -16,5 +18,6 @@ export default function NotFound() {
         </Link>
       </main>
     </HomeLayout>
+    </Provider>
   )
 }
