@@ -6,6 +6,17 @@ description: Version history, per-release changes, and migration notes.
 
 ## Unreleased
 
+### Watershed schema (feature branch)
+
+- Migration 22 introduces directories, domain ownership, directory roles, and
+  addresses, moving existing usernames into held active addresses without
+  changing identity IDs. The default directory is
+  `00000000-0000-0000-0000-000000000001` (open, self-service, slug policy, no
+  domain); the existing reserved names are address rows. This schema stage
+  requires the dependent engine and API changes before deployment. See
+  [Watershed schema](/features/identity-management#watershed-schema-migration-22)
+  for invariants, migration tests, and rollback limits.
+
 ### OAuth 2.1 / OIDC authorization server
 
 Surge can now issue audience-scoped OAuth tokens. Enable the authorization server by setting `SURGE_OAUTH_ISSUER`. See [OAuth Authorization Server](/features/oauth-authorization-server).

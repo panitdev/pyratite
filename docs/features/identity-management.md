@@ -6,6 +6,57 @@ description: User identity model, profile management, account states, and userna
 
 Surge maintains a user identity store with profile fields, account state (active/disabled), and username validation rules.
 
+## Watershed schema (migration 22)
+
+On `feat/watershed`, migration `00000000000022_directories` introduces
+`surge.directory`, `surge.domain`, `surge.directory_role`, and `surge.address`.
+It seeds the default directory with the stable UUID
+**`00000000-0000-0000-0000-000000000001`**. Other services use this UUID when
+backfilling existing users' directory ownership. It is deployment-neutral:
+`kind=open`, `signup_policy=self_service`, `name_policy=slug`, and no domain.
+The migration does not read `SURGE_REGISTRATION` or any other environment setting.
+
+Every existing identity keeps its UUID, profile, state, credentials, sessions,
+and links. Its new `directory_id` points to the default directory, and its
+username moves from `identity.username` to an active address row it holds.
+`address.local_part` remains case-insensitive, unique within its directory;
+`address.identity_id` is unique, so an identity can hold at most one address.
+An address holder and a directory role must belong to the same directory as
+the row. The existing 25 reserved names become unheld reserved address rows
+in the default directory. A legacy username colliding with one of those names
+causes an atomic migration failure; resolve it before cutover.
+
+`surge.name_policy` has `slug` and `dotted` values, with `slug` as the default.
+Directory kinds are `open` and `managed`; signup policies are `self_service`,
+`invite_only`, and `admin_only`. A domain is owned by exactly one directory,
+with at most one domain per directory. `primary_domain`, when set, must refer
+to that directory's domain. A null `verified_at` records an unverified domain;
+verification and routing checks belong to the domain service.
+
+Retiring an address clears its holder and preserves its row, UUID, and name
+reservation. Direct identity deletion is refused while it holds an address;
+callers must retire and unbind it first. This migration does not implement
+name reuse or the directory admin API.
+
+The default directory deliberately needs no domain for the planned bare-name
+sign-in path. Migration 22 is the schema stage of a coordinated breaking
+release: the existing engine still queries `identity.username` until the
+dependent directory-aware engine and identifier-flow tasks land. Do not deploy
+this schema stage with the old engine. The API examples below describe that
+existing engine until those tasks update them.
+
+`down.sql` restores every held address to `identity.username` and removes the
+new tables and enum. Rollback fails atomically if an identity has no held
+address or if usernames in different directories collide globally. It never
+renames or discards identities to force a rollback.
+
+To exercise the migration on isolated scratch databases:
+
+```sh
+DATABASE_URL=postgres://localhost/postgres \
+  cargo test -p surge-engine --test directories_migration -- --ignored
+```
+
 ## Identity model
 
 Each user in Surge is represented by an identity record:

@@ -89,7 +89,8 @@ fn exercise(url: &str) {
     migrate_to(&mut conn, BEFORE);
     assert!(insert_client(&mut conn, CLIENT, "platform", false));
 
-    conn.run_pending_migrations(MIGRATIONS).unwrap();
+    // Keep this test's two-step rollback anchored before Watershed migration 22.
+    migrate_to(&mut conn, "00000000000021");
     assert_eq!(source(&mut conn), "registrar");
     // A well-formed registrar client is accepted, so the refusals below are
     // the constraints at work and not a malformed insert.

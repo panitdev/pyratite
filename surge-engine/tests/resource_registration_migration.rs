@@ -98,13 +98,13 @@ fn bound(conn: &mut PgConnection, sql: &str) -> HashMap<String, Uuid> {
         .collect()
 }
 
-fn migrate_to_legacy(conn: &mut PgConnection) {
+fn migrate_to(conn: &mut PgConnection, last: &str) {
     loop {
         let pending = conn.pending_migrations(MIGRATIONS).unwrap();
         let next = pending.first().expect("legacy migration missing");
         let version = next.name().version().to_string();
         conn.run_migration(next).unwrap();
-        if version == LAST_LEGACY {
+        if version == last {
             return;
         }
     }
@@ -236,9 +236,10 @@ async fn legacy_resources_become_registrations_with_bound_grants() {
 
 async fn exercise(url: String) {
     let mut conn = PgConnection::establish(&url).unwrap();
-    migrate_to_legacy(&mut conn);
+    migrate_to(&mut conn, LAST_LEGACY);
     seed_legacy(&mut conn);
-    conn.run_pending_migrations(MIGRATIONS).unwrap();
+    // This test exercises the pre-Watershed engine and rolls back from 21.
+    migrate_to(&mut conn, "00000000000021");
 
     let owner: Uuid = OWNER.parse().unwrap();
     let creator: Uuid = CREATOR.parse().unwrap();
@@ -468,5 +469,5 @@ async fn exercise(url: String) {
         ),
         0
     );
-    conn.run_pending_migrations(MIGRATIONS).unwrap();
+    migrate_to(&mut conn, "00000000000021");
 }
