@@ -1,0 +1,13 @@
+{
+  "name": "@panit/surge-auth-react",
+  "version": "0.1.0",
+  "license": "MIT",
+  "exports": { ".": "./src/index.ts", "./controller": "./src/controller.ts" },
+  "imports": {
+    "@panit/surge-client": "jsr:@panit/surge-client@^0.3.0",
+    "react": "npm:react@^19.0.0",
+    "react/jsx-runtime": "npm:react@^19.0.0/jsx-runtime"
+  },
+  "compilerOptions": { "jsx": "react-jsx", "jsxImportSource": "react" },
+  "publish": { "include": ["src/**/*.ts", "src/**/*.tsx", "README.md", "LICENSE", "package.json"] }
+}

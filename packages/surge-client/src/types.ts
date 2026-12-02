@@ -144,6 +144,11 @@ export interface IdentifySubmit {
 }
 
 export interface IdentifyResult {
+  /**
+   * `password` is the currently supported step. `sso_redirect` is reserved for
+   * future directory-specific external SSO (OIDC/SAML); its redirect contract
+   * is not yet defined. Surge's Auth UI redirect mode uses loginUrl() independently.
+   */
   next: "password" | "sso_redirect";
   identifier_display: string;
 }
