@@ -22,6 +22,7 @@ Here is the complete reference:
 | `SURGE_AUTH_UI_ORIGIN` | `https://auth.panit.dev` | Origin for the auth UI redirect |
 | `SURGE_SESSION_TTL_HOURS` | `72` | Session time-to-live in hours |
 | `SURGE_REGISTRATION` | `open` | Registration mode (`open`, `invite`, `closed`) |
+| `SURGE_BARE_IDENTIFIER_DIRECTORY` | Unset (disabled) | Directory UUID used for bare names by the identifier resolver; email identifiers require a verified domain |
 | `SURGE_SESSION_CORS_ORIGINS` | empty | Comma-separated origins for credentialed CORS |
 | `SURGE_MULTI_ACCOUNT` | `false` | Issue browser account memberships on sign-in. Enable after browser consumers support the new cookie. |
 | `SURGE_ALLOW_SERVED_INLINE` | `false` | Allow inline flow-init on served deployments |

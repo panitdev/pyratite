@@ -17,6 +17,8 @@ pub use login_completion::{CompletedLogin, PassphraseProof, PasswordProof, Verif
 mod domain;
 pub use domain::Domain;
 mod identity;
+mod identifier;
+pub use identifier::ResolvedIdentifier;
 mod link;
 mod models;
 mod service;

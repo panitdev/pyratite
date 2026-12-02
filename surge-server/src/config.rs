@@ -13,6 +13,8 @@ pub struct ServerConfig {
     pub browser_public_origin: Option<String>,
     pub session_ttl_hours: u64,
     pub registration: RegistrationMode,
+    /// Explicit directory for bare sign-in names. Unset disables bare names.
+    pub bare_identifier_directory: Option<uuid::Uuid>,
     /// Soft, server-wide factor-enrollment recommendation (`SURGE_FACTOR_POLICY`).
     /// Never blocks login/registration; surfaced to the frontend so it can
     /// prompt for enrollment.
@@ -151,6 +153,11 @@ impl ServerConfig {
             browser_public_origin: std::env::var("SURGE_BROWSER_PUBLIC_ORIGIN").ok(),
             session_ttl_hours,
             registration,
+            bare_identifier_directory: parse_bare_identifier_directory(
+                std::env::var("SURGE_BARE_IDENTIFIER_DIRECTORY")
+                    .ok()
+                    .as_deref(),
+            )?,
             factor_policy,
             session_cors_origins,
             allow_served_inline,
@@ -293,5 +300,33 @@ mod tests {
             validate_issuer("http://127.0.0.1:8080", "127.0.0.1:8080").unwrap(),
             "http://127.0.0.1:8080"
         );
+    }
+}
+
+fn parse_bare_identifier_directory(value: Option<&str>) -> anyhow::Result<Option<uuid::Uuid>> {
+    value
+        .map(|value| {
+            value.parse().map_err(|e| {
+                anyhow::anyhow!("SURGE_BARE_IDENTIFIER_DIRECTORY must be a directory UUID: {e}")
+            })
+        })
+        .transpose()
+}
+
+#[cfg(test)]
+mod identifier_config_tests {
+    use super::parse_bare_identifier_directory;
+
+    #[test]
+    fn bare_names_require_an_explicit_directory() {
+        assert_eq!(parse_bare_identifier_directory(None).unwrap(), None);
+        let id = uuid::Uuid::now_v7();
+        assert_eq!(
+            parse_bare_identifier_directory(Some(&id.to_string())).unwrap(),
+            Some(id)
+        );
+        for invalid in ["", "default", "not-a-uuid"] {
+            assert!(parse_bare_identifier_directory(Some(invalid)).is_err());
+        }
     }
 }

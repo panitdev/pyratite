@@ -1,0 +1,150 @@
+use diesel::{
+    QueryableByName,
+    sql_types::{Nullable, Text, Uuid as SqlUuid},
+};
+use diesel_async::RunQueryDsl;
+use tokio::time::{Duration, Instant, sleep_until};
+use uuid::Uuid;
+
+use crate::domain::normalize_domain;
+use crate::{AuthError, Engine, IdentityId, Username};
+
+/// Private authentication target, never a public identify response. Deliberately
+/// not serializable: the browser must get the same next step for Some and None.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ResolvedIdentifier {
+    pub directory_id: Uuid,
+    pub username: Username,
+    pub identity_id: IdentityId,
+}
+
+#[derive(QueryableByName)]
+struct TargetRow {
+    #[diesel(sql_type = SqlUuid)]
+    directory_id: Uuid,
+    #[diesel(sql_type = Text)]
+    local_part: String,
+    #[diesel(sql_type = SqlUuid)]
+    identity_id: Uuid,
+}
+
+// One query shape for every input, including malformed and disabled bare names.
+// Do not first query the domain and then conditionally query the identity: that
+// would expose verified-domain existence through a different DB round-trip count.
+const RESOLVE: &str = "
+WITH target_directory AS (
+    SELECT id FROM surge.directory WHERE id = $1 AND $2::text IS NULL
+    UNION ALL
+    SELECT directory_id FROM surge.domain
+        WHERE name = $2 AND verified_at IS NOT NULL
+)
+SELECT a.directory_id, a.local_part::text, a.identity_id
+FROM surge.address a JOIN target_directory d ON d.id = a.directory_id
+WHERE a.local_part = $3 AND a.state = 'active' AND a.identity_id IS NOT NULL
+LIMIT 1";
+
+// Conceal ordinary hit/miss timing at the engine boundary. This is a minimum,
+// not a timeout: database errors still propagate, and unusually slow queries can
+// exceed it. Public credential endpoints must retain their dummy-proof work and
+// rate limits, and must never expose the internal target or its presence.
+const RESOLUTION_FLOOR: Duration = Duration::from_millis(20);
+
+impl Engine {
+    /// Resolve a sign-in identifier to a held, active address. Unknown domains,
+    /// unverified claims, unknown names, malformed input and unheld addresses all
+    /// return Ok(None). The Option is for trusted authentication code only.
+    ///
+    /// `bare_directory` is deployment policy (the server's
+    /// SURGE_BARE_IDENTIFIER_DIRECTORY). None disables bare names, even on a
+    /// single-directory installation. Embedded callers pass their policy
+    /// explicitly; the engine never reads process-global environment variables.
+    pub async fn resolve_identifier(
+        &self,
+        input: &str,
+        bare_directory: Option<Uuid>,
+    ) -> Result<Option<ResolvedIdentifier>, AuthError> {
+        let deadline = Instant::now() + RESOLUTION_FLOOR;
+        let (directory, domain, local) = normalize_identifier(input, bare_directory);
+        let result = async {
+            use diesel::OptionalExtension;
+            let row = diesel::sql_query(RESOLVE)
+                .bind::<Nullable<SqlUuid>, _>(directory)
+                .bind::<Nullable<Text>, _>(domain)
+                .bind::<Text, _>(local)
+                .get_result::<TargetRow>(&mut self.conn().await?)
+                .await
+                .optional()?;
+            row.map(|row| {
+                Ok(ResolvedIdentifier {
+                    directory_id: row.directory_id,
+                    username: Username::new(&row.local_part).map_err(|e| {
+                        AuthError::Internal(anyhow::anyhow!("stored username invalid: {e}"))
+                    })?,
+                    identity_id: IdentityId::from_uuid(row.identity_id),
+                })
+            })
+            .transpose()
+        }
+        .await;
+        sleep_until(deadline).await;
+        result
+    }
+}
+
+fn normalize_identifier(
+    input: &str,
+    bare_directory: Option<Uuid>,
+) -> (Option<Uuid>, Option<String>, String) {
+    // Limit input work as well as DB key size; no trim, plus stripping or dot
+    // removal. An invalid input performs the same query with a non-matching key.
+    if input.len() > 1024 {
+        return (None, None, String::new());
+    }
+    match input.split_once('@') {
+        Some((local, domain)) if !local.is_empty() && !domain.contains('@') => {
+            match normalize_domain(domain) {
+                Ok(domain) => (None, Some(domain), local.to_ascii_lowercase()),
+                Err(_) => (None, None, String::new()),
+            }
+        }
+        Some(_) => (None, None, String::new()),
+        None => (bare_directory, None, input.to_ascii_lowercase()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalization_does_not_create_local_part_aliases() {
+        let directory = Some(Uuid::now_v7());
+        assert_eq!(
+            normalize_identifier("Alice", directory),
+            (directory, None, "alice".into())
+        );
+        assert_eq!(
+            normalize_identifier("Alice", None),
+            (None, None, "alice".into())
+        );
+        assert_eq!(
+            normalize_identifier("A+B@BÜCHER.test", directory),
+            (None, Some("xn--bcher-kva.test".into()), "a+b".into())
+        );
+        assert_eq!(
+            normalize_identifier("Jane.Doe@EXAMPLE.test", None),
+            (None, Some("example.test".into()), "jane.doe".into())
+        );
+        for bad in [
+            "@example.test",
+            "alice@",
+            "alice@@example.test",
+            "alice@https://example.test",
+        ] {
+            assert_eq!(
+                normalize_identifier(bad, directory),
+                (None, None, String::new())
+            );
+        }
+    }
+}

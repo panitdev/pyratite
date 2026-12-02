@@ -27,6 +27,7 @@ Most configuration is read from environment variables:
 | `SURGE_AUTH_UI_ORIGIN` | `https://auth.panit.dev` | Origin URL for the auth UI (used in redirect mode) |
 | `SURGE_SESSION_TTL_HOURS` | `72` | Session lifetime in hours |
 | `SURGE_REGISTRATION` | `open` | Registration mode: `open`, `invite`, or `closed` |
+| `SURGE_BARE_IDENTIFIER_DIRECTORY` | Unset (disabled) | Directory UUID used for bare names by the identifier resolver; email identifiers require a verified domain |
 | `SURGE_SESSION_CORS_ORIGINS` | (empty) | Comma-separated origins for CORS session-management zone |
 | `SURGE_ALLOW_SERVED_INLINE` | `false` | Allow inline flow-init responses on served deployments |
 | `SURGE_OAUTH_ISSUER` | (unset) | This server's public origin (bare origin, no path; trailing slash dropped); setting it enables the native OAuth 2.1 / OIDC authorization server |

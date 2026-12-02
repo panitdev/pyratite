@@ -27,3 +27,28 @@ to the managed-directory phase.
 Mail services must require a non-null `verified_at` and a matching `directory_id`
 when binding a domain, and recheck periodically. A stored claim alone does not
 prove control.
+
+## Identifier resolution (engine)
+
+`Engine::resolve_identifier(input, bare_directory)` returns an internal target
+containing `directory_id`, `username` and `identity_id`, or `None` for any
+unresolved input. Lowercasing and IDN-to-punycode conversion match domain
+attachment. Dots remain significant, and plus tags are never removed. Only
+active addresses held by an identity can resolve. Reserved, role and retired
+addresses cannot sign in. Domain verification is checked on each call.
+
+Pass the parsed `ServerConfig::bare_identifier_directory` in the standalone
+server, or an explicit directory UUID in an embedded deployment. The server
+reads `SURGE_BARE_IDENTIFIER_DIRECTORY`; leaving it unset disables bare-name
+resolution. No seeded UUID or single-directory fallback is assumed. An invalid
+configured UUID fails startup. This policy is consumed by the new identifier
+entry points; the legacy username endpoints are replaced in the following flow
+and service API tasks.
+
+Every attempt uses one database query, including malformed identifiers, and
+waits until at least 20 ms after entry before returning. Slow database work can
+exceed this floor; it is not a constant-time guarantee under load. The internal
+target deliberately has no serialization implementation. Public identify
+handlers must return the same next-step response for resolved and unresolved
+inputs, retain rate limits, and use dummy credential verification when there
+is no identity. They must not return the target or its presence to the browser.

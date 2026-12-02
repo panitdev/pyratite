@@ -413,3 +413,228 @@ async fn existing_password_login_and_sessions_use_the_address() {
         name
     );
 }
+
+#[tokio::test]
+#[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
+async fn identifiers_route_only_verified_domains_and_explicit_bare_directories() {
+    let mut db = Database::new().await;
+    let open = db.engine.single_directory_id().await.unwrap();
+    let managed = db.directory("managed", "dotted");
+    let pending = db.directory("managed", "slug");
+    let name = Username::new("alice").unwrap();
+    let public = db
+        .engine
+        .create_identity(open, &name, "Public Alice")
+        .await
+        .unwrap();
+    let employee = db
+        .engine
+        .create_identity(managed, &name, "Employee Alice")
+        .await
+        .unwrap();
+    db.engine
+        .create_identity(pending, &name, "Pending Alice")
+        .await
+        .unwrap();
+    db.engine
+        .attach_domain(open, "public.test", true)
+        .await
+        .unwrap();
+    db.engine
+        .attach_domain(managed, "BÜCHER.test", true)
+        .await
+        .unwrap();
+    db.engine
+        .attach_domain(pending, "pending.test", false)
+        .await
+        .unwrap();
+    for (input, bare, expected) in [
+        ("ALICE", Some(open), &public),
+        ("Alice", Some(managed), &employee),
+        ("ALICE@PUBLIC.TEST", None, &public),
+        ("alice@bücher.test", Some(open), &employee),
+        ("ALICE@XN--BCHER-KVA.TEST", None, &employee),
+    ] {
+        let start = tokio::time::Instant::now();
+        let resolved = db
+            .engine
+            .resolve_identifier(input, bare)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(resolved.directory_id, expected.directory_id);
+        assert_eq!(resolved.username, expected.username);
+        assert_eq!(resolved.identity_id, expected.id);
+        assert!(start.elapsed() >= std::time::Duration::from_millis(20));
+    }
+    // Every unresolved input gets the same neutral result, not a domain- or
+    // reservation-specific error. Bare names are off even with one directory.
+    for input in [
+        "alice",
+        "alice@unknown.test",
+        "alice@pending.test",
+        "unknown@public.test",
+        "admin@public.test",
+        "alice+tag@public.test",
+        " alice@public.test",
+        "alice@public.test ",
+        "alice@public.test.",
+        "alice@@public.test",
+        "",
+        "@public.test",
+    ] {
+        let start = tokio::time::Instant::now();
+        assert_eq!(
+            db.engine.resolve_identifier(input, None).await.unwrap(),
+            None,
+            "{input}"
+        );
+        assert!(
+            start.elapsed() >= std::time::Duration::from_millis(20),
+            "{input}"
+        );
+    }
+    // An explicit but nonexistent bare directory must not fall back to another.
+    assert_eq!(
+        db.engine
+            .resolve_identifier("alice", Some(Uuid::now_v7()))
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        db.engine
+            .resolve_identifier("missing", Some(open))
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        db.engine
+            .resolve_identifier("admin", Some(open))
+            .await
+            .unwrap(),
+        None
+    );
+    db.engine
+        .assert_domain_verified(pending, "pending.test")
+        .await
+        .unwrap();
+    assert!(
+        db.engine
+            .resolve_identifier("alice@pending.test", None)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    db.conn
+        .batch_execute(&format!(
+            "UPDATE surge.domain SET verified_at = NULL WHERE directory_id = '{pending}'"
+        ))
+        .unwrap();
+    assert_eq!(
+        db.engine
+            .resolve_identifier("alice@pending.test", None)
+            .await
+            .unwrap(),
+        None,
+        "a previous verification must not be cached"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
+async fn identifier_resolution_preserves_dots_and_ignores_unheld_and_retired_addresses() {
+    let mut db = Database::new().await;
+    let default = db.engine.single_directory_id().await.unwrap();
+    let managed = db.directory("managed", "dotted");
+    // No implicit bare-name default, including on a fresh single-directory DB.
+    db.engine
+        .create_identity(default, &Username::new("alice").unwrap(), "Alice")
+        .await
+        .unwrap();
+    assert_eq!(
+        db.engine.resolve_identifier("alice", None).await.unwrap(),
+        None
+    );
+    db.engine
+        .attach_domain(managed, "company.test", true)
+        .await
+        .unwrap();
+    let dotted = db
+        .engine
+        .create_identity(managed, &Username::new("jane.doe").unwrap(), "Dotted")
+        .await
+        .unwrap();
+    let plain = db
+        .engine
+        .create_identity(managed, &Username::new("janedoe").unwrap(), "Plain")
+        .await
+        .unwrap();
+    for (raw, id) in [
+        ("JANE.DOE@COMPANY.TEST", dotted.id),
+        ("janedoe@company.test", plain.id),
+    ] {
+        assert_eq!(
+            db.engine
+                .resolve_identifier(raw, None)
+                .await
+                .unwrap()
+                .unwrap()
+                .identity_id,
+            id
+        );
+    }
+    db.conn.batch_execute(&format!(
+        "INSERT INTO surge.address (directory_id, local_part, state) VALUES
+        ('{managed}', 'reserved', 'reserved'), ('{managed}', 'role', 'active'), ('{managed}', 'retired', 'retired')"
+    )).unwrap();
+    for raw in [
+        "reserved@company.test",
+        "role@company.test",
+        "retired@company.test",
+    ] {
+        assert_eq!(db.engine.resolve_identifier(raw, None).await.unwrap(), None);
+    }
+    let old_address = db.retire(&dotted);
+    assert_eq!(
+        db.engine
+            .resolve_identifier("jane.doe@company.test", None)
+            .await
+            .unwrap(),
+        None
+    );
+    let successor = db
+        .engine
+        .reuse_retired_username(managed, &Username::new("jane.doe").unwrap(), "Successor")
+        .await
+        .unwrap();
+    assert_eq!(
+        db.engine
+            .resolve_identifier("jane.doe@company.test", None)
+            .await
+            .unwrap()
+            .unwrap()
+            .identity_id,
+        successor.id
+    );
+    assert_ne!(
+        old_address,
+        address_id(&mut db.conn, successor.id.into_uuid())
+    );
+    // Existing names continue resolving if the creation policy later changes.
+    db.conn
+        .batch_execute(&format!(
+            "UPDATE surge.directory SET name_policy = 'slug' WHERE id = '{managed}'"
+        ))
+        .unwrap();
+    assert_eq!(
+        db.engine
+            .resolve_identifier("jane.doe@company.test", None)
+            .await
+            .unwrap()
+            .unwrap()
+            .identity_id,
+        successor.id
+    );
+}
