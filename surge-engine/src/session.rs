@@ -173,6 +173,7 @@ pub(crate) async fn mint_session_conn(
     method: AuthMethod,
     ttl: Duration,
 ) -> Result<IssuedSession, AuthError> {
+    let claims = identity_claims_conn(conn, identity.id).await?;
     let token = SessionToken::generate();
     let now = Utc::now();
     let expires = now + ttl;
@@ -195,6 +196,7 @@ pub(crate) async fn mint_session_conn(
 
     Ok(IssuedSession::new(
         Session {
+            claims,
             id: sid,
             identity,
             issued_at: now,
@@ -225,10 +227,14 @@ pub(crate) async fn verify_session_conn(
             other => AuthError::Internal(other.into()),
         })?;
 
-    session_from_rows(session_row, identity_row)
+    session_from_rows(conn, session_row, identity_row).await
 }
 
-pub(crate) fn session_from_rows(session_row: SessionRow, identity_row: IdentityRow) -> Result<Session, AuthError> {
+pub(crate) async fn session_from_rows(
+    conn: &mut AsyncPgConnection,
+    session_row: SessionRow,
+    identity_row: IdentityRow,
+) -> Result<Session, AuthError> {
     let ident = row_to_identity(identity_row)?;
 
     if ident.state == IdentityState::Disabled {
@@ -239,11 +245,49 @@ pub(crate) fn session_from_rows(session_row: SessionRow, identity_row: IdentityR
         serde_json::from_value(session_row.authenticated_via.clone())
             .map_err(|e| AuthError::Internal(e.into()))?;
 
+    let claims = identity_claims_conn(conn, ident.id).await?;
     Ok(Session {
+        claims,
         id: SessionId::from_uuid(session_row.id),
         identity: ident,
         issued_at: session_row.issued_at,
         expires_at: session_row.expires_at,
         authenticated_via: method,
+    })
+}
+
+impl Engine {
+    /// Resolve canonical claims from the live directory and its held address row.
+    pub async fn identity_claims(&self, id: IdentityId) -> Result<IdentityClaims, AuthError> {
+        let mut conn = self.conn().await?;
+        identity_claims_conn(&mut conn, id).await
+    }
+}
+
+async fn identity_claims_conn(
+    conn: &mut AsyncPgConnection,
+    id: IdentityId,
+) -> Result<IdentityClaims, AuthError> {
+    use crate::schema::{address, directory};
+    let (directory_id, directory_kind, primary_domain, username, address_id) = identity::table
+        .inner_join(directory::table)
+        .inner_join(address::table)
+        .filter(identity::id.eq(id.into_uuid()))
+        .select((
+            directory::id,
+            directory::kind,
+            directory::primary_domain,
+            address::local_part,
+            address::id,
+        ))
+        .first::<(uuid::Uuid, String, Option<String>, String, uuid::Uuid)>(conn)
+        .await?;
+    let address = primary_domain.map(|domain| format!("{username}@{domain}"));
+    Ok(IdentityClaims {
+        directory_id,
+        directory_kind,
+        username,
+        address,
+        address_id,
     })
 }

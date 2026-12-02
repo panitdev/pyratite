@@ -77,6 +77,15 @@ pub struct ResourceServerConfig {
 /// The claims a verified access token carries.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ResourceClaims {
+    /// Absent on access tokens issued before the directory cutover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory_id: Option<uuid::Uuid>,
+    /// Stable Surge address row UUID, even when the directory has no domain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address_id: Option<uuid::Uuid>,
+    /// Canonical address. Absent when there is no primary domain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     pub iss: String,
     /// The Surge identity UUID.
     pub sub: String,
@@ -554,6 +563,9 @@ mod tests {
 
     fn claims(scope: &str) -> ResourceClaims {
         ResourceClaims {
+            directory_id: None,
+            address_id: None,
+            email: None,
             iss: "https://auth.example".into(),
             sub: "00000000-0000-0000-0000-000000000001".into(),
             aud: "https://rs.example/mcp".into(),

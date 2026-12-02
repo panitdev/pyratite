@@ -89,7 +89,7 @@ impl Engine {
             .await
             .optional()?
             .ok_or(AuthError::InvalidToken)?;
-        Ok((id, crate::session::session_from_rows(session, identity)?))
+        Ok((id, crate::session::session_from_rows(&mut conn, session, identity).await?))
     }
 
     pub async fn list_browser_accounts(

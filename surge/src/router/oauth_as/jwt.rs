@@ -22,6 +22,13 @@ const ACCESS_TOKEN_TYPE: &str = "at+jwt";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct AccessClaims {
+    // Pre-cutover access tokens remain valid until expiry without these claims.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     pub iss: String,
     /// The identity UUID.
     pub sub: String,
@@ -63,6 +70,7 @@ pub(crate) struct MintedAccessToken {
 }
 
 pub(crate) struct AccessTokenSpec<'a> {
+    pub identity_claims: &'a surge_engine::IdentityClaims,
     pub issuer: &'a str,
     pub subject: &'a str,
     pub audience: &'a str,
@@ -85,6 +93,9 @@ pub(crate) fn sign_access_token(
     let ttl = spec.ttl.as_secs() as i64;
 
     let claims = AccessClaims {
+        directory_id: Some(spec.identity_claims.directory_id),
+        address_id: Some(spec.identity_claims.address_id),
+        email: spec.identity_claims.address.clone(),
         iss: spec.issuer.to_string(),
         sub: spec.subject.to_string(),
         aud: spec.audience.to_string(),

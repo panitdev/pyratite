@@ -65,6 +65,13 @@ impl TestProvider {
             now,
             now + chrono::Duration::hours(24),
             AuthMethod::Password,
+            surge_engine::IdentityClaims {
+                directory_id: uuid::Uuid::nil(),
+                directory_kind: "open".into(),
+                username: self.identity.read().unwrap().username.as_str().into(),
+                address: None,
+                address_id: TEST_IDENTITY_ID,
+            },
         )
     }
 

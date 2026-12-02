@@ -63,6 +63,15 @@ pub async fn harness_mode(
     let database_url = std::env::var("DATABASE_URL")
         .expect("DATABASE_URL must be set to run the OAuth authorization-server tests");
 
+    harness_at(database_url, multi_account, tune).await
+}
+
+/// An explicit disposable database, for tests that add directories.
+pub async fn harness_at(
+    database_url: String,
+    multi_account: bool,
+    tune: impl FnOnce(OauthAsSettings) -> OauthAsSettings,
+) -> Harness {
     let embedded = Arc::new(
         EmbeddedProvider::new(EmbeddedConfig {
             database_url: SecretString::from(database_url),

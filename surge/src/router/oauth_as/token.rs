@@ -443,10 +443,16 @@ async fn build_token_body(
         .await
         .map_err(OauthError::from)?;
 
+    let identity_claims = state
+        .engine
+        .identity_claims(grant.identity_id)
+        .await
+        .map_err(OauthError::from)?;
     let subject = grant.identity_id.to_string();
     let minted = jwt::sign_access_token(
         &key,
         AccessTokenSpec {
+            identity_claims: &identity_claims,
             issuer: state.issuer(),
             subject: &subject,
             audience: &grant.resource_uri,

@@ -75,11 +75,24 @@ async fn run(state: &AsState, headers: &HeaderMap) -> Result<Response, OauthErro
         .await
         .map_err(OauthError::from)?;
 
-    Ok(Json(json!({
+    let identity_claims = state
+        .engine
+        .identity_claims(identity_id)
+        .await
+        .map_err(OauthError::from)?;
+    let mut body = json!({
         "sub": claims.sub,
+        "directory_id": identity_claims.directory_id,
+        "directory_kind": identity_claims.directory_kind,
+        "username": identity_claims.username,
+        "address": identity_claims.address,
+        "address_id": identity_claims.address_id,
         "preferred_username": identity.username.as_str(),
         "name": identity.display_name,
         "picture": identity.avatar_url.as_ref().map(|u| u.to_string()),
-    }))
-    .into_response())
+    });
+    if let Some(address) = identity_claims.address {
+        body["email"] = json!(address);
+    }
+    Ok(Json(body).into_response())
 }

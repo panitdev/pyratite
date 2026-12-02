@@ -80,9 +80,22 @@ impl std::str::FromStr for IdentityState {
     }
 }
 
+/// Directory and address metadata resolved by Surge, never by consuming services.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IdentityClaims {
+    pub directory_id: uuid::Uuid,
+    pub directory_kind: String,
+    pub username: String,
+    /// None for a directory without a primary domain. The address row still exists.
+    pub address: Option<String>,
+    pub address_id: uuid::Uuid,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Session {
+    #[serde(flatten)]
+    pub claims: IdentityClaims,
     pub id: SessionId,
     pub identity: Identity,
     pub issued_at: DateTime<Utc>,
@@ -97,6 +110,7 @@ impl Session {
         issued_at: DateTime<Utc>,
         expires_at: DateTime<Utc>,
         authenticated_via: AuthMethod,
+        claims: IdentityClaims,
     ) -> Self {
         Self {
             id,
@@ -104,6 +118,7 @@ impl Session {
             issued_at,
             expires_at,
             authenticated_via,
+            claims,
         }
     }
 }
