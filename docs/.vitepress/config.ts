@@ -77,6 +77,7 @@ export default defineConfig({
               { text: 'Session Verify', link: '/api/service/session-verify' },
               { text: 'Session Revoke', link: '/api/service/session-revoke' },
               { text: 'Identities', link: '/api/service/identity-crud' },
+              { text: 'Domains', link: '/api/service/domains' },
               { text: 'Authenticate', link: '/api/service/authenticate' },
               { text: 'Register', link: '/api/service/register' },
             ],

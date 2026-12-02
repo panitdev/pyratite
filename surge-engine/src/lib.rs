@@ -14,6 +14,8 @@ mod factor;
 mod flow;
 mod login_completion;
 pub use login_completion::{CompletedLogin, PassphraseProof, PasswordProof, VerifiedLogin};
+mod domain;
+pub use domain::Domain;
 mod identity;
 mod link;
 mod models;

@@ -31,6 +31,7 @@ pub async fn svc(cmd: SvcCommand, engine: Arc<Engine>) -> anyhow::Result<()> {
             let valid_grants = [
                 "introspect",
                 "identity_read",
+                "domain_read",
                 "identity_write",
                 "direct_auth",
                 "revoke",

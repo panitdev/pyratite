@@ -9,6 +9,7 @@ Service tokens carry grants that control which API operations the service can pe
 | Grant | Allows |
 |---|---|
 | `introspect` | Verify and inspect sessions and tokens |
+| `domain_read` | Read domain ownership and verification metadata |
 | `identity_read` | Read identity data (lookup by ID, search by username) |
 | `identity_write` | Update identities (profile update, enable/disable) |
 | `direct_auth` | Authenticate users directly (password verification) |
@@ -28,6 +29,7 @@ Each grant unlocks a specific set of service API endpoints:
 | Grant | Endpoints unlocked |
 |---|---|
 | `introspect` | `POST /v1/sessions/verify` — verify a session token; inspect session metadata |
+| `domain_read` | `GET /v1/domains/{name}` — owning directory and `verified_at`; no domain mutation |
 | `identity_read` | `GET /v1/identities/{id}` — get identity by UUID; `GET /v1/identities?username=...` — search by username; `GET /v1/identities/{id}/links` — list linked provider accounts |
 | `identity_write` | `PATCH /v1/identities/{id}` — update profile fields |
 | `direct_auth` | `POST /v1/authenticate/password` — authenticate with username + password; `POST /v1/register` — create an identity directly |

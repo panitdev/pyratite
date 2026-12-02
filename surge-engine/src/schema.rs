@@ -17,6 +17,17 @@ diesel::table! {
 }
 
 diesel::table! {
+    surge.domain (name) {
+        name -> Text,
+        directory_id -> Uuid,
+        verified_at -> Nullable<Timestamptz>,
+        challenge -> Nullable<Text>,
+    }
+}
+
+diesel::joinable!(domain -> directory (directory_id));
+
+diesel::table! {
     surge.address (id) {
         id -> Uuid,
         directory_id -> Uuid,
@@ -316,6 +327,7 @@ diesel::joinable!(oauth_client_audience -> oauth_resource (registration_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
     identity,
+    domain,
     address,
     directory,
     credential_password,

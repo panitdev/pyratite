@@ -21,6 +21,7 @@ use super::middleware::{ServiceAuth, require_grant, service_auth};
 
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
+        .route("/domains/{name}", get(get_domain))
         .route("/sessions/verify", post(verify_session))
         .route("/sessions/resolve-browser", post(resolve_browser))
         .route("/sessions/revoke", post(revoke_session))
@@ -957,4 +958,18 @@ pub(crate) async fn delete_oauth_resource(
             axum::http::StatusCode::NO_CONTENT
         }
     })
+}
+
+/// Domain ownership is a separate, read-only service capability.
+async fn get_domain(
+    State(state): State<Arc<AppState>>,
+    Extension(auth): Extension<ServiceAuth>,
+    Path(name): Path<String>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_grant(&auth, "domain_read").map_err(|_| AuthError::Forbidden)?;
+    let domain = state.engine.get_domain(&name).await?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(domain),
+    ))
 }
