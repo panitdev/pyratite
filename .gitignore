@@ -1,6 +1,10 @@
 target/
 node_modules/
-docs/.vitepress/dist/
-docs/.vitepress/cache/
 packages/*/dist/
 internal/
+*.tsbuildinfo
+.next/
+out/
+.source/
+.wrangler/
+next-env.d.ts

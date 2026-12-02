@@ -1,0 +1,30 @@
+{
+  "name": "docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "serve out",
+    "typecheck": "next typegen && tsc --noEmit"
+  },
+  "dependencies": {
+    "fumadocs-core": "16.19.7",
+    "fumadocs-mdx": "15.6.4",
+    "fumadocs-ui": "16.19.7",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.11",
+    "@types/mdx": "^2.0.14",
+    "@types/node": "^20.19.9",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "serve": "^14.2.7",
+    "tailwindcss": "^4.1.11",
+    "typescript": "^5.9.2",
+    "wrangler": "^4.151.0"
+  }
+}

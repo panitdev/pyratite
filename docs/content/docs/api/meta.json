@@ -1,0 +1,10 @@
+{
+  "pages": [
+    "index",
+    "---Browser---",
+    "...browser",
+    "---Service---",
+    "...service",
+    "errors"
+  ]
+}

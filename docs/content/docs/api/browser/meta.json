@@ -1,0 +1,10 @@
+{
+  "pages": [
+    "flow-init",
+    "flow-identify",
+    "flow-complete",
+    "register",
+    "whoami",
+    "logout"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "pages": [
+    "embedding",
+    "running-as-server",
+    "browser-client",
+    "configuration",
+    "registration-modes",
+    "test-provider",
+    "migration"
+  ]
+}

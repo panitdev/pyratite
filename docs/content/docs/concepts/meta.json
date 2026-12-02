@@ -1,0 +1,15 @@
+{
+  "pages": [
+    "architecture",
+    "login-flows",
+    "sessions",
+    "identities",
+    "passwords",
+    "second-factors",
+    "service-auth",
+    "oauth-authorization-server",
+    "rate-limiting",
+    "audit-logging",
+    "cors"
+  ]
+}
