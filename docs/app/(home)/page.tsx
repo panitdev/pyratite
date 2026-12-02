@@ -15,12 +15,6 @@ export default function HomePage() {
         >
           Introduction
         </Link>
-        <Link
-          href="/docs/quickstart"
-          className="rounded-md border px-4 py-2 text-sm font-medium"
-        >
-          Quickstart
-        </Link>
       </div>
     </main>
   )

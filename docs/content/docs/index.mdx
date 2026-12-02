@@ -3,4 +3,31 @@ title: Introduction
 description: What Surge is, what it handles for your application, and the two ways to run it.
 ---
 
-This page is being written.
+Surge is an authentication engine for Rust web applications. It handles browser login, sessions, identities, and service-to-service authentication, so your application doesn't have to.
+
+## Two ways to run it
+
+**Embedded.** Add the `surge` crate to your Axum application. Surge runs in your process against your database, and you mount its browser routes at a path you choose. There is no separate service to deploy and no network hop for auth checks.
+
+**Server.** Run `surge-server` as a standalone service shared by several applications. Your applications call it over HTTP with service tokens, and it manages sessions and identities centrally, as single sign-on.
+
+Your application code sees the same `AuthProvider` trait in both modes. Choosing between them is a startup decision, not a rewrite, and both use the same database schema and session model.
+
+## What Surge handles
+
+| Area | What it covers |
+| --- | --- |
+| Login flows | Browser login that identifies the user first, then completes with a password or passphrase |
+| Sessions | Cookie sessions that are minted, verified, revoked, and expired |
+| Identities | Accounts, usernames checked against a directory's name policy, and verified domains |
+| Second factors | TOTP enrollment and verification after the first credential |
+| Passwords | Argon2id hashing with a server-side pepper |
+| Service authentication | Bearer tokens for backend calls, limited by grants |
+| OAuth | An OAuth authorization server for registered resource servers |
+| Registration | Open, invite-only, or closed sign-up |
+| Rate limiting | Windowed counters stored in Postgres |
+| Audit logging | A record of security-relevant actions and who took them |
+
+## Issued credentials keep their meaning
+
+Once Surge issues a session or token, that credential means the same thing for its whole lifetime. Later versions may change API paths or response shapes, but upgrading Surge never invalidates or reinterprets credentials that are already in use.
