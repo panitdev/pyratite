@@ -14,6 +14,9 @@ export type {
   Flow,
   FlowInit,
   FlowResult,
+  IdentifySubmit,
+  IdentifyResult,
+  DirectoryKind,
   Identity,
   IdentityState,
   PassphraseLogin,
@@ -29,3 +32,13 @@ export type {
   TotpRequired,
   TotpSubmit,
 } from "./types.js";
+
+export {
+  SurgeServiceClient,
+  type SurgeServiceClientOptions,
+  type IdentityLookup,
+  type ServiceRegisterSubmit,
+  type ServicePasswordSubmit,
+  type IssuedSession,
+  type DomainResult,
+} from "./service.js";

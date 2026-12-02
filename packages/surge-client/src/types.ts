@@ -46,7 +46,16 @@ export interface Identity {
   updated_at: string;
 }
 
+/** Directory tenancy model. */
+export type DirectoryKind = "open" | "managed";
+
 export interface Session {
+  directory_id: string;
+  directory_kind: DirectoryKind;
+  /** Canonical address, or null until the directory has a domain. */
+  address: string | null;
+  /** Stable address UUID, including for directories without a domain. */
+  address_id: string;
   /** Session UUID. */
   id: string;
   identity: Identity;
@@ -128,21 +137,27 @@ export interface FactorsResult {
   policy: PolicyBlock;
 }
 
+/** Binds a flow before submitting credentials or registering. */
+export interface IdentifySubmit {
+  identifier: string;
+  csrf_token: string;
+}
+
+export interface IdentifyResult {
+  next: "password" | "sso_redirect";
+  identifier_display: string;
+}
+
 /** Request body for `POST /v1/flows/{id}/password`. */
 export interface PasswordSubmit {
-  username: string;
   password: string;
   csrf_token: string;
 }
 
 /** Request body for `POST /v1/flows/{id}/register`. */
 export interface RegisterSubmit {
-  /** 3-32 chars, lowercase letters, digits, hyphens. Case-folded to lowercase. */
-  username: string;
   /** 8-256 chars, not a common password. */
   password: string;
-  /** May be an empty string for no display name. */
-  display_name: string;
   csrf_token: string;
 }
 
@@ -158,7 +173,6 @@ export interface TotpSubmit {
  * login that bypasses password and TOTP.
  */
 export interface PassphraseLogin {
-  username: string;
   passphrase: string;
   csrf_token: string;
 }
@@ -168,7 +182,6 @@ export interface PassphraseLogin {
  * reset authorized by the passphrase.
  */
 export interface RecoverSubmit {
-  username: string;
   passphrase: string;
   /** 8-256 chars, not a common password. */
   new_password: string;

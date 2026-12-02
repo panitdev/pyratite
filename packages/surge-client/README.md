@@ -2,15 +2,34 @@
 
 Browser client for the [Surge](https://docs.surge.panit.dev) authentication API. Covers the browser-facing v1 surface: login flows, session management, second-factor enrollment, and password changes.
 
-The service API (`Authorization: Bearer aeg_svc_...` endpoints) is intentionally not included — service tokens must never be shipped to a browser.
+Version 0.3 targets the directory-aware Watershed server API and is incompatible with
+0.2 servers. Existing deployments should keep `^0.2.0` until their server cutover.
+
+`SurgeClient` uses browser cookies. `SurgeServiceClient` is for server-side use
+with a service token; never ship service tokens to a browser.
 
 ## Install
 
 ```bash
-bunx jsr add @panit/surge-client
+bunx jsr add @panit/surge-client@^0.3.0
 # or
-npx jsr add @panit/surge-client
+npx jsr add @panit/surge-client@^0.3.0
 ```
+
+For npm-compatible consumers, use `npm:@jsr/panit__surge-client@^0.3.0`.
+
+## Migrating from 0.2
+
+- Call `identify(flowId, { identifier, csrf_token })` before submitting credentials
+  or registering. Identifiers may be bare usernames or `local@domain` addresses.
+- Password, passphrase, registration and recovery use the flow's binding; remove
+  `username` from those bodies. Registration takes only `password` and `csrf_token`.
+- Sessions include `directory_id`, `directory_kind`, `address`, and `address_id`.
+  Use the canonical `address` instead of composing one from the username.
+  `address` is null until a directory has a domain; `address_id` remains stable.
+- Handle `signup_not_allowed` when the bound directory disallows signup, and
+  `username_taken` when a name is already held.
+- Service lookup, registration and password authentication use `identifier`.
 
 ## Usage
 
@@ -27,7 +46,7 @@ All requests use `credentials: "include"` so the browser sends and stores the de
 ```ts
 const session = await surge.whoami(); // Session | null
 if (session) {
-  console.log(session.identity.username);
+  console.log(session.directory_id, session.address, session.address_id);
 }
 ```
 
@@ -44,13 +63,23 @@ window.location.assign(surge.loginUrl("https://app.example.com/dashboard"));
 ```ts
 const flow = await surge.initLoginFlow("https://app.example.com/dashboard");
 
-const { return_to } = await surge.submitPassword(flow.flow_id, {
-  username: "alice",
-  password: "correct-horse-battery-staple",
+const identified = await surge.identify(flow.flow_id, {
+  identifier: "alice@example.com",
   csrf_token: flow.csrf_token,
 });
 
-window.location.assign(return_to); // session cookie is already set
+if (identified.next === "password") {
+  const result = await surge.submitPassword(flow.flow_id, {
+    password: "correct-horse-battery-staple",
+    csrf_token: flow.csrf_token,
+  });
+  if ("status" in result) {
+    // Prompt for a TOTP code, then call submitTotp with this flow and CSRF token.
+  } else if (result.return_to) {
+    window.location.assign(result.return_to); // session cookie is already set
+  }
+}
+
 ```
 
 ### Auth UI (redirect target)
@@ -67,14 +96,17 @@ if (flow.state !== "created") {
 ### Registration
 
 ```ts
-if (flow.registration_mode === "open") {
-  const { return_to } = await surge.register(flow.flow_id, {
-    username: "bob",
-    password: "correct-horse-battery-staple",
-    display_name: "Bob",
-    csrf_token: flow.csrf_token,
-  });
-}
+const signup = await surge.initLoginFlow();
+await surge.identify(signup.flow_id, {
+  identifier: "bob@example.com",
+  csrf_token: signup.csrf_token,
+});
+const result = await surge.register(signup.flow_id, {
+  password: "correct-horse-battery-staple",
+  csrf_token: signup.csrf_token,
+});
+// Registration logs the user in. Handle signup_not_allowed / username_taken.
+
 ```
 
 ### OAuth consent
@@ -127,8 +159,35 @@ await surge.changePassword(stepUp, "new-correct-horse-battery-staple");
 current password. The client also provides `enrollPassphrase`,
 `confirmPassphrase`, `removeTotp`, and `removePassphrase`.
 
-For a fresh login flow, `submitPassphrase` provides standalone passphrase
+After calling `identify` on a fresh login flow, `submitPassphrase` provides standalone passphrase
 login and `recoverPassword` provides passphrase-authorized password recovery.
+
+## Server-side service API
+
+Use this client only in backend code. Each request authenticates with a bearer
+service token, omits browser cookies, and rejects redirects.
+
+```ts
+import { SurgeServiceClient } from "@panit/surge-client";
+
+const service = new SurgeServiceClient({
+  baseUrl: "https://auth.example.com",
+  serviceToken, // read from your server's secret configuration
+});
+const identity = await service.getIdentity({ identifier: "alice@example.com" });
+// Alternatively: getIdentity({ directory_id, username: "alice" }).
+const domain = await service.getDomain("example.com"); // requires domain_read
+const created = await service.register({
+  identifier: "bob@example.com", password, display_name: "Bob",
+});
+const issued = await service.authenticatePassword({
+  identifier: "alice@example.com", password,
+});
+```
+
+Identity lookup requires `identity_read`; registration and authentication require
+`direct_auth`. `issued` contains `{ session, token }`; keep its token on the server.
+An unverified domain has `verified_at: null` and must not be treated as verified.
 
 ## Error handling
 

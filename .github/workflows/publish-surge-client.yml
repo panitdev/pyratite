@@ -36,12 +36,28 @@ jobs:
         working-directory: packages/surge-client
         run: |
           VERSION=$(node -p "require('./jsr.json').version")
+          PACKAGE_VERSION=$(node -p "require('./package.json').version")
+          if [ "$VERSION" != "$PACKAGE_VERSION" ]; then
+            echo "package.json and jsr.json versions must match"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            exit 0
+          fi
           TAG="${GITHUB_REF_NAME#@panit/surge-client@}"
 
           if [ "$VERSION" != "$TAG" ]; then
             echo "Tag @panit/surge-client@$TAG does not match jsr.json version $VERSION"
             exit 1
           fi
+
+      - name: Typecheck
+        run: bun run typecheck
+        working-directory: packages/surge-client
+
+      - name: Build
+        run: bun run build
+        working-directory: packages/surge-client
 
       - name: Run tests
         run: bun test

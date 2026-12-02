@@ -1,0 +1,83 @@
+import { describe, expect, test } from "bun:test";
+import { SurgeServiceClient } from "../src/index.js";
+import type { Identity, IssuedSession } from "../src/index.js";
+
+const identity: Identity = {
+  id: "identity-id", username: "alice", display_name: "Alice", avatar_url: null,
+  state: "active", created_at: "2026-12-02T00:00:00Z", updated_at: "2026-12-02T00:00:00Z",
+};
+
+function mockClient(body: unknown, status = 200) {
+  const requests: { url: string; init?: RequestInit }[] = [];
+  const client = new SurgeServiceClient({
+    baseUrl: "https://auth.example.com/",
+    serviceToken: "test-service-token",
+    fetch: (async (url, init) => {
+      requests.push({ url: String(url), init });
+      return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch,
+  });
+  return { client, requests };
+}
+
+describe("service API", () => {
+  test("looks up an encoded identifier with bearer authentication and no browser credentials", async () => {
+    const { client, requests } = mockClient(identity);
+    expect(await client.getIdentity({ identifier: "alice+tag@example.com" })).toEqual(identity);
+    const req = requests[0]!;
+    expect(req.url).toBe("https://auth.example.com/v1/identities?identifier=alice%2Btag%40example.com");
+    expect(req.init?.method).toBe("GET");
+    expect(req.init?.body).toBeUndefined();
+    expect(new Headers(req.init?.headers).get("Authorization")).toBe("Bearer test-service-token");
+    expect(req.init?.credentials).toBe("omit");
+    expect(req.init?.redirect).toBe("error");
+  });
+
+  test("looks up a username only within an explicit directory", async () => {
+    const { client, requests } = mockClient(identity);
+    expect(await client.getIdentity({ directory_id: "directory-id", username: "alice" })).toEqual(identity);
+    expect(requests[0]!.url).toBe("https://auth.example.com/v1/identities?directory_id=directory-id&username=alice");
+  });
+
+  test("registers using an identifier", async () => {
+    const { client, requests } = mockClient(identity, 201);
+    const body = { identifier: "alice@example.com", password: "test-password", display_name: "Alice" };
+    expect(await client.register(body)).toEqual(identity);
+    expect(requests[0]!.url).toBe("https://auth.example.com/v1/register");
+    expect(requests[0]!.init?.method).toBe("POST");
+    expect(JSON.parse(requests[0]!.init?.body as string)).toEqual(body);
+    expect(new Headers(requests[0]!.init?.headers).get("Content-Type")).toBe("application/json");
+  });
+
+  test("authenticates an identifier and returns the issued session and token", async () => {
+    const issued: IssuedSession = {
+      session: {
+        id: "session-id", identity, directory_id: "directory-id", directory_kind: "managed",
+        address: "alice@example.com", address_id: "address-id", authenticated_via: "password",
+        issued_at: "2026-12-02T00:00:00Z", expires_at: "2026-12-03T00:00:00Z",
+      },
+      token: "test-session-token",
+    };
+    const { client, requests } = mockClient(issued);
+    const body = { identifier: "alice@example.com", password: "test-password" };
+    expect(await client.authenticatePassword(body)).toEqual(issued);
+    expect(requests[0]!.url).toBe("https://auth.example.com/v1/authenticate/password");
+    expect(requests[0]!.init?.method).toBe("POST");
+    expect(JSON.parse(requests[0]!.init?.body as string)).toEqual(body);
+  });
+
+  test("reads domain ownership and escapes the domain path segment", async () => {
+    const domain = { directory_id: "directory-id", verified_at: "2026-12-02T00:00:00Z" };
+    const { client, requests } = mockClient(domain);
+    expect(await client.getDomain("example.com/test")).toEqual(domain);
+    expect(requests[0]!.url).toBe("https://auth.example.com/v1/domains/example.com%2Ftest");
+    expect(requests[0]!.init?.method).toBe("GET");
+  });
+
+  for (const [code, status] of [["not_found", 404], ["forbidden", 403], ["invalid_credentials", 401]] as const) {
+    test(`surfaces ${code}`, async () => {
+      const { client } = mockClient({ error: code }, status);
+      await expect(client.getDomain("example.com")).rejects.toMatchObject({ code, status });
+    });
+  }
+});

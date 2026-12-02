@@ -14,6 +14,7 @@ export type SurgeErrorCode =
   | "validation_error"
   | "not_found"
   | "username_taken"
+  | "signup_not_allowed"
   | "unavailable"
   | "timeout"
   // Client-side codes (never sent by the server):

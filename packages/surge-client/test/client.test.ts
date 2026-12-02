@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
 
 import { SurgeClient, SurgeError } from "../src/index.js";
-import type { ConsentFlow, FlowResult, PolicyBlock, Session } from "../src/index.js";
+import type { ConsentFlow, FlowResult, IdentifyResult, PolicyBlock, Session } from "../src/index.js";
 
 const session: Session = {
   id: "018f9a1b-c2d3-4b5e-a6f7-d8e9f0a1b2c3",
+  directory_id: "directory-id",
+  directory_kind: "managed",
+  address: "alice@example.com",
+  address_id: "address-id",
   identity: {
     id: "018f9a1b-2c3d-4e5f-a6b7-c8d9e0f1a2b3",
     username: "alice",
@@ -169,6 +173,33 @@ describe("getFlow", () => {
   });
 });
 
+describe("identify", () => {
+  for (const identifier of ["alice", "alice@example.com", "unknown@unknown.example"]) {
+    test(`binds ${identifier} and returns the display identifier`, async () => {
+      const result: IdentifyResult = { next: "password", identifier_display: identifier };
+      const { client, requests } = mockClient(json(result));
+      expect(await client.identify("flow/id", { identifier, csrf_token: "tok" })).toEqual(result);
+      expect(requests[0]!.url).toBe("https://auth.example.com/v1/flows/flow%2Fid/identify");
+      expect(requests[0]!.init?.method).toBe("POST");
+      expect(requests[0]!.init?.credentials).toBe("include");
+      expect(new Headers(requests[0]!.init?.headers).get("Content-Type")).toBe("application/json");
+      expect(JSON.parse(requests[0]!.init?.body as string)).toEqual({ identifier, csrf_token: "tok" });
+    });
+  }
+
+  test("preserves the future SSO next step", async () => {
+    const result: IdentifyResult = { next: "sso_redirect", identifier_display: "alice@example.com" };
+    const { client } = mockClient(json(result));
+    expect(await client.identify("flow", { identifier: "alice@example.com", csrf_token: "tok" })).toEqual(result);
+  });
+
+  test("surfaces an expired flow error", async () => {
+    const { client } = mockClient(json({ error: "invalid_token" }, 401));
+    await expect(client.identify("expired", { identifier: "alice", csrf_token: "tok" }))
+      .rejects.toMatchObject({ code: "invalid_token", status: 401 });
+  });
+});
+
 describe("submitPassword", () => {
   const result: FlowResult = {
     return_to: "https://app.example.com/dashboard",
@@ -179,7 +210,6 @@ describe("submitPassword", () => {
   test("POSTs credentials with csrf_token in the body", async () => {
     const { client, requests } = mockClient(json(result));
     const res = await client.submitPassword("aeg_f_x", {
-      username: "alice",
       password: "correct-horse-battery-staple",
       csrf_token: "tok",
     });
@@ -190,7 +220,6 @@ describe("submitPassword", () => {
     expect(req.init?.method).toBe("POST");
     expect(req.init?.credentials).toBe("include");
     expect(JSON.parse(req.init?.body as string)).toEqual({
-      username: "alice",
       password: "correct-horse-battery-staple",
       csrf_token: "tok",
     });
@@ -199,7 +228,7 @@ describe("submitPassword", () => {
   test("maps invalid_credentials to a non-retryable SurgeError", async () => {
     const { client } = mockClient(json({ error: "invalid_credentials" }, 401));
     const err = await client
-      .submitPassword("aeg_f_x", { username: "a", password: "b", csrf_token: "t" })
+      .submitPassword("aeg_f_x", { password: "b", csrf_token: "t" })
       .catch((e) => e);
     expect(err.code).toBe("invalid_credentials");
     expect(err.isRetryable).toBe(false);
@@ -208,7 +237,7 @@ describe("submitPassword", () => {
   test("exposes retry_after on rate_limited and marks it retryable", async () => {
     const { client } = mockClient(json({ error: "rate_limited", retry_after: 30 }, 429));
     const err = await client
-      .submitPassword("aeg_f_x", { username: "a", password: "b", csrf_token: "t" })
+      .submitPassword("aeg_f_x", { password: "b", csrf_token: "t" })
       .catch((e) => e);
     expect(err.code).toBe("rate_limited");
     expect(err.retryAfter).toBe(30);
@@ -218,7 +247,6 @@ describe("submitPassword", () => {
   test("return_to is null when the flow was started without one", async () => {
     const { client } = mockClient(json({ return_to: null, session, policy }));
     const res = await client.submitPassword("aeg_f_x", {
-      username: "alice",
       password: "correct-horse-battery-staple",
       csrf_token: "tok",
     });
@@ -230,7 +258,6 @@ describe("submitPassword", () => {
       json({ status: "totp_required", return_to: "https://app.example.com/" }),
     );
     const res = await client.submitPassword("aeg_f_x", {
-      username: "alice",
       password: "correct-horse-battery-staple",
       csrf_token: "tok",
     });
@@ -253,16 +280,18 @@ describe("second-factor and recovery flow steps", () => {
     });
   });
 
-  test("submitPassphrase hits the passphrase step with username", async () => {
+  test("submitPassphrase hits the passphrase step with the bound identifier", async () => {
     const { client, requests } = mockClient(
       json({ return_to: null, session, policy }),
     );
     await client.submitPassphrase("aeg_f_x", {
-      username: "alice",
       passphrase: "correct horse battery staple pin oak",
       csrf_token: "tok",
     });
     expect(requests[0]!.url).toBe("https://auth.example.com/v1/flows/aeg_f_x/passphrase");
+    expect(JSON.parse(requests[0]!.init?.body as string)).toEqual({
+      passphrase: "correct horse battery staple pin oak", csrf_token: "tok",
+    });
   });
 
   test("recoverPassword hits the recover step", async () => {
@@ -270,12 +299,14 @@ describe("second-factor and recovery flow steps", () => {
       json({ return_to: null, session, policy }),
     );
     await client.recoverPassword("aeg_f_x", {
-      username: "alice",
       passphrase: "correct horse battery staple pin oak",
       new_password: "a-brand-new-password",
       csrf_token: "tok",
     });
     expect(requests[0]!.url).toBe("https://auth.example.com/v1/flows/aeg_f_x/recover");
+    expect(JSON.parse(requests[0]!.init?.body as string)).toEqual({
+      passphrase: "correct horse battery staple pin oak", new_password: "a-brand-new-password", csrf_token: "tok",
+    });
   });
 });
 
@@ -343,27 +374,32 @@ describe("factor management (authenticated)", () => {
 });
 
 describe("register", () => {
+  test("surfaces signup_not_allowed for a directory that disallows signup", async () => {
+    const { client } = mockClient(json({ error: "signup_not_allowed" }, 403));
+    await expect(client.register("flow", { password: "pw-long-enough", csrf_token: "tok" }))
+      .rejects.toMatchObject({ code: "signup_not_allowed", status: 403, isRetryable: false });
+  });
+
   test("POSTs the registration body and parses the 201 result", async () => {
     const { client, requests } = mockClient(
       json({ return_to: "https://app.example.com/", session, policy }, 201),
     );
     const res = await client.register("aeg_f_x", {
-      username: "bob",
       password: "correct-horse-battery-staple",
-      display_name: "Bob",
       csrf_token: "tok",
     });
     expect(res.session.id).toBe(session.id);
     expect(requests[0]!.url).toBe("https://auth.example.com/v1/flows/aeg_f_x/register");
+    expect(JSON.parse(requests[0]!.init?.body as string)).toEqual({
+      password: "correct-horse-battery-staple", csrf_token: "tok",
+    });
   });
 
   test("surfaces username_taken", async () => {
     const { client } = mockClient(json({ error: "username_taken" }, 409));
     const err = await client
       .register("aeg_f_x", {
-        username: "alice",
         password: "pw-long-enough",
-        display_name: "",
         csrf_token: "t",
       })
       .catch((e) => e);
@@ -373,10 +409,20 @@ describe("register", () => {
 });
 
 describe("whoami", () => {
+  test("supports an open directory without a domain", async () => {
+    const domainless: Session = { ...session, directory_kind: "open", address: null };
+    const { client } = mockClient(json(domainless));
+    expect(await client.whoami()).toEqual(domainless);
+  });
+
   test("returns the session when authenticated", async () => {
     const { client, requests } = mockClient(json(session));
     const res = await client.whoami();
-    expect(res?.identity.username).toBe("alice");
+    expect(res).toEqual(session);
+    expect(res?.directory_id).toBe("directory-id");
+    expect(res?.directory_kind).toBe("managed");
+    expect(res?.address).toBe("alice@example.com");
+    expect(res?.address_id).toBe("address-id");
     expect(requests[0]!.url).toBe("https://auth.example.com/v1/whoami");
     expect(requests[0]!.init?.credentials).toBe("include");
   });

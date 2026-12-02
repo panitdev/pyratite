@@ -9,6 +9,8 @@ import type {
   FlowInit,
   FlowResult,
   LoginOptions,
+  IdentifySubmit,
+  IdentifyResult,
   WhoamiResult,
   PassphraseLogin,
   PassphraseResult,
@@ -139,8 +141,13 @@ export class SurgeClient {
     return (await response.json()) as ConsentResult;
   }
 
+  /** Resolves an identifier and binds the flow before any credential step. */
+  async identify(flowId: string, body: IdentifySubmit): Promise<IdentifyResult> {
+    return this.submitFlow<IdentifyResult>(flowId, "identify", body);
+  }
+
   /**
-   * Submits a password credential into an active flow
+   * Submits a password credential into an identified flow
    * (`POST /v1/flows/{id}/password`). Two outcomes:
    *
    * - The user has no TOTP → logged in: the session cookie is set and a
@@ -188,7 +195,7 @@ export class SurgeClient {
   }
 
   /**
-   * Registers a new identity within an active flow
+   * Registers a new identity within an identified, self-service flow
    * (`POST /v1/flows/{id}/register`). The user is logged in immediately —
    * the session cookie is set and no separate password submission is needed.
    */
@@ -344,8 +351,9 @@ export class SurgeClient {
 
   private async submitFlow<T>(
     flowId: string,
-    action: "password" | "totp" | "passphrase" | "recover" | "register",
+    action: "identify" | "password" | "totp" | "passphrase" | "recover" | "register",
     body:
+      | IdentifySubmit
       | PasswordSubmit
       | TotpSubmit
       | PassphraseLogin
