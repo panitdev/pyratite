@@ -61,7 +61,7 @@ Only `DATABASE_URL` and `SURGE_PEPPER` are strictly required for operation. All 
 
 Administrative operations on user identities. These commands operate directly against the database, not through the HTTP API — no session or Bearer token is needed.
 
-All `identity` commands take a plain username as a positional argument — there is no `--id`/UUID lookup.
+All `identity` commands take a username as a positional argument. Add `--directory-id <uuid>` to select its directory. This flag is required when the deployment has more than one directory.
 
 ### `reset-password`
 
@@ -103,15 +103,7 @@ surge-server identity enable alice
 
 Enabling restores full access. Existing sessions from before the disable are still revoked — the user must log in again.
 
-### `rename`
-
-Changes an identity's username.
-
-```bash
-surge-server identity rename oldname newname
-```
-
-Renaming does not affect the identity's ID or any other stored data. Any downstream system that references the old username directly (rather than the identity ID) must be updated separately — the CLI does not do this for you.
+Usernames cannot be renamed. Profile updates leave the held address unchanged.
 
 ## `surge-server svc` — Manage service tokens
 

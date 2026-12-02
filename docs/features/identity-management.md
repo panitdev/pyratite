@@ -19,7 +19,7 @@ The migration does not read `SURGE_REGISTRATION` or any other environment settin
 Every existing identity keeps its UUID, profile, state, credentials, sessions,
 and links. Its new `directory_id` points to the default directory, and its
 username moves from `identity.username` to an active address row it holds.
-`address.local_part` remains case-insensitive, unique within its directory;
+`address.local_part` remains case-insensitive; current names are unique within their directory;
 `address.identity_id` is unique, so an identity can hold at most one address.
 An address holder and a directory role must belong to the same directory as
 the row. The existing 25 reserved names become unheld reserved address rows
@@ -35,15 +35,26 @@ verification and routing checks belong to the domain service.
 
 Retiring an address clears its holder and preserves its row, UUID, and name
 reservation. Direct identity deletion is refused while it holds an address;
-callers must retire and unbind it first. This migration does not implement
-name reuse or the directory admin API.
+callers must retire and unbind it first. Migration 23 allows historical retired
+rows to coexist with a new current address of the same name. Ordinary identity
+creation rejects every existing name, including reserved, unheld role, and
+retired addresses. `Engine::reuse_retired_username` is an explicit operation
+for managed directories only: it requires retired history, creates a new identity
+and address UUID, and preserves every old row. Open directories never reuse names.
+Rolling back migration 23 fails atomically if reused names cannot fit the old
+uniqueness constraint. The directory admin API is a separate task.
 
-The default directory deliberately needs no domain for the planned bare-name
-sign-in path. Migration 22 is the schema stage of a coordinated breaking
-release: the existing engine still queries `identity.username` until the
-dependent directory-aware engine and identifier-flow tasks land. Do not deploy
-this schema stage with the old engine. The API examples below describe that
-existing engine until those tasks update them.
+`Engine::create_identity(directory_id, username, display_name)` and
+`Engine::get_identity_by_username(directory_id, username)` require a directory UUID.
+Identity, credential, and session reads use the held address. Identity creation
+validates the current directory policy and inserts the identity and address in
+one transaction. Usernames cannot be renamed through profile updates or the CLI.
+
+The default directory needs no domain for bare-name sign-in. Existing facade
+and login entry points currently resolve the sole directory from the database;
+they refuse ambiguous multi-directory deployments. The identifier-flow task
+will replace that interim resolution with a bound directory. No seeded directory
+UUID is embedded in the engine.
 
 `down.sql` restores every held address to `identity.username` and removes the
 new tables and enum. Rollback fails atomically if an identity has no held
@@ -64,7 +75,8 @@ Each user in Surge is represented by an identity record:
 | Field | Type | Description |
 |---|---|---|
 | `id` | `IdentityId` (UUID v7) | Time-sortable unique identifier |
-| `username` | `Username` | Unique, validated username |
+| `directory_id` | UUID | Directory that owns this identity |
+| `username` | `Username` | Local part of its held address; unique within its directory |
 | `display_name` | `String` | Human-readable name (optional) |
 | `avatar_url` | `String` | URL to avatar image (optional) |
 | `state` | `IdentityState` | `Active` or `Disabled` |
@@ -73,31 +85,28 @@ Identities use **UUID v7**, which embeds a timestamp in the UUID. This gives you
 
 ## Username rules
 
-The `Username` type enforces validation at construction time via `Username::new()`:
+`Username::new()` folds ASCII uppercase to lowercase and parses the broad
+`dotted` syntax. It does not check reservations or select a directory policy.
+Use `NamePolicy::validate()` (or `Username::with_policy()`) for a known policy;
+the engine always validates against the directory's stored policy when creating
+an identity. Existing held names remain readable after policy changes.
 
-| Rule | Description |
-|---|---|
-| Length | 3–32 characters |
-| Character set | Lowercase letters, digits, and hyphens only (uppercase input is folded to lowercase) |
-| Format | Cannot start or end with a hyphen, and cannot contain consecutive hyphens |
-| Reserved names | A fixed list of operational names (`admin`, `root`, `support`, etc.) is rejected |
-| Uniqueness | Checked at the database level |
+| Policy | Length | Characters and format |
+|---|---|---|
+| `slug` (default) | 3–32 | `a-z`, `0-9`, `-`; no leading, trailing, or consecutive hyphens; preserves existing username syntax |
+| `dotted` | 1–64 | `a-z`, `0-9`, `-`, `.`; no leading, trailing, or consecutive dots |
 
-```rust
-use surge_engine::identity::Username;
+Dots are significant: `jane.doe` and `janedoe` are distinct. Reserved names
+come from address rows in each directory; there is no hardcoded reserved list
+in the username parser. A name reserved in one directory can be available in
+another.
 
-// Valid usernames
-Username::new("alice")?;        // plain alpha
-Username::new("user-42")?;      // with digits and hyphen
+Run the engine policy, reservation, uniqueness, atomicity, and reuse tests with:
 
-// Invalid — rejected at construction
-Username::new("ab")?;           // Error: too short (min 3)
-Username::new("-user")?;        // Error: starts with hyphen
-Username::new("al--ice")?;      // Error: consecutive hyphens
-Username::new("admin")?;        // Error: reserved name
+```sh
+DATABASE_URL=postgres://localhost/postgres \
+  cargo test -p surge-engine --test directory_usernames -- --ignored
 ```
-
-Uppercase input is not rejected — it's folded to lowercase instead (`Username::new("Alice")` succeeds and stores `"alice"`). A short list of reserved names (`admin`, `root`, `support`, `webmaster`, and similar operational/support addresses) is also rejected regardless of case or hyphenation.
 
 ## Creating identities
 

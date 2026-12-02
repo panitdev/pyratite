@@ -1,7 +1,38 @@
+pub mod sql_types {
+    #[derive(diesel::sql_types::SqlType, diesel::query_builder::QueryId)]
+    #[diesel(postgres_type(name = "name_policy", schema = "surge"))]
+    pub struct NamePolicy;
+}
+
+diesel::table! {
+    use diesel::sql_types::*;
+    use super::sql_types::NamePolicy;
+    surge.directory (id) {
+        id -> Uuid,
+        kind -> Text,
+        primary_domain -> Nullable<Text>,
+        signup_policy -> Text,
+        name_policy -> NamePolicy,
+    }
+}
+
+diesel::table! {
+    surge.address (id) {
+        id -> Uuid,
+        directory_id -> Uuid,
+        local_part -> Text,
+        identity_id -> Nullable<Uuid>,
+        state -> Text,
+    }
+}
+
+diesel::joinable!(address -> identity (identity_id));
+diesel::joinable!(identity -> directory (directory_id));
+
 diesel::table! {
     surge.identity (id) {
         id -> Uuid,
-        username -> Text,
+        directory_id -> Uuid,
         display_name -> Text,
         avatar_url -> Nullable<Text>,
         state -> Text,
@@ -285,6 +316,8 @@ diesel::joinable!(oauth_client_audience -> oauth_resource (registration_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
     identity,
+    address,
+    directory,
     credential_password,
     credential_totp,
     credential_passphrase,

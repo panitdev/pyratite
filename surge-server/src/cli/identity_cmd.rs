@@ -9,28 +9,46 @@ pub enum IdentityCommand {
     ResetPassword {
         #[arg(help = "Username of the identity")]
         username: String,
+        #[arg(
+            long,
+            help = "Directory UUID; required when more than one directory exists"
+        )]
+        directory_id: Option<uuid::Uuid>,
     },
     Disable {
         #[arg(help = "Username of the identity")]
         username: String,
+        #[arg(
+            long,
+            help = "Directory UUID; required when more than one directory exists"
+        )]
+        directory_id: Option<uuid::Uuid>,
     },
     Enable {
         #[arg(help = "Username of the identity")]
         username: String,
-    },
-    Rename {
-        #[arg(help = "Current username")]
-        username: String,
-        #[arg(help = "New username")]
-        new_username: String,
+        #[arg(
+            long,
+            help = "Directory UUID; required when more than one directory exists"
+        )]
+        directory_id: Option<uuid::Uuid>,
     },
 }
 
 pub async fn identity(cmd: IdentityCommand, engine: Arc<Engine>) -> anyhow::Result<()> {
     match cmd {
-        IdentityCommand::ResetPassword { username } => {
+        IdentityCommand::ResetPassword {
+            username,
+            directory_id,
+        } => {
+            let directory_id = match directory_id {
+                Some(id) => id,
+                None => engine.single_directory_id().await?,
+            };
             let username = Username::new(&username)?;
-            let ident = engine.get_identity_by_username(&username).await?;
+            let ident = engine
+                .get_identity_by_username(directory_id, &username)
+                .await?;
 
             let temp_raw: String = {
                 use rand::Rng;
@@ -66,9 +84,18 @@ pub async fn identity(cmd: IdentityCommand, engine: Arc<Engine>) -> anyhow::Resu
                 )
                 .await?;
         }
-        IdentityCommand::Disable { username } => {
+        IdentityCommand::Disable {
+            username,
+            directory_id,
+        } => {
+            let directory_id = match directory_id {
+                Some(id) => id,
+                None => engine.single_directory_id().await?,
+            };
             let username = Username::new(&username)?;
-            let ident = engine.get_identity_by_username(&username).await?;
+            let ident = engine
+                .get_identity_by_username(directory_id, &username)
+                .await?;
             engine
                 .set_identity_state(ident.id, IdentityState::Disabled)
                 .await?;
@@ -87,9 +114,18 @@ pub async fn identity(cmd: IdentityCommand, engine: Arc<Engine>) -> anyhow::Resu
 
             println!("Identity {} disabled, all sessions revoked.", username);
         }
-        IdentityCommand::Enable { username } => {
+        IdentityCommand::Enable {
+            username,
+            directory_id,
+        } => {
+            let directory_id = match directory_id {
+                Some(id) => id,
+                None => engine.single_directory_id().await?,
+            };
             let username = Username::new(&username)?;
-            let ident = engine.get_identity_by_username(&username).await?;
+            let ident = engine
+                .get_identity_by_username(directory_id, &username)
+                .await?;
             engine
                 .set_identity_state(ident.id, IdentityState::Active)
                 .await?;
@@ -106,41 +142,6 @@ pub async fn identity(cmd: IdentityCommand, engine: Arc<Engine>) -> anyhow::Resu
                 .await?;
 
             println!("Identity {} enabled.", username);
-        }
-        IdentityCommand::Rename {
-            username,
-            new_username,
-        } => {
-            let username = Username::new(&username)?;
-            let new_username = Username::new(&new_username)?;
-            let ident = engine.get_identity_by_username(&username).await?;
-
-            println!("WARNING: Renaming {} -> {}", username, new_username);
-            println!();
-            println!("Downstream systems to update manually:");
-            println!(
-                "  - Herald: update mailbox address {}@panit.dev -> {}@panit.dev",
-                username, new_username
-            );
-            println!("  - Any service storing username as display string");
-            println!();
-            println!("This operation is NOT atomic across services.");
-            println!("Identity ID {} remains stable.", ident.id);
-
-            engine
-                .audit(
-                    surge_engine::audit::AuditActor::Operator {
-                        name: std::env::var("USER").unwrap_or_else(|_| "unknown".into()),
-                    },
-                    "rename_identity",
-                    serde_json::json!({
-                        "identity_id": ident.id.to_string(),
-                        "old_username": username.as_str(),
-                        "new_username": new_username.as_str(),
-                    }),
-                    None,
-                )
-                .await?;
         }
     }
 

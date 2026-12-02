@@ -223,7 +223,7 @@ async fn picker_and_normal_hosted_login_resume_once_with_exact_account() {
 async fn legacy_picker_preserves_legacy_cookie_and_adopts_only_on_successful_add() {
     let h = harness_mode(true, |s| s).await;
     let name = surge_engine::Username::new(&uuid::Uuid::now_v7().simple().to_string()).unwrap();
-    let identity = h.engine.create_identity(&name, "Legacy").await.unwrap();
+    let identity = h.engine.create_identity(h.engine.single_directory_id().await.unwrap(), &name, "Legacy").await.unwrap();
     let legacy = h
         .engine
         .mint_session(identity.id, surge_engine::AuthMethod::Password)

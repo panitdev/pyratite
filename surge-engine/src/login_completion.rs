@@ -70,6 +70,9 @@ impl Engine {
             VerifiedLogin::Recover(_, password) => Some(self.hash_password(password)?),
             _ => None,
         };
+        let directory_id = if matches!(&verified, VerifiedLogin::Register(_)) {
+            Some(self.single_directory_id().await?)
+        } else { None };
         let ttl = self.session_ttl;
         let mut conn = self.conn().await?;
         conn.transaction(|conn| {
@@ -206,7 +209,7 @@ impl Engine {
                 };
                 let identity = match &verified {
                     VerifiedLogin::Register(req) => {
-                        crate::identity::insert_identity(conn, &req.username, &req.display_name)
+                        crate::identity::insert_identity(conn, directory_id.ok_or(AuthError::NotFound)?, &req.username, &req.display_name)
                             .await?
                     }
                     _ => {
@@ -214,7 +217,8 @@ impl Engine {
                             .identity_id()
                             .ok_or(AuthError::InvalidCredentials)?;
                         let row = identity::table
-                            .find(*id.as_uuid())
+                            .inner_join(crate::schema::address::table)
+                            .filter(identity::id.eq(*id.as_uuid()))
                             .select(IdentityRow::as_select())
                             .for_update()
                             .first(conn)
@@ -383,7 +387,7 @@ mod tests {
         .unwrap();
         engine.run_migrations().await.unwrap();
         let username = Username::new(&Uuid::now_v7().simple().to_string()).unwrap();
-        let identity = engine.create_identity(&username, "test").await.unwrap();
+        let identity = engine.create_identity(engine.single_directory_id().await.unwrap(), &username, "test").await.unwrap();
         let password = Password::new("original test password".to_owned().into()).unwrap();
         engine.set_password(identity.id, &password).await.unwrap();
         let single = engine.create_login_flow(None).await.unwrap();

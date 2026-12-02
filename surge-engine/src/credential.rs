@@ -42,12 +42,15 @@ impl Engine {
         username: &Username,
         password: &Password,
     ) -> Result<(Identity, crate::PasswordProof), AuthError> {
+        let directory_id = self.single_directory_id().await?;
         let mut conn = self.conn().await?;
 
         let result: Result<(crate::models::IdentityRow, CredentialPasswordRow), _> =
             crate::schema::identity::table
+                .inner_join(crate::schema::address::table)
                 .inner_join(credential_password::table)
-                .filter(crate::schema::identity::username.eq(username.as_str()))
+                .filter(crate::schema::address::local_part.eq(username.as_str()))
+                .filter(crate::schema::identity::directory_id.eq(directory_id))
                 .select((
                     crate::models::IdentityRow::as_select(),
                     CredentialPasswordRow::as_select(),

@@ -63,7 +63,7 @@ impl Engine {
         let now = Utc::now();
         let mut query = member::table
             .inner_join(browser_session::table)
-            .inner_join(session::table.inner_join(identity::table))
+            .inner_join(session::table.inner_join(identity::table.inner_join(crate::schema::address::table)))
             .filter(browser_session::token_hash.eq(token.hash()))
             .filter(browser_session::revoked_at.is_null())
             .filter(browser_session::expires_at.gt(now))
@@ -102,7 +102,7 @@ impl Engine {
         let now = Utc::now();
         let rows = member::table
             .inner_join(browser_session::table)
-            .inner_join(session::table.inner_join(identity::table))
+            .inner_join(session::table.inner_join(identity::table.inner_join(crate::schema::address::table)))
             .filter(browser_session::token_hash.eq(token.hash()))
             .filter(browser_session::revoked_at.is_null())
             .filter(browser_session::expires_at.gt(now))
@@ -110,7 +110,7 @@ impl Engine {
             .filter(session::expires_at.gt(now))
             .filter(identity::state.eq("active"))
             .order(member::account_id)
-            .select((member::account_id, identity::id, identity::username,
+            .select((member::account_id, identity::id, crate::schema::address::local_part,
                 session::expires_at, browser_session::default_account_id))
             .load::<(Uuid, Uuid, String, DateTime<Utc>, Option<Uuid>)>(&mut conn)
             .await?;
@@ -175,7 +175,7 @@ mod tests {
         let mut accounts = Vec::new();
         for label in ["work", "personal"] {
             let username = Username::new(&Uuid::now_v7().simple().to_string()).unwrap();
-            let identity = engine.create_identity(&username, label).await.unwrap();
+            let identity = engine.create_identity(engine.single_directory_id().await.unwrap(), &username, label).await.unwrap();
             let issued = engine
                 .mint_session(identity.id, AuthMethod::Password)
                 .await

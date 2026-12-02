@@ -8,7 +8,10 @@ use crate::schema;
 #[diesel(table_name = schema::identity)]
 pub struct IdentityRow {
     pub id: Uuid,
+    #[diesel(select_expression = schema::address::local_part)]
+    #[diesel(select_expression_type = schema::address::local_part)]
     pub username: String,
+    pub directory_id: Uuid,
     pub display_name: String,
     pub avatar_url: Option<String>,
     pub state: String,
@@ -20,7 +23,7 @@ pub struct IdentityRow {
 #[diesel(table_name = schema::identity)]
 pub struct NewIdentity<'a> {
     pub id: Uuid,
-    pub username: &'a str,
+    pub directory_id: Uuid,
     pub display_name: &'a str,
     pub avatar_url: Option<&'a str>,
     pub state: &'a str,

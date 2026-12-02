@@ -80,7 +80,7 @@ impl AuthProvider for EmbeddedProvider {
     }
 
     async fn identity_by_username(&self, username: &Username) -> Result<Identity, AuthError> {
-        self.engine.get_identity_by_username(username).await
+        self.engine.get_identity_by_username(self.engine.single_directory_id().await?, username).await
     }
 
     async fn update_profile(
@@ -94,7 +94,7 @@ impl AuthProvider for EmbeddedProvider {
     async fn register(&self, req: RegisterRequest) -> Result<Identity, AuthError> {
         let identity = self
             .engine
-            .create_identity(&req.username, &req.display_name)
+            .create_identity(self.engine.single_directory_id().await?, &req.username, &req.display_name)
             .await?;
         self.engine.set_password(identity.id, &req.password).await?;
 

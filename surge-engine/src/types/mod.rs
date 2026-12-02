@@ -11,7 +11,7 @@ pub use token::{
     AuthorizationCode, BrowserSessionToken, ClientId, ClientSecret, FlowId, RefreshToken, ResetToken, ServiceToken,
     SessionToken,
 };
-pub use username::{Username, UsernameError};
+pub use username::{NamePolicy, Username, UsernameError};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,7 @@ use url::Url;
 #[non_exhaustive]
 pub struct Identity {
     pub id: IdentityId,
+    pub directory_id: uuid::Uuid,
     pub username: Username,
     pub display_name: String,
     pub avatar_url: Option<Url>,
@@ -32,6 +33,7 @@ pub struct Identity {
 impl Identity {
     pub fn new(
         id: IdentityId,
+        directory_id: uuid::Uuid,
         username: Username,
         display_name: String,
         avatar_url: Option<Url>,
@@ -40,6 +42,7 @@ impl Identity {
         let now = Utc::now();
         Self {
             id,
+            directory_id,
             username,
             display_name,
             avatar_url,

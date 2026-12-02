@@ -101,8 +101,7 @@ fn assert_seeded(conn: &mut PgConnection) {
         conn,
         "NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'surge' AND table_name = 'identity' AND column_name = 'username')",
     );
-    // This is intentionally independent of Username validation, which becomes
-    // directory-aware in st4.4. Check every existing reservation, not just its count.
+    // Check every migrated reservation independently of username syntax.
     for name in [
         "abuse",
         "admin",
@@ -146,6 +145,10 @@ fn populated_database_preserves_identities_credentials_and_roundtrips() {
         seed(conn);
         migrate(conn);
         assert_seeded(conn);
+        // Existing usernames remain valid under the default directory policy.
+        for name in ["Alice", "bob-smith"] {
+            assert!(surge_engine::NamePolicy::Slug.validate(name).is_ok());
+        }
         assert_sql(conn, "(SELECT count(*) = 2 FROM surge.identity)");
         assert_sql(conn, &format!(
             "NOT EXISTS (SELECT FROM surge.identity i LEFT JOIN surge.address a ON a.identity_id = i.id

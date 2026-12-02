@@ -251,7 +251,7 @@ impl Harness {
     pub async fn identity_id(&self) -> surge_engine::IdentityId {
         let username = surge_engine::Username::new(&format!("oauth-user-{}", self.suffix)).unwrap();
         self.engine
-            .get_identity_by_username(&username)
+            .get_identity_by_username(self.engine.single_directory_id().await.unwrap(), &username)
             .await
             .unwrap()
             .id

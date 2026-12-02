@@ -138,7 +138,7 @@ async fn mint_access_token(
     let username = format!("oauth-user-{suffix}");
     let password = "correct horse battery staple";
     let identity = engine
-        .create_identity(&surge_engine::Username::new(&username).unwrap(), &username)
+        .create_identity(engine.single_directory_id().await.unwrap(), &surge_engine::Username::new(&username).unwrap(), &username)
         .await
         .unwrap();
     engine

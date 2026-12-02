@@ -182,11 +182,12 @@ impl Engine {
         seed: &LinkSeed,
     ) -> Result<IssuedSession, AuthError> {
         let ttl = self.session_ttl;
+        let directory_id = self.single_directory_id().await?;
         let mut conn = self.conn().await?;
 
         conn.transaction::<_, AuthError, _>(|conn| {
             async move {
-                let identity = insert_identity(conn, &seed.username, &seed.display_name).await?;
+                let identity = insert_identity(conn, directory_id, &seed.username, &seed.display_name).await?;
                 insert_link(conn, identity.id, provider, subject, true).await?;
                 mint_session_conn(conn, identity, AuthMethod::External, ttl).await
             }

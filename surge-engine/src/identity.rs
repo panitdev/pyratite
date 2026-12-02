@@ -1,28 +1,73 @@
 use chrono::Utc;
 use diesel::prelude::*;
-use diesel_async::{AsyncPgConnection, RunQueryDsl};
+use diesel_async::{
+    AsyncConnection, AsyncPgConnection, RunQueryDsl, scoped_futures::ScopedFutureExt,
+};
 use url::Url;
+use uuid::Uuid;
 
+use crate::Engine;
 use crate::models::{IdentityRow, NewIdentity};
 use crate::schema::identity;
 use crate::types::*;
-use crate::Engine;
 
 impl Engine {
     pub async fn create_identity(
         &self,
+        directory_id: Uuid,
         username: &Username,
         display_name: &str,
     ) -> Result<Identity, AuthError> {
         let mut conn = self.conn().await?;
-        insert_identity(&mut conn, username, display_name).await
+        conn.transaction(|conn| {
+            async move { insert_identity(conn, directory_id, username, display_name).await }
+                .scope_boxed()
+        })
+        .await
+    }
+
+    /// Compatibility for the existing bare-username entry points until identify
+    /// binds a directory. Never choose an arbitrary tenant on a multi-directory
+    /// installation, and never encode the migration's seeded UUID in code.
+    pub async fn single_directory_id(&self) -> Result<Uuid, AuthError> {
+        let ids = crate::schema::directory::table
+            .select(crate::schema::directory::id)
+            .limit(2)
+            .load::<Uuid>(&mut self.conn().await?)
+            .await?;
+        match ids.as_slice() {
+            [id] => Ok(*id),
+            _ => Err(AuthError::Validation(ValidationError::Field {
+                field: "directory_id",
+                message: "an explicit directory is required".into(),
+            })),
+        }
+    }
+
+    /// Explicit administrative reuse, separate from ordinary creation/signup.
+    /// The previous retired row and its address ID remain intact.
+    pub async fn reuse_retired_username(
+        &self,
+        directory_id: Uuid,
+        username: &Username,
+        display_name: &str,
+    ) -> Result<Identity, AuthError> {
+        let mut conn = self.conn().await?;
+        conn.transaction(|conn| {
+            async move {
+                insert_identity_with_reuse(conn, directory_id, username, display_name, true).await
+            }
+            .scope_boxed()
+        })
+        .await
     }
 
     pub async fn get_identity(&self, id: IdentityId) -> Result<Identity, AuthError> {
         let mut conn = self.conn().await?;
 
         let row: IdentityRow = identity::table
-            .find(*id.as_uuid())
+            .inner_join(crate::schema::address::table)
+            .filter(identity::id.eq(*id.as_uuid()))
             .select(IdentityRow::as_select())
             .first(&mut conn)
             .await
@@ -36,12 +81,15 @@ impl Engine {
 
     pub async fn get_identity_by_username(
         &self,
+        directory_id: Uuid,
         username: &Username,
     ) -> Result<Identity, AuthError> {
         let mut conn = self.conn().await?;
 
         let row: IdentityRow = identity::table
-            .filter(identity::username.eq(username.as_str()))
+            .inner_join(crate::schema::address::table)
+            .filter(identity::directory_id.eq(directory_id))
+            .filter(crate::schema::address::local_part.eq(username.as_str()))
             .select(IdentityRow::as_select())
             .first(&mut conn)
             .await
@@ -115,15 +163,63 @@ impl Engine {
 /// identity insert shares one connection/transaction with the rest.
 pub(crate) async fn insert_identity(
     conn: &mut AsyncPgConnection,
+    directory_id: Uuid,
     username: &Username,
     display_name: &str,
 ) -> Result<Identity, AuthError> {
+    insert_identity_with_reuse(conn, directory_id, username, display_name, false).await
+}
+
+// Call only inside a transaction: lock the directory so policy changes and
+// simultaneous creation/reuse cannot race the reservation check.
+async fn insert_identity_with_reuse(
+    conn: &mut AsyncPgConnection,
+    directory_id: Uuid,
+    username: &Username,
+    display_name: &str,
+    reuse_retired: bool,
+) -> Result<Identity, AuthError> {
+    use crate::schema::{address, directory};
+    let (kind, policy) = directory::table
+        .find(directory_id)
+        .select((
+            directory::kind,
+            diesel::dsl::sql::<diesel::sql_types::Text>("name_policy::text"),
+        ))
+        .for_update()
+        .first::<(String, String)>(conn)
+        .await?;
+    let policy: NamePolicy = policy
+        .parse()
+        .map_err(|e: String| AuthError::Internal(anyhow::anyhow!(e)))?;
+    policy
+        .validate(username.as_str())
+        .map_err(ValidationError::from)?;
+    let states = address::table
+        .filter(address::directory_id.eq(directory_id))
+        .filter(address::local_part.eq(username.as_str()))
+        .select(address::state)
+        .load::<String>(conn)
+        .await?;
+    if reuse_retired {
+        if kind != "managed" {
+            return Err(AuthError::Forbidden);
+        }
+        if states.is_empty() {
+            return Err(AuthError::NotFound);
+        }
+        if states.iter().any(|state| state != "retired") {
+            return Err(AuthError::UsernameTaken);
+        }
+    } else if !states.is_empty() {
+        return Err(AuthError::UsernameTaken);
+    }
     let now = Utc::now();
     let id = IdentityId::new();
 
     let new = NewIdentity {
         id: *id.as_uuid(),
-        username: username.as_str(),
+        directory_id,
         display_name,
         avatar_url: None,
         state: "active",
@@ -133,7 +229,7 @@ pub(crate) async fn insert_identity(
 
     diesel::insert_into(identity::table)
         .values(&new)
-        .execute(conn)
+        .execute(&mut *conn)
         .await
         .map_err(|e| match e {
             diesel::result::Error::DatabaseError(
@@ -143,8 +239,19 @@ pub(crate) async fn insert_identity(
             other => AuthError::Internal(other.into()),
         })?;
 
+    diesel::insert_into(address::table)
+        .values((
+            address::directory_id.eq(directory_id),
+            address::local_part.eq(username.as_str()),
+            address::identity_id.eq(Some(*id.as_uuid())),
+            address::state.eq("active"),
+        ))
+        .execute(conn)
+        .await?;
+
     Ok(Identity {
         id,
+        directory_id,
         username: username.clone(),
         display_name: display_name.to_string(),
         avatar_url: None,
@@ -169,6 +276,7 @@ pub(crate) fn row_to_identity(row: IdentityRow) -> Result<Identity, AuthError> {
 
     Ok(Identity {
         id: IdentityId::from_uuid(row.id),
+        directory_id: row.directory_id,
         username: Username::new(row.username.as_str())
             .map_err(|e| AuthError::Internal(anyhow::anyhow!("stored username invalid: {e}")))?,
         display_name: row.display_name,

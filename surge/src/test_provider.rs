@@ -36,6 +36,7 @@ impl TestProvider {
 
         let identity = Identity::new(
             IdentityId::from_uuid(TEST_IDENTITY_ID),
+            uuid::Uuid::nil(),
             username,
             config.display_name,
             None,

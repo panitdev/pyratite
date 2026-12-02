@@ -34,13 +34,14 @@ impl Engine {
         &self,
         req: RegisterRequest,
     ) -> Result<IssuedSession, AuthError> {
+        let directory_id = self.single_directory_id().await?;
         let hash = self.hash_password(&req.password)?;
         let ttl = self.session_ttl;
         let mut conn = self.conn().await?;
 
         conn.transaction::<_, AuthError, _>(|conn| {
             async move {
-                let identity = insert_identity(conn, &req.username, &req.display_name).await?;
+                let identity = insert_identity(conn, directory_id, &req.username, &req.display_name).await?;
                 insert_password(conn, identity.id, &hash).await?;
                 mint_session_conn(conn, identity, AuthMethod::Password, ttl).await
             }
@@ -212,7 +213,7 @@ pub(crate) async fn verify_session_conn(
     let now = Utc::now();
 
     let (session_row, identity_row): (SessionRow, IdentityRow) = session::table
-        .inner_join(identity::table)
+        .inner_join(identity::table.inner_join(crate::schema::address::table))
         .filter(session::token_hash.eq(&hash))
         .filter(session::revoked_at.is_null())
         .filter(session::expires_at.gt(now))
