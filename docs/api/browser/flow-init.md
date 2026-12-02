@@ -47,7 +47,7 @@ curl "http://localhost:3000/v1/login?return_to=https://app.example.com/dashboard
 
 | Field | Type | Description |
 |---|---|---|
-| `flow_id` | `string` | The flow ID, prefixed `aeg_f_`. Pass this as a path parameter to `/v1/flows/{id}/password` and `/v1/flows/{id}/register`. |
+| `flow_id` | `string` | The flow ID, prefixed `aeg_f_`. Pass this to `/v1/flows/{id}/identify` first, then `/password`, `/passphrase`, `/recover`, or `/register` on the bound flow. |
 | `csrf_token` | `string` | A one-time CSRF token scoped to this flow. Include it as the `csrf_token` field in the request body on all flow submissions. |
 | `registration_mode` | `string` | One of `open`, `invite`, or `closed`. Use this to decide whether to show a registration link in your UI. |
 

@@ -131,6 +131,8 @@ pub struct LoginFlowRow {
     pub bound_browser_id: Option<Uuid>,
     pub bound_legacy_id: Option<Uuid>,
     pub password_version: Option<Vec<u8>>,
+    pub directory_id: Option<Uuid>,
+    pub username: Option<String>,
 }
 
 #[derive(Insertable)]

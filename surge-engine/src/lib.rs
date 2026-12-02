@@ -12,6 +12,7 @@ mod counter;
 mod crypto;
 mod factor;
 mod flow;
+pub use flow::FlowInfo;
 mod login_completion;
 pub use login_completion::{CompletedLogin, PassphraseProof, PasswordProof, VerifiedLogin};
 mod domain;

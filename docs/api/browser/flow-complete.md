@@ -6,7 +6,7 @@ description: Complete a login flow by submitting a password — authenticates th
 
 `POST /v1/flows/{id}/password`
 
-Submits a password credential into an active login flow. On success, the flow completes and a session cookie is set.
+Submits a password credential into a login flow already bound by `POST /v1/flows/{id}/identify { identifier, csrf_token }`. The identify response is `{ next: "password", identifier_display }` for known, unknown, and unverified identifiers. On success, the flow completes and a session cookie is set.
 
 ## Authentication
 
@@ -17,12 +17,11 @@ This endpoint is accessed as part of an active login flow. No session cookie or 
 ```bash
 curl -X POST http://localhost:3000/v1/flows/aeg_f_3k7m9p2q5r8t1v4w6x/password \
   -H "Content-Type: application/json" \
-  -d '{"username": "alice", "password": "correct-horse-battery-staple", "csrf_token": "aopX8kLm3..."}'
+  -d '{"password": "correct-horse-battery-staple", "csrf_token": "aopX8kLm3..."}'
 ```
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| `username` | `string` | Yes | The user's username |
 | `password` | `string` | Yes | The user's plaintext password. Compared against the stored Argon2id + pepper hash |
 | `csrf_token` | `string` | Yes | The CSRF token returned by `GET /v1/login` in the inline response body or passed through the auth UI |
 
@@ -34,7 +33,7 @@ curl -X POST http://localhost:3000/v1/flows/aeg_f_3k7m9p2q5r8t1v4w6x/password \
 
 ### CSRF token
 
-The CSRF token is submitted in the request body as the `csrf_token` field, not as a header. It must match the token associated with the flow at creation time. It is flow-scoped — valid only for the specific flow it was issued with. Missing or mismatched tokens are rejected immediately with a `401 Unauthorized`.
+The CSRF token is submitted in the request body as the `csrf_token` field, not as a header. It must match the token associated with the flow at creation time. It is flow-scoped — valid only for the specific flow it was issued with. Missing tokens fail body validation; mismatched tokens return `403 Forbidden`.
 
 ## Response — `200 OK`
 
@@ -73,8 +72,8 @@ The `Set-Cookie` header instructs the browser to store the session token as an H
 
 1. The flow is retrieved and validated (must be in "created" state)
 2. The CSRF token in the request body is validated against the flow state
-3. Rate limiting is checked (per-IP for flow submission, per-IP + per-username for authentication)
-4. The username is parsed and validated; on failure, records a flow error and returns `401`
+3. Rate limiting is checked (per-IP for flow submission, per-IP + per-identifier (`directory_id:username`) for authentication)
+4. The directory and username are read from the flow binding; an unbound flow returns `401 invalid_token`
 5. The password is verified against the stored Argon2id hash (with secret pepper applied first)
 6. On success, the flow is marked **completed** — it cannot be reused
 7. A new session is minted with the configured TTL (`SURGE_SESSION_TTL_HOURS`, default 72h)
@@ -89,7 +88,7 @@ Password submissions are rate-limited on two independent dimensions (either alon
 | Dimension | How it works |
 |---|---|
 | **Per-IP** | Counts all flow submissions from the same IP address |
-| **Per-username** | Counts authentication attempts targeting the same username |
+| **Per-identifier** | Counts authentication attempts targeting the same `directory_id:username` |
 
 When either threshold is exceeded, Surge returns `429 Too Many Requests`.
 
@@ -98,7 +97,8 @@ When either threshold is exceeded, Surge returns `429 Too Many Requests`.
 | Status | Type | Condition |
 |---|---|---|
 | `401` | `invalid_credentials` | Wrong password. Same response whether the user exists or not — timing-safe comparison prevents username enumeration |
-| `401` | `invalid_token` | Missing or mismatched CSRF token, or flow already completed |
+| `401` | `invalid_token` | Unbound or already completed flow |
+| `403` | `forbidden` | Mismatched CSRF token |
 | `429` | `rate_limited` | Too many password attempts |
 
 ### Invalid credentials

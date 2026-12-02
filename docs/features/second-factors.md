@@ -27,7 +27,7 @@ Login-success, registration, and `whoami` responses carry a `policy` object so t
 
 ## Login flows
 
-The password step no longer always issues a session:
+First call `POST /v1/flows/{id}/identify { identifier, csrf_token }` to bind the directory and username. The password step does not always issue a session:
 
 ```
 POST /v1/flows/{id}/password
@@ -36,10 +36,10 @@ POST /v1/flows/{id}/password
                           → POST /v1/flows/{id}/totp { code, csrf_token } → session issued
 ```
 
-Two alternative entry points from a fresh flow:
+Two alternative entry points after identifying a fresh flow:
 
-- `POST /v1/flows/{id}/passphrase` — `{ username, passphrase, csrf_token }`. Standalone login that bypasses password and TOTP.
-- `POST /v1/flows/{id}/recover` — `{ username, passphrase, new_password, csrf_token }`. Unauthenticated password recovery authorized by the passphrase (for when both the password and the TOTP device are lost).
+- `POST /v1/flows/{id}/passphrase` — `{ passphrase, csrf_token }`. Standalone login that bypasses password and TOTP.
+- `POST /v1/flows/{id}/recover` — `{ passphrase, new_password, csrf_token }`. Unauthenticated password recovery authorized by the passphrase (for when both the password and the TOTP device are lost).
 
 ## Managing factors (authenticated)
 

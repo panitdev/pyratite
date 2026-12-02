@@ -11,15 +11,16 @@ Surge provides a stateful login flow system for browser-based authentication. A 
 A login flow moves through a structured lifecycle managed by the Surge engine:
 
 ```
-Create → Submit credentials → Complete → Session issued
+Create → Identify → Submit credentials → Complete → Session issued
          ↑                    ↓
          └── Retry ←─── Error ──┘
 ```
 
 1. **Create**: A flow is initiated via `GET /v1/login`
-2. **Submit**: The user provides credentials (password login or registration)
-3. **Complete**: On success, the engine issues a session and the flow is marked complete
-4. **Error**: On failure, the flow remains open for retry (subject to rate limits and attempt caps)
+2. **Identify**: `POST /v1/flows/{id}/identify` binds a username or email to the flow
+3. **Submit**: The user provides credentials (password login or registration)
+4. **Complete**: On success, the engine issues a session and the flow is marked complete
+5. **Error**: On failure, the flow remains open for retry (subject to rate limits and attempt caps)
 
 A flow is single-use — once completed or expired, it cannot be reused.
 
@@ -58,7 +59,7 @@ Location: https://auth.example.com/login?flow=aeg_f_3k7m9p2q5r8t1v4w6x
 The flow:
 1. `GET /v1/login` → 302 redirect to the auth UI, passing the flow ID
 2. The auth UI renders a login form
-3. The user submits credentials → `POST /v1/flows/{id}/password`
+3. The user identifies → `POST /v1/flows/{id}/identify`, then submits credentials → `POST /v1/flows/{id}/password`
 4. On success → 302 redirect to the configured post-login URL with a session cookie
 5. On failure → 302 redirect back to the login form with an error parameter
 
@@ -84,11 +85,33 @@ curl http://localhost:3000/v1/login \
 The flow:
 1. `GET /v1/login` with `Accept: application/json` → 200 JSON with `flow_id`, `csrf_token`, and `registration_mode`
 2. The frontend renders its own login form (no redirect)
-3. Submit password → `POST /v1/flows/{id}/password` with `csrf_token` in the request body
+3. Identify the account → `POST /v1/flows/{id}/identify`, then submit password → `POST /v1/flows/{id}/password` with `csrf_token` in the request body
 4. Submit registration → `POST /v1/flows/{id}/register` with `csrf_token` in the request body
 5. On success → JSON response with `return_to` + session data + `Set-Cookie` header
 
 Inline mode gives you full control over the login UI while Surge manages the security-critical flow state. Unlike the redirect mode above, `return_to` is optional in inline mode — a frontend managing its own post-login navigation can start a flow without one, in which case completion returns `return_to: null` (guard `window.location.assign` accordingly).
+
+## Identify before credentials
+
+Every flow must identify before password, passphrase, recovery, or registration:
+
+```bash
+curl -X POST http://localhost:3000/v1/flows/aeg_f_.../identify \
+  -H "Content-Type: application/json" \
+  -d '{"identifier": "alice@example.com", "csrf_token": "aeg_csrf_..."}'
+```
+
+```json
+{ "next": "password", "identifier_display": "alice@example.com" }
+```
+
+An email routes through its verified domain; a bare name uses the directory configured by `SURGE_BARE_IDENTIFIER_DIRECTORY`. Leaving that setting unset disables bare-name sign-in. Embedded routers set `BrowserRouterConfig.bare_identifier_directory` explicitly.
+
+Known accounts, unknown accounts, unknown domains, and unverified domains receive the same response shape and the same minimum processing time. Display text comes from the supplied identifier, never an account lookup. Unknown and unverified domains cannot authenticate or register.
+
+The binding is immutable: repeat the same identify request to retry, or start a fresh flow to change accounts. Password, passphrase, recovery, and register bodies carry only their credentials, the CSRF token, and (for registration) the display name. They never select an account from a client-supplied `username` or `identifier`. Unbound flows return `invalid_token`.
+
+Registration requires the bound directory's `signup_policy` to be `self_service`; other policies and unresolved directories return `403 signup_not_allowed`. The policy is checked again inside the completion transaction. Registration validates the username under that directory's name policy and preserves `username_taken` on conflicts.
 
 ## CSRF protection
 
@@ -98,7 +121,7 @@ Every flow includes a CSRF token, returned at flow creation (either in the JSON 
 # Password submission with CSRF token in the body
 curl -X POST http://localhost:3000/v1/flows/aeg_f_3k7m9p2q5r8t1v4w6x/password \
   -H "Content-Type: application/json" \
-  -d '{"username": "alice", "password": "correct-horse-battery-staple", "csrf_token": "aeg_csrf_..."}'
+  -d '{"password": "correct-horse-battery-staple", "csrf_token": "aeg_csrf_..."}'
 ```
 
 The CSRF token is flow-scoped — it's only valid for the specific flow it was issued with. If the token is missing or invalid, Surge rejects the request with `401 Unauthorized`. This prevents cross-site request forgery attacks where a malicious site tricks a user's browser into submitting a login form.
@@ -109,7 +132,7 @@ On successful password submission or registration, the engine:
 
 1. Checks the flow is in "created" state (not already completed or expired)
 2. Validates the CSRF token in the request body
-3. Checks rate limits (per-IP flow submit, plus per-IP and per-username for authenticate/register)
+3. Checks rate limits (per-IP flow submit, plus per-IP and per-identifier (`directory_id:username`) for authenticate/register)
 4. Verifies credentials (or creates the identity for registration)
 5. Marks the flow as **completed**
 6. Issues a session and sets the `Set-Cookie` header
@@ -119,7 +142,7 @@ On successful password submission or registration, the engine:
 # Successful password submission
 curl -X POST http://localhost:3000/v1/flows/aeg_f_.../password \
   -H "Content-Type: application/json" \
-  -d '{"username": "alice", "password": "correct-horse-battery-staple", "csrf_token": "aeg_csrf_..."}'
+  -d '{"password": "correct-horse-battery-staple", "csrf_token": "aeg_csrf_..."}'
 ```
 
 ```json
@@ -143,10 +166,10 @@ If the registration mode is `open` (see [Registration Modes](/integration/regist
 ```bash
 curl -X POST http://localhost:3000/v1/flows/aeg_f_.../register \
   -H "Content-Type: application/json" \
-  -d '{"username": "bob", "password": "correct-horse-battery-staple", "display_name": "Bob", "csrf_token": "aeg_csrf_..."}'
+  -d '{"password": "correct-horse-battery-staple", "display_name": "Bob", "csrf_token": "aeg_csrf_..."}'
 ```
 
-The registration endpoint creates the identity within the flow context, applies username and password validation rules, and on success proceeds directly to flow completion — issuing a session for the newly created identity. The response returns `201 Created` with the same `{ return_to, session }` structure as password completion.
+After identifying the chosen name on a fresh flow, the registration endpoint creates the identity in the bound directory, applies username and password validation rules, and on success proceeds directly to flow completion — issuing a session for the newly created identity. The response returns `201 Created` with the same `{ return_to, session }` structure as password completion.
 
 **Note:** Invite-based registration (`SURGE_REGISTRATION=invite`) is not yet implemented. It returns a `500 Internal Server Error`.
 

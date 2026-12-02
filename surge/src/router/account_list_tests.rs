@@ -99,6 +99,7 @@ async fn list_grants_apply_directly_and_through_proxy() {
         ))),
         return_origins: Some(vec![missing.clone()]),
         registration: None,
+        bare_identifier_directory: None,
         factor_policy: None,
         allow_inline: None,
         multi_account: true,

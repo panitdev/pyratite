@@ -92,6 +92,8 @@ pub struct BrowserRouterConfig {
     /// Origins `return_to` is allowed to target on `GET /login`.
     pub return_origins: Option<Vec<String>>,
     pub registration: Option<RegistrationMode>,
+    /// Directory for bare identifiers; None disables bare-name sign-in.
+    pub bare_identifier_directory: Option<uuid::Uuid>,
     /// Soft factor-enrollment policy surfaced to the frontend (never blocks).
     pub factor_policy: Option<FactorPolicy>,
     /// Enables content-negotiated flow-init on `GET /login`: with
@@ -133,6 +135,7 @@ struct EmbeddedState {
     rate_limiter: Arc<dyn RateLimiter>,
     return_origins: Vec<String>,
     registration: RegistrationMode,
+    bare_identifier_directory: Option<uuid::Uuid>,
     factor_policy: FactorPolicy,
     multi_account: bool,
     allow_inline: bool,
@@ -158,6 +161,7 @@ pub(crate) fn embedded_browser_router(
             .expect("embedded mode requires rate_limiter"),
         return_origins: config.return_origins.unwrap_or_default(),
         registration: config.registration.unwrap_or(RegistrationMode::Closed),
+        bare_identifier_directory: config.bare_identifier_directory,
         factor_policy: config.factor_policy.unwrap_or(FactorPolicy::None),
         multi_account: config.multi_account,
         allow_inline: config.allow_inline.unwrap_or(false),
@@ -271,6 +275,7 @@ impl V1Router {
         let credential_entry = Router::new()
             .route("/login", get(start_login))
             .route("/flows/{id}", get(get_flow))
+            .route("/flows/{id}/identify", post(identify))
             .route("/flows/{id}/password", post(submit_password))
             .route("/flows/{id}/totp", post(submit_totp))
             .route("/flows/{id}/passphrase", post(submit_passphrase))
@@ -489,8 +494,65 @@ async fn get_flow(
 }
 
 #[derive(Deserialize)]
+struct IdentifySubmit {
+    identifier: String,
+    csrf_token: String,
+}
+
+async fn identify(
+    State(state): State<Arc<EmbeddedState>>,
+    MaybeClientIp(ip): MaybeClientIp,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<IdentifySubmit>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let flow = state
+        .engine
+        .get_browser_login_flow(
+            &id,
+            browser_cookie(&headers)?.as_ref(),
+            legacy_cookie(&headers).as_ref(),
+        )
+        .await?;
+    if flow.state != "created" {
+        return Err(AuthError::InvalidToken.into());
+    }
+    check_flow_csrf(&flow.csrf_token, &body.csrf_token)?;
+    state
+        .rate_limiter
+        .check("flow", "flow_submit", ip, None)
+        .await?;
+    let display = state
+        .engine
+        .identify_login_flow(
+            &id,
+            &body.csrf_token,
+            &body.identifier,
+            state.bare_identifier_directory,
+        )
+        .await?;
+    Ok(Json(
+        json!({ "next": "password", "identifier_display": display }),
+    ))
+}
+
+fn flow_binding(
+    flow: &surge_engine::FlowInfo,
+) -> Result<(Option<uuid::Uuid>, Username), AuthError> {
+    let username = flow.username.as_deref().ok_or(AuthError::InvalidToken)?;
+    let username = Username::new(username).map_err(|_| AuthError::InvalidCredentials)?;
+    Ok((flow.directory_id, username))
+}
+
+fn flow_rate_key(directory_id: Option<uuid::Uuid>, username: &Username) -> String {
+    let directory = directory_id
+        .map(|id| id.to_string())
+        .unwrap_or_else(|| "unresolved".into());
+    format!("{directory}:{}", username.as_str())
+}
+
+#[derive(Deserialize)]
 struct PasswordSubmit {
-    username: String,
     password: String,
     csrf_token: String,
 }
@@ -521,20 +583,12 @@ async fn submit_password(
         .check("flow", "flow_submit", ip, None)
         .await?;
 
-    let username = match Username::new(&body.username) {
-        Ok(u) => u,
-        Err(_) => {
-            state
-                .engine
-                .record_flow_error(&id, "invalid_credentials")
-                .await?;
-            return Err(AuthError::InvalidCredentials.into());
-        }
-    };
+    let (directory_id, username) = flow_binding(&flow)?;
+    let identifier_key = flow_rate_key(directory_id, &username);
 
     state
         .rate_limiter
-        .check("flow", "authenticate", ip, Some(username.as_str()))
+        .check("flow", "authenticate", ip, Some(&identifier_key))
         .await?;
 
     let password = match Password::new(SecretString::from(body.password)) {
@@ -553,7 +607,7 @@ async fn submit_password(
     // second step before any session is minted.
     let (identity, proof) = match state
         .engine
-        .verify_login_password(&username, &password)
+        .verify_login_password_in_directory(directory_id, &username, &password)
         .await
     {
         Ok(identity) => identity,
@@ -721,11 +775,13 @@ async fn submit_totp(
         .rate_limiter
         .check("flow", "flow_submit", ip, None)
         .await?;
-    // Per-identity limit is the real brute-force control here: the flow's
-    // attempt cap bounds nothing across freshly-created flows.
+    // Share the identifier budget with password and passphrase attempts,
+    // including attempts made through newly-created flows.
+    let (directory_id, username) = flow_binding(&flow)?;
+    let identifier_key = flow_rate_key(directory_id, &username);
     state
         .rate_limiter
-        .check("flow", "authenticate", ip, Some(&identity_id.to_string()))
+        .check("flow", "authenticate", ip, Some(&identifier_key))
         .await?;
 
     let result = finish_login(
@@ -747,7 +803,6 @@ async fn submit_totp(
 
 #[derive(Deserialize)]
 struct PassphraseLogin {
-    username: String,
     passphrase: String,
     csrf_token: String,
 }
@@ -778,24 +833,16 @@ async fn submit_passphrase(
         .check("flow", "flow_submit", ip, None)
         .await?;
 
-    let username = match Username::new(&body.username) {
-        Ok(u) => u,
-        Err(_) => {
-            state
-                .engine
-                .record_flow_error(&id, "invalid_credentials")
-                .await?;
-            return Err(AuthError::InvalidCredentials.into());
-        }
-    };
+    let (directory_id, username) = flow_binding(&flow)?;
+    let identifier_key = flow_rate_key(directory_id, &username);
     state
         .rate_limiter
-        .check("flow", "authenticate", ip, Some(username.as_str()))
+        .check("flow", "authenticate", ip, Some(&identifier_key))
         .await?;
 
     match state
         .engine
-        .verify_login_passphrase(&username, &body.passphrase)
+        .verify_login_passphrase_in_directory(directory_id, &username, &body.passphrase)
         .await
     {
         Ok((_, proof)) => {
@@ -823,7 +870,6 @@ async fn submit_passphrase(
 
 #[derive(Deserialize)]
 struct RecoverSubmit {
-    username: String,
     passphrase: String,
     new_password: String,
     csrf_token: String,
@@ -855,19 +901,11 @@ async fn submit_recover(
         .check("flow", "flow_submit", ip, None)
         .await?;
 
-    let username = match Username::new(&body.username) {
-        Ok(u) => u,
-        Err(_) => {
-            state
-                .engine
-                .record_flow_error(&id, "invalid_credentials")
-                .await?;
-            return Err(AuthError::InvalidCredentials.into());
-        }
-    };
+    let (directory_id, username) = flow_binding(&flow)?;
+    let identifier_key = flow_rate_key(directory_id, &username);
     state
         .rate_limiter
-        .check("flow", "authenticate", ip, Some(username.as_str()))
+        .check("flow", "authenticate", ip, Some(&identifier_key))
         .await?;
 
     // Validate the new password before touching the passphrase oracle.
@@ -876,7 +914,7 @@ async fn submit_recover(
 
     match state
         .engine
-        .verify_login_passphrase(&username, &body.passphrase)
+        .verify_login_passphrase_in_directory(directory_id, &username, &body.passphrase)
         .await
     {
         Ok((_, proof)) => {
@@ -1080,9 +1118,8 @@ async fn change_password(
 
 #[derive(Deserialize)]
 struct RegisterSubmit {
-    username: String,
     password: String,
-    display_name: String,
+    display_name: Option<String>,
     csrf_token: String,
 }
 
@@ -1093,17 +1130,6 @@ async fn submit_register(
     headers: HeaderMap,
     Json(body): Json<RegisterSubmit>,
 ) -> Result<Response, ApiError> {
-    match state.registration {
-        RegistrationMode::Closed => return Err(AuthError::Forbidden.into()),
-        RegistrationMode::Invite => {
-            return Err(AuthError::Internal(anyhow::anyhow!(
-                "invite-based registration is not yet implemented"
-            ))
-            .into());
-        }
-        RegistrationMode::Open => {}
-    }
-
     let flow = state
         .engine
         .get_browser_login_flow(
@@ -1121,20 +1147,22 @@ async fn submit_register(
         .rate_limiter
         .check("flow", "flow_submit", ip, None)
         .await?;
+    let (directory_id, username) = flow_binding(&flow)?;
+    let identifier_key = flow_rate_key(directory_id, &username);
     state
         .rate_limiter
-        .check("flow", "register", ip, None)
+        .check("flow", "register", ip, Some(&identifier_key))
         .await?;
-
-    let username = Username::new(&body.username)
-        .map_err(|e| AuthError::Validation(ValidationError::from(e)))?;
     let password = Password::new(SecretString::from(body.password))
         .map_err(|e| AuthError::Validation(ValidationError::from(e)))?;
 
+    let display_name = body
+        .display_name
+        .unwrap_or_else(|| username.as_str().to_owned());
     let req = RegisterRequest {
         username,
         password,
-        display_name: body.display_name,
+        display_name,
     };
 
     let mut response = finish_login(

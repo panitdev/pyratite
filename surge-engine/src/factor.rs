@@ -387,13 +387,29 @@ impl Engine {
         &self, username: &Username, passphrase: &str,
     ) -> Result<(Identity, crate::PassphraseProof), AuthError> {
         let directory_id = self.single_directory_id().await?;
+        self.verify_login_passphrase_in_directory(Some(directory_id), username, passphrase)
+            .await
+    }
+
+    /// Verify only within the bound directory. None performs the ordinary
+    /// missing-credential dummy work without selecting a fallback directory.
+    pub async fn verify_login_passphrase_in_directory(
+        &self,
+        directory_id: Option<uuid::Uuid>,
+        username: &Username,
+        passphrase: &str,
+    ) -> Result<(Identity, crate::PassphraseProof), AuthError> {
         let mut conn = self.conn().await?;
         let result: Result<(crate::models::IdentityRow, CredentialPassphraseRow), _> =
             crate::schema::identity::table
                 .inner_join(crate::schema::address::table)
                 .inner_join(credential_passphrase::table)
                 .filter(crate::schema::address::local_part.eq(username.as_str()))
-                .filter(crate::schema::identity::directory_id.eq(directory_id))
+                .filter(
+                    crate::schema::identity::directory_id
+                        .nullable()
+                        .eq(directory_id),
+                )
                 .filter(credential_passphrase::confirmed_at.is_not_null())
                 .select((
                     crate::models::IdentityRow::as_select(),

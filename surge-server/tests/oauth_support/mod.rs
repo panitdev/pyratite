@@ -140,7 +140,7 @@ pub async fn harness_mode(
         auth_ui_origin: AUTH_UI_ORIGIN.to_string(),
         session_ttl_hours: 1,
         registration: surge::router::RegistrationMode::Open,
-        bare_identifier_directory: None,
+        bare_identifier_directory: Some(engine.single_directory_id().await.unwrap()),
         factor_policy: surge::router::FactorPolicy::None,
         browser_public_origin: None,
         session_cors_origins: vec![],
@@ -211,6 +211,21 @@ impl Harness {
         let flow_id = body["flow_id"].as_str().unwrap().to_string();
         let csrf = body["csrf_token"].as_str().unwrap().to_string();
 
+        let response = self
+            .app
+            .clone()
+            .oneshot(
+                Request::post(format!("/v1/flows/{flow_id}/identify"))
+                    .header("content-type", "application/json")
+                    .header("origin", AUTH_UI_ORIGIN)
+                    .body(Body::from(
+                        json!({"identifier": username, "csrf_token": csrf}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
         let resp = self
             .app
             .clone()
@@ -222,7 +237,6 @@ impl Harness {
                     .header("origin", AUTH_UI_ORIGIN)
                     .body(Body::from(
                         json!({
-                            "username": username,
                             "password": password,
                             "csrf_token": csrf,
                         })

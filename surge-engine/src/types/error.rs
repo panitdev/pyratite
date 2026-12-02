@@ -18,6 +18,9 @@ pub enum AuthError {
     #[error("rate limited")]
     RateLimited { retry_after: Duration },
 
+    #[error("signup not allowed")]
+    SignupNotAllowed,
+
     #[error("username taken")]
     UsernameTaken,
 

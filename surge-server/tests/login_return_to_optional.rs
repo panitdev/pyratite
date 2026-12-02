@@ -76,7 +76,7 @@ async fn test_app_with_engine(
         auth_ui_origin: AUTH_UI_ORIGIN.to_string(),
         session_ttl_hours: 1,
         registration: surge::router::RegistrationMode::Open,
-        bare_identifier_directory: None,
+        bare_identifier_directory: Some(engine.single_directory_id().await.unwrap()),
         factor_policy: surge::router::FactorPolicy::None,
         browser_public_origin: None,
         session_cors_origins: vec![],
@@ -90,6 +90,21 @@ async fn test_app_with_engine(
         .expect("router assembly");
 
     (app, token.expose_secret().to_string(), engine)
+}
+
+async fn identify(app: &axum::Router, id: &str, csrf: &Value, cookie: &str, username: &str) {
+    let request = Request::post(format!("/v1/flows/{id}/identify"))
+        .header("cookie", cookie)
+        .header("origin", AUTH_UI_ORIGIN)
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"identifier":username,"csrf_token":csrf}).to_string(),
+        ))
+        .unwrap();
+    assert_eq!(
+        app.clone().oneshot(request).await.unwrap().status(),
+        StatusCode::OK
+    );
 }
 
 fn rand_suffix() -> u32 {
@@ -162,6 +177,7 @@ async fn inline_login_without_return_to_succeeds_and_completes_with_null() {
     let body = body_json(resp).await;
     let flow_id = body["flow_id"].as_str().unwrap().to_string();
     let csrf_token = body["csrf_token"].as_str().unwrap().to_string();
+    identify(&app, &flow_id, &json!(csrf_token), "", &username).await;
 
     let resp = app
         .clone()
@@ -173,7 +189,6 @@ async fn inline_login_without_return_to_succeeds_and_completes_with_null() {
                 .header("origin", AUTH_UI_ORIGIN)
                 .body(Body::from(
                     json!({
-                        "username": username,
                         "password": password,
                         "csrf_token": csrf_token,
                     })
@@ -242,10 +257,26 @@ async fn browser_sign_in_add_and_reauthenticate_preserve_default() {
         let response = app.clone().oneshot(start).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let flow = body_json(response).await;
-        let submit = Request::post(format!("/v1/flows/{}/password", flow["flow_id"].as_str().unwrap()))
-            .header("cookie", &cookie).header("origin", AUTH_UI_ORIGIN)
-            .header("content-type", "application/json")
-            .body(Body::from(json!({"username": username, "password": "correct horse battery staple", "csrf_token": flow["csrf_token"]}).to_string())).unwrap();
+        identify(
+            &app,
+            flow["flow_id"].as_str().unwrap(),
+            &flow["csrf_token"],
+            &cookie,
+            username,
+        )
+        .await;
+        let submit = Request::post(format!(
+            "/v1/flows/{}/password",
+            flow["flow_id"].as_str().unwrap()
+        ))
+        .header("cookie", &cookie)
+        .header("origin", AUTH_UI_ORIGIN)
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"password": "correct horse battery staple", "csrf_token": flow["csrf_token"]})
+                .to_string(),
+        ))
+        .unwrap();
         let response = app.clone().oneshot(submit).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         if !adding {
@@ -301,7 +332,21 @@ async fn concurrent_legacy_add_adopts_original_session_once() {
         assert_eq!(response.headers()["cache-control"], "no-store");
         body_json(response).await
     }
-    fn submit(flow: &Value, cookie: &str, username: &str, password: &str) -> Request<Body> {
+    async fn submit(
+        app: &axum::Router,
+        flow: &Value,
+        cookie: &str,
+        username: &str,
+        password: &str,
+    ) -> Request<Body> {
+        identify(
+            app,
+            flow["flow_id"].as_str().unwrap(),
+            &flow["csrf_token"],
+            cookie,
+            username,
+        )
+        .await;
         Request::post(format!(
             "/v1/flows/{}/password",
             flow["flow_id"].as_str().unwrap()
@@ -311,7 +356,7 @@ async fn concurrent_legacy_add_adopts_original_session_once() {
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
-                "username": username, "password": password, "csrf_token": flow["csrf_token"]
+                "password": password, "csrf_token": flow["csrf_token"]
             })
             .to_string(),
         ))
@@ -321,7 +366,7 @@ async fn concurrent_legacy_add_adopts_original_session_once() {
         let flow = start(app, "/v1/login", "").await;
         let response = app
             .clone()
-            .oneshot(submit(&flow, "", owner, password))
+            .oneshot(submit(app, &flow, "", owner, password).await)
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
@@ -340,7 +385,7 @@ async fn concurrent_legacy_add_adopts_original_session_once() {
     let second = start(&app, "/v1/login?intent=add_account", &legacy).await;
     let response = app
         .clone()
-        .oneshot(submit(&first, &legacy, &personal, "incorrect password"))
+        .oneshot(submit(&app, &first, &legacy, &personal, "incorrect password").await)
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
@@ -355,11 +400,11 @@ async fn concurrent_legacy_add_adopts_original_session_once() {
     let old = body_json(response).await;
     let (a, b, reverse) = tokio::join!(
         app.clone()
-            .oneshot(submit(&first, &legacy, &personal, &password)),
+            .oneshot(submit(&app, &first, &legacy, &personal, &password).await),
         app.clone()
-            .oneshot(submit(&second, &legacy, &personal, &password)),
+            .oneshot(submit(&app, &second, &legacy, &personal, &password).await),
         app.clone()
-            .oneshot(submit(&inverse, &inverse_legacy, &work, &password)),
+            .oneshot(submit(&app, &inverse, &inverse_legacy, &work, &password).await),
     );
     assert_eq!(reverse.unwrap().status(), StatusCode::OK);
     let (a, b) = (a.unwrap(), b.unwrap());
@@ -487,12 +532,19 @@ async fn redirect_login_hands_membership_only_to_live_picker_origins() {
         if index == 3 {
             engine.revoke_service(&grant_name).await.unwrap();
         }
+        identify(
+            &app,
+            &id,
+            &flow["csrf_token"],
+            &cookie,
+            if index == 0 { &work } else { &other },
+        )
+        .await;
         let submit = Request::post(format!("/v1/flows/{id}/password"))
             .header("cookie", &cookie)
             .header("content-type", "application/json")
             .body(Body::from(
                 json!({
-                    "username": if index == 0 { &work } else { &other },
                     "password": "correct horse battery staple", "csrf_token": flow["csrf_token"]
                 })
                 .to_string(),

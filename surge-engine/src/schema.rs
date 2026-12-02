@@ -107,6 +107,8 @@ diesel::table! {
         bound_browser_id -> Nullable<Uuid>,
         bound_legacy_id -> Nullable<Uuid>,
         password_version -> Nullable<Bytea>,
+        directory_id -> Nullable<Uuid>,
+        username -> Nullable<Text>,
     }
 }
 

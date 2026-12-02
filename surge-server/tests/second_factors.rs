@@ -62,7 +62,7 @@ async fn test_app(policy: FactorPolicy) -> (axum::Router, String) {
         auth_ui_origin: AUTH_UI_ORIGIN.to_string(),
         session_ttl_hours: 1,
         registration: surge::router::RegistrationMode::Open,
-        bare_identifier_directory: None,
+        bare_identifier_directory: Some(engine.single_directory_id().await.unwrap()),
         factor_policy: policy,
         browser_public_origin: None,
         session_cors_origins: vec![],
@@ -153,7 +153,29 @@ async fn start_flow(app: &axum::Router) -> (String, String) {
     )
 }
 
-async fn post_flow(app: &axum::Router, flow_id: &str, step: &str, body: Value) -> Response<Body> {
+async fn post_flow(
+    app: &axum::Router,
+    flow_id: &str,
+    step: &str,
+    mut body: Value,
+) -> Response<Body> {
+    if let Some(username) = body.as_object_mut().unwrap().remove("username") {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(format!("/v1/flows/{flow_id}/identify"))
+                    .header("content-type", "application/json")
+                    .header("origin", AUTH_UI_ORIGIN)
+                    .body(Body::from(
+                        json!({"identifier": username, "csrf_token": body["csrf_token"]})
+                            .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
     app.clone()
         .oneshot(
             Request::builder()

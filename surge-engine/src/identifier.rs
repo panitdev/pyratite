@@ -50,6 +50,68 @@ LIMIT 1";
 const RESOLUTION_FLOOR: Duration = Duration::from_millis(20);
 
 impl Engine {
+    /// Bind once, without looking up an account. Unknown and unverified domains
+    /// have the same public result, but no credential can authenticate them.
+    pub async fn identify_login_flow(
+        &self,
+        id: &str,
+        csrf: &str,
+        input: &str,
+        bare_directory: Option<Uuid>,
+    ) -> Result<String, AuthError> {
+        let deadline = Instant::now() + RESOLUTION_FLOOR;
+        let (directory, domain, local) = normalize_identifier(input, bare_directory);
+        let display = match &domain {
+            Some(domain) => format!("{local}@{domain}"),
+            None => input
+                .chars()
+                .take(1024)
+                .collect::<String>()
+                .to_ascii_lowercase(),
+        };
+        let result = async {
+            #[derive(QueryableByName)]
+            struct Bound {
+                #[diesel(sql_type = Text)]
+                username: String,
+            }
+            // One query for hits and misses; no identity/address lookup. The
+            // conditional update makes the binding immutable across concurrent
+            // identify and credential submissions. Repeating it is idempotent.
+            diesel::sql_query(
+                "WITH target AS (
+                SELECT id FROM surge.directory WHERE id = $1 AND $2::text IS NULL
+                UNION ALL SELECT directory_id FROM surge.domain
+                    WHERE name = $2 AND verified_at IS NOT NULL
+            ), binding AS (SELECT (SELECT id FROM target LIMIT 1) AS directory_id)
+            UPDATE surge.login_flow f SET directory_id = b.directory_id, username = $3
+            FROM binding b WHERE f.id = $4 AND f.csrf_token = $5
+                AND f.state = 'created' AND f.expires_at > now() AND f.attempts < 5
+                AND (f.username IS NULL OR (f.username = $3
+                    AND f.directory_id IS NOT DISTINCT FROM b.directory_id))
+            RETURNING f.username",
+            )
+            .bind::<Nullable<SqlUuid>, _>(directory)
+            .bind::<Nullable<Text>, _>(domain)
+            .bind::<Text, _>(&local)
+            .bind::<Text, _>(id)
+            .bind::<Text, _>(csrf)
+            .get_result::<Bound>(&mut self.conn().await?)
+            .await
+            .map(|row| {
+                let _ = row.username;
+                display
+            })
+            .map_err(|e| match e {
+                diesel::result::Error::NotFound => AuthError::InvalidToken,
+                other => AuthError::Internal(other.into()),
+            })
+        }
+        .await;
+        sleep_until(deadline).await;
+        result
+    }
+
     /// Resolve a sign-in identifier to a held, active address. Unknown domains,
     /// unverified claims, unknown names, malformed input and unheld addresses all
     /// return Ok(None). The Option is for trusted authentication code only.

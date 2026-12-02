@@ -95,6 +95,7 @@ mod tests {
                 rate_limiter: None,
                 return_origins: None,
                 registration: None,
+                bare_identifier_directory: None,
                 factor_policy: None,
                 allow_inline: None,
                 multi_account: false,

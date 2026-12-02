@@ -20,6 +20,10 @@ pub struct FlowInfo {
     /// The password-verified identity, set when the flow transitions to
     /// `awaiting_totp` (the mandatory second-factor step). `None` otherwise.
     pub identity_id: Option<IdentityId>,
+    /// None for unresolved domains as well as flows not yet identified.
+    pub directory_id: Option<uuid::Uuid>,
+    /// Some marks an immutable identifier binding, including a failed resolution.
+    pub username: Option<String>,
 }
 
 impl Engine {
@@ -124,6 +128,8 @@ impl Engine {
             attempts: 0,
             error: None,
             identity_id: None,
+            directory_id: None,
+            username: None,
         })
     }
 
@@ -196,6 +202,8 @@ impl Engine {
             attempts: row.attempts,
             error: row.error,
             identity_id: row.identity_id.map(IdentityId::from_uuid),
+            directory_id: row.directory_id,
+            username: row.username,
         })
     }
 

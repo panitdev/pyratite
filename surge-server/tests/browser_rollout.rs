@@ -79,6 +79,7 @@ async fn proxy(h: &Harness) -> (Router, tokio::task::JoinHandle<()>) {
             rate_limiter: None,
             return_origins: None,
             registration: None,
+            bare_identifier_directory: None,
             factor_policy: None,
             allow_inline: None,
             multi_account: false,
@@ -134,9 +135,28 @@ async fn rollout(remote: bool) {
     let register = format!("/v1/flows/{}/register", flow["flow_id"].as_str().unwrap());
     let personal_name = uuid::Uuid::now_v7().simple().to_string();
     let first_password = "correct horse battery staple";
-    let response = call(&app,Method::POST,&register,&legacy,None,Some(json!({
-        "username":personal_name,"display_name":"Personal","password":first_password,"csrf_token":flow["csrf_token"]
-    }))).await;
+    let identify = format!("/v1/flows/{}/identify", flow["flow_id"].as_str().unwrap());
+    let response = call(
+        &app,
+        Method::POST,
+        &identify,
+        &legacy,
+        None,
+        Some(json!({"identifier":personal_name,"csrf_token":flow["csrf_token"]})),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = call(
+        &app,
+        Method::POST,
+        &register,
+        &legacy,
+        None,
+        Some(json!({
+            "display_name":"Personal","password":first_password,"csrf_token":flow["csrf_token"]
+        })),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let cookies: Vec<_> = response
         .headers()

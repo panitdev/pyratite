@@ -1,0 +1,459 @@
+//! DATABASE_URL=postgres://surge_test@127.0.0.1:55444/postgres cargo test -p surge-server --test flow_identify -- --ignored
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Request, StatusCode},
+};
+use diesel::{Connection, PgConnection, connection::SimpleConnection};
+use serde_json::{Value, json};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use surge::{
+    AuthProvider, EmbeddedConfig, EmbeddedProvider,
+    router::{BrowserRouterConfig, RateLimiter},
+};
+use surge_engine::{AuthError, Engine, Password, Username};
+use tower::ServiceExt;
+use uuid::Uuid;
+
+#[derive(Default)]
+struct Limits(Mutex<Vec<String>>);
+#[async_trait::async_trait]
+impl RateLimiter for Limits {
+    async fn check(
+        &self,
+        _: &str,
+        _: &str,
+        _: Option<std::net::IpAddr>,
+        key: Option<&str>,
+    ) -> Result<(), AuthError> {
+        if let Some(key) = key {
+            self.0.lock().unwrap().push(key.to_owned());
+        }
+        Ok(())
+    }
+}
+struct Harness {
+    app: Router,
+    engine: Arc<Engine>,
+    conn: PgConnection,
+    admin: PgConnection,
+    name: String,
+    open: Uuid,
+    managed: Uuid,
+    limits: Arc<Limits>,
+}
+impl Drop for Harness {
+    fn drop(&mut self) {
+        self.admin
+            .batch_execute(&format!("DROP DATABASE {} WITH (FORCE)", self.name))
+            .unwrap();
+    }
+}
+impl Harness {
+    async fn new() -> Self {
+        let base = std::env::var("DATABASE_URL").unwrap();
+        let mut admin = PgConnection::establish(&base).unwrap();
+        let name = format!("surge_flows_{}", Uuid::now_v7().simple());
+        admin
+            .batch_execute(&format!("CREATE DATABASE {name}"))
+            .unwrap();
+        let mut url = url::Url::parse(&base).unwrap();
+        url.set_path(&format!("/{name}"));
+        let provider = Arc::new(
+            EmbeddedProvider::new(EmbeddedConfig {
+                database_url: url.to_string().into(),
+                pepper: "flow-test-pepper".to_string().into(),
+                session_ttl: Duration::from_secs(3600),
+            })
+            .await
+            .unwrap(),
+        );
+        let engine = provider.engine();
+        let open = engine.single_directory_id().await.unwrap();
+        let managed = Uuid::now_v7();
+        let unverified = Uuid::now_v7();
+        let mut conn = PgConnection::establish(url.as_str()).unwrap();
+        conn.batch_execute(&format!("INSERT INTO surge.directory (id, kind) VALUES ('{managed}', 'managed'), ('{unverified}', 'managed')")).unwrap();
+        for (directory, domain, verified) in [
+            (open, "open.test", true),
+            (managed, "managed.test", true),
+            (unverified, "pending.test", false),
+        ] {
+            engine
+                .attach_domain(directory, domain, verified)
+                .await
+                .unwrap();
+            let id = engine
+                .create_identity(directory, &Username::new("alice").unwrap(), "Alice")
+                .await
+                .unwrap()
+                .id;
+            engine
+                .set_password(
+                    id,
+                    &Password::new(format!("password for {domain}").into()).unwrap(),
+                )
+                .await
+                .unwrap();
+        }
+        let limits = Arc::new(Limits::default());
+        let app = provider.browser_router(BrowserRouterConfig {
+            cookie_domain: "test".into(),
+            session_ttl: Duration::from_secs(3600),
+            auth_ui_origin: "https://auth.test".into(),
+            session_cors_origins: vec![],
+            browser_public_origin: None,
+            rate_limiter: Some(limits.clone()),
+            return_origins: None,
+            registration: None,
+            bare_identifier_directory: Some(open),
+            factor_policy: None,
+            allow_inline: Some(true),
+            multi_account: false,
+            oauth_as: None,
+            maintenance_interval: Some(Duration::ZERO),
+        });
+        Self {
+            app,
+            engine,
+            conn,
+            admin,
+            name,
+            open,
+            managed,
+            limits,
+        }
+    }
+    async fn flow(&self) -> surge_engine::FlowInfo {
+        self.engine.create_login_flow(None).await.unwrap()
+    }
+    async fn post(
+        &self,
+        flow: &surge_engine::FlowInfo,
+        step: &str,
+        mut body: Value,
+    ) -> (StatusCode, Value) {
+        body["csrf_token"] = json!(flow.csrf_token);
+        self.request(flow, step, body).await
+    }
+    async fn request(
+        &self,
+        flow: &surge_engine::FlowInfo,
+        step: &str,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        let response = self
+            .app
+            .clone()
+            .oneshot(
+                Request::post(format!("/v1/flows/{}/{step}", flow.id))
+                    .header("origin", "https://auth.test")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        if status.is_success() {
+            assert_eq!(response.headers()["cache-control"], "no-store");
+        }
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+    async fn identify(&self, identifier: &str) -> surge_engine::FlowInfo {
+        let flow = self.flow().await;
+        assert_eq!(
+            self.post(&flow, "identify", json!({"identifier": identifier}))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        flow
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL with CREATE DATABASE"]
+async fn identify_conceals_account_and_domain_existence() {
+    let h = Harness::new().await;
+    for identifier in [
+        "alice@open.test",
+        "absent@open.test",
+        "alice@unknown.test",
+        "alice@pending.test",
+        "absent@pending.test",
+        "alice",
+        "bad@@input",
+    ] {
+        let flow = h.flow().await;
+        let start = tokio::time::Instant::now();
+        let (status, body) = h
+            .post(&flow, "identify", json!({"identifier":identifier}))
+            .await;
+        let elapsed = start.elapsed();
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            body,
+            json!({"next":"password", "identifier_display":identifier})
+        );
+        assert!(
+            elapsed >= Duration::from_millis(20),
+            "{identifier}: {elapsed:?}"
+        );
+        // No identity lookup or identity UUID is stored at the identify step.
+        let bound = h.engine.get_login_flow(&flow.id).await.unwrap();
+        assert!(bound.identity_id.is_none());
+        assert!(bound.username.is_some());
+        if identifier.contains("unknown") || identifier.contains("pending") {
+            assert!(bound.directory_id.is_none());
+        }
+    }
+    // Competing identifiers cannot replace a binding, even concurrently.
+    let race = h.flow().await;
+    let (a, b) = tokio::join!(
+        h.post(&race, "identify", json!({"identifier":"alice@open.test"})),
+        h.post(
+            &race,
+            "identify",
+            json!({"identifier":"alice@managed.test"})
+        ),
+    );
+    assert_eq!(
+        [a.0, b.0]
+            .iter()
+            .filter(|status| **status == StatusCode::OK)
+            .count(),
+        1
+    );
+    let bound = h.engine.get_login_flow(&race.id).await.unwrap();
+    assert_eq!(
+        bound.directory_id,
+        Some(if a.0 == StatusCode::OK {
+            h.open
+        } else {
+            h.managed
+        })
+    );
+    // A bare identifier is disabled when deployment policy is None.
+    let flow = h.flow().await;
+    h.engine
+        .identify_login_flow(&flow.id, &flow.csrf_token, "alice", None)
+        .await
+        .unwrap();
+    assert!(
+        h.engine
+            .get_login_flow(&flow.id)
+            .await
+            .unwrap()
+            .directory_id
+            .is_none()
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL with CREATE DATABASE"]
+async fn credentials_and_signup_use_only_the_immutable_binding() {
+    let mut h = Harness::new().await;
+    for step in ["password", "passphrase", "recover", "register"] {
+        let flow = h.flow().await;
+        let (status, body) = h.post(&flow, step, json!({"username":"alice", "password":"password for open.test", "passphrase":"absent", "new_password":"replacement password", "display_name":"Alice"})).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{step}: {body}");
+        assert_eq!(body["error"], "invalid_token");
+    }
+    let flow = h.identify("ALICE@MANAGED.test").await;
+    assert_eq!(
+        h.post(&flow, "identify", json!({"identifier":"alice@open.test"}))
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        h.post(
+            &flow,
+            "password",
+            json!({"username":"alice@open.test", "password":"password for open.test"})
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, body) = h
+        .post(
+            &flow,
+            "password",
+            json!({"username":"someone-else", "password":"password for managed.test"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["session"]["identity"]["directory_id"],
+        h.managed.to_string()
+    );
+    assert!(
+        h.limits
+            .0
+            .lock()
+            .unwrap()
+            .contains(&format!("{}:alice", h.managed))
+    );
+    for identifier in ["alice@unknown.test", "alice@pending.test"] {
+        let flow = h.identify(identifier).await;
+        assert_eq!(
+            h.post(
+                &flow,
+                "password",
+                json!({"password":"password for pending.test"})
+            )
+            .await
+            .1["error"],
+            "invalid_credentials"
+        );
+    }
+    let managed_identity = h
+        .engine
+        .get_identity_by_username(h.managed, &Username::new("alice").unwrap())
+        .await
+        .unwrap();
+    let phrase = h
+        .engine
+        .begin_passphrase_enrollment(managed_identity.id)
+        .await
+        .unwrap();
+    h.engine
+        .confirm_passphrase(managed_identity.id, &phrase)
+        .await
+        .unwrap();
+    let wrong_tenant = h.identify("alice@open.test").await;
+    assert_eq!(
+        h.post(&wrong_tenant, "passphrase", json!({"passphrase":phrase}))
+            .await
+            .1["error"],
+        "invalid_credentials"
+    );
+    let flow = h.identify("alice@managed.test").await;
+    assert_eq!(
+        h.post(&flow, "passphrase", json!({"passphrase":phrase}))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let flow = h.identify("alice@managed.test").await;
+    assert_eq!(
+        h.post(
+            &flow,
+            "recover",
+            json!({"passphrase":phrase, "new_password":"replacement managed password"})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    for identifier in [
+        "newname@managed.test",
+        "newname@unknown.test",
+        "newname@pending.test",
+    ] {
+        let flow = h.identify(identifier).await;
+        let (status, body) = h
+            .post(
+                &flow,
+                "register",
+                json!({"password":"signup test password", "display_name":"New"}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body["error"], "signup_not_allowed");
+    }
+    let flow = h.identify("newname@open.test").await;
+    let (status, body) = h
+        .post(
+            &flow,
+            "register",
+            json!({"username":"injected", "password":"signup test password"}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["session"]["identity"]["username"], "newname");
+    let flow = h.identify("newname@open.test").await;
+    assert_eq!(
+        h.post(
+            &flow,
+            "register",
+            json!({"password":"signup test password"})
+        )
+        .await
+        .1["error"],
+        "username_taken"
+    );
+    // A valid proof from another tenant is rejected again at completion.
+    let flow = h.identify("alice@managed.test").await;
+    let (_, proof) = h
+        .engine
+        .verify_login_password_in_directory(
+            Some(h.open),
+            &Username::new("alice").unwrap(),
+            &Password::new("password for open.test".to_string().into()).unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        h.engine
+            .finish_login_flow(
+                &flow.id,
+                &flow.csrf_token,
+                None,
+                None,
+                false,
+                surge_engine::VerifiedLogin::Password(proof),
+                "authenticate",
+                None
+            )
+            .await,
+        Err(AuthError::InvalidCredentials)
+    ));
+    let flow = h.identify("another@open.test").await;
+    h.conn
+        .batch_execute(&format!(
+            "UPDATE surge.directory SET signup_policy='admin_only' WHERE id='{}'",
+            h.open
+        ))
+        .unwrap();
+    assert_eq!(
+        h.post(
+            &flow,
+            "register",
+            json!({"password":"signup test password", "display_name":"Another"})
+        )
+        .await
+        .1["error"],
+        "signup_not_allowed"
+    );
+    // CSRF and expiry are checked before an identifier can be bound.
+    let flow = h.flow().await;
+    assert_eq!(
+        h.request(
+            &flow,
+            "identify",
+            json!({"identifier":"alice", "csrf_token":"wrong"})
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    h.conn
+        .batch_execute(&format!(
+            "UPDATE surge.login_flow SET expires_at=now()-interval '1 minute' WHERE id='{}'",
+            flow.id
+        ))
+        .unwrap();
+    assert_eq!(
+        h.post(&flow, "identify", json!({"identifier":"alice"}))
+            .await
+            .1["error"],
+        "session_expired"
+    );
+}

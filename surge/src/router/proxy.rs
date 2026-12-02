@@ -89,6 +89,7 @@ pub(crate) fn proxy_browser_router(config: ProxyConfig) -> Router {
     let credential_entry = Router::new()
         .route("/v1/login", get(proxy_handler))
         .route("/v1/flows/{id}", get(proxy_handler))
+        .route("/v1/flows/{id}/identify", post(proxy_handler))
         .route("/v1/flows/{id}/password", post(proxy_handler))
         .route("/v1/flows/{id}/totp", post(proxy_handler))
         .route("/v1/flows/{id}/passphrase", post(proxy_handler))
@@ -556,6 +557,7 @@ mod tests {
                 rate_limiter: None,
                 return_origins: None,
                 registration: None,
+                bare_identifier_directory: None,
                 factor_policy: None,
                 allow_inline: None,
                 multi_account: false,

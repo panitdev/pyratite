@@ -71,6 +71,7 @@ impl RemoteProvider {
             "session_expired" => AuthError::SessionExpired,
             "identity_disabled" => AuthError::IdentityDisabled,
             "invalid_credentials" => AuthError::InvalidCredentials,
+            "signup_not_allowed" => AuthError::SignupNotAllowed,
             "username_taken" => AuthError::UsernameTaken,
             "not_found" => AuthError::NotFound,
             "forbidden" => AuthError::Forbidden,

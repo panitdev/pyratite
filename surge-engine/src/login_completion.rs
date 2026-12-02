@@ -70,9 +70,6 @@ impl Engine {
             VerifiedLogin::Recover(_, password) => Some(self.hash_password(password)?),
             _ => None,
         };
-        let directory_id = if matches!(&verified, VerifiedLogin::Register(_)) {
-            Some(self.single_directory_id().await?)
-        } else { None };
         let ttl = self.session_ttl;
         let mut conn = self.conn().await?;
         conn.transaction(|conn| {
@@ -102,6 +99,7 @@ impl Engine {
                 if !correct_step {
                     return Err(AuthError::InvalidToken);
                 }
+                let bound_username = flow.username.as_deref().ok_or(AuthError::InvalidToken)?;
                 let mut browser_cookie = None;
                 let browser_id = match (flow.login_intent.as_str(), flow.bound_browser_id, token) {
                     ("legacy", None, None) => None,
@@ -209,8 +207,26 @@ impl Engine {
                 };
                 let identity = match &verified {
                     VerifiedLogin::Register(req) => {
-                        crate::identity::insert_identity(conn, directory_id.ok_or(AuthError::NotFound)?, &req.username, &req.display_name)
-                            .await?
+                        let directory_id = flow.directory_id.ok_or(AuthError::SignupNotAllowed)?;
+                        use crate::schema::directory;
+                        let policy = directory::table
+                            .find(directory_id)
+                            .select(directory::signup_policy)
+                            .for_update()
+                            .first::<String>(conn)
+                            .await?;
+                        if policy != "self_service" {
+                            return Err(AuthError::SignupNotAllowed);
+                        }
+                        let username = Username::new(bound_username)
+                            .map_err(|_| AuthError::InvalidCredentials)?;
+                        crate::identity::insert_identity(
+                            conn,
+                            directory_id,
+                            &username,
+                            &req.display_name,
+                        )
+                        .await?
                     }
                     _ => {
                         let id = verified
@@ -224,6 +240,11 @@ impl Engine {
                             .first(conn)
                             .await?;
                         let identity = crate::identity::row_to_identity(row)?;
+                        if Some(identity.directory_id) != flow.directory_id
+                            || identity.username.as_str() != bound_username
+                        {
+                            return Err(AuthError::InvalidCredentials);
+                        }
                         if identity.state != IdentityState::Active {
                             return Err(AuthError::IdentityDisabled);
                         }
@@ -392,6 +413,17 @@ mod tests {
         engine.set_password(identity.id, &password).await.unwrap();
         let single = engine.create_login_flow(None).await.unwrap();
         let multi = engine.create_login_flow(None).await.unwrap();
+        for flow in [&single, &multi] {
+            engine
+                .identify_login_flow(
+                    &flow.id,
+                    &flow.csrf_token,
+                    username.as_str(),
+                    Some(identity.directory_id),
+                )
+                .await
+                .unwrap();
+        }
         let (_, first) = engine
             .verify_login_password(&username, &password)
             .await
@@ -483,12 +515,17 @@ mod tests {
             VerifiedLogin::Passphrase(login),
             VerifiedLogin::Recover(recovery, password),
         ] {
-            assert_stale(
-                &engine,
-                engine.create_login_flow(None).await.unwrap(),
-                attempt,
-            )
-            .await;
+            let flow = engine.create_login_flow(None).await.unwrap();
+            engine
+                .identify_login_flow(
+                    &flow.id,
+                    &flow.csrf_token,
+                    username.as_str(),
+                    Some(identity.directory_id),
+                )
+                .await
+                .unwrap();
+            assert_stale(&engine, flow, attempt).await;
         }
     }
 }

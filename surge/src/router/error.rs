@@ -21,6 +21,7 @@ impl IntoResponse for ApiError {
             AuthError::IdentityDisabled => (StatusCode::FORBIDDEN, "identity_disabled"),
             AuthError::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
             AuthError::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
+            AuthError::SignupNotAllowed => (StatusCode::FORBIDDEN, "signup_not_allowed"),
             AuthError::UsernameTaken => (StatusCode::CONFLICT, "username_taken"),
             AuthError::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_error"),
             AuthError::NotFound => (StatusCode::NOT_FOUND, "not_found"),

@@ -256,6 +256,7 @@ async fn main() -> anyhow::Result<()> {
 
 This gives you:
 - `GET /v1/login` — login flow initiation
+- `POST /v1/flows/{id}/identify` — bind a username or email before submitting credentials
 - `POST /v1/flows/{id}/password` — password submission
 - `POST /v1/flows/{id}/register` — registration (if mode allows)
 - `GET /v1/whoami` — session introspection
