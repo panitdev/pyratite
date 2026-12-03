@@ -34,13 +34,6 @@ fn legacy_cookie(headers: &HeaderMap) -> Option<SessionToken> {
         .and_then(|cookie| SessionToken::from_raw(cookie.value()))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RegistrationMode {
-    Open,
-    Invite,
-    Closed,
-}
-
 /// Server-wide expectation of which factors a user should have enrolled. A
 /// *soft recommendation* — it never blocks login or registration; it is
 /// surfaced in login/register/whoami responses (the `policy` block) so the
@@ -91,7 +84,6 @@ pub struct BrowserRouterConfig {
     pub rate_limiter: Option<Arc<dyn RateLimiter>>,
     /// Origins `return_to` is allowed to target on `GET /login`.
     pub return_origins: Option<Vec<String>>,
-    pub registration: Option<RegistrationMode>,
     /// Directory for bare identifiers; None disables bare-name sign-in.
     pub bare_identifier_directory: Option<uuid::Uuid>,
     /// Soft factor-enrollment policy surfaced to the frontend (never blocks).
@@ -134,7 +126,6 @@ struct EmbeddedState {
     browser_public_origin: Option<String>,
     rate_limiter: Arc<dyn RateLimiter>,
     return_origins: Vec<String>,
-    registration: RegistrationMode,
     bare_identifier_directory: Option<uuid::Uuid>,
     factor_policy: FactorPolicy,
     multi_account: bool,
@@ -160,7 +151,6 @@ pub(crate) fn embedded_browser_router(
             .rate_limiter
             .expect("embedded mode requires rate_limiter"),
         return_origins: config.return_origins.unwrap_or_default(),
-        registration: config.registration.unwrap_or(RegistrationMode::Closed),
         bare_identifier_directory: config.bare_identifier_directory,
         factor_policy: config.factor_policy.unwrap_or(FactorPolicy::None),
         multi_account: config.multi_account,
@@ -457,11 +447,7 @@ async fn start_login(
         return Ok(Json(json!({
             "flow_id": flow.id,
             "csrf_token": flow.csrf_token,
-            "registration_mode": match state.registration {
-                RegistrationMode::Open => "open",
-                RegistrationMode::Invite => "invite",
-                RegistrationMode::Closed => "closed",
-            },
+            "registration_mode": registration_mode(&state).await?,
         }))
         .into_response());
     }
@@ -489,7 +475,7 @@ async fn get_flow(
         "state": flow.state,
         "csrf_token": flow.csrf_token,
         "error": flow.error,
-        "registration_enabled": state.registration != RegistrationMode::Closed,
+        "registration_enabled": registration_mode(&state).await? == "open",
     })))
 }
 
@@ -1332,4 +1318,20 @@ async fn logout(
     }
     let jar = CookieJar::new().add(removal_cookie(&state.cookie_domain));
     Ok((jar, StatusCode::NO_CONTENT).into_response())
+}
+
+// Registration follows the configured bare-identifier directory's persisted policy.
+async fn registration_mode(state: &EmbeddedState) -> Result<&'static str, ApiError> {
+    let Some(id) = state.bare_identifier_directory else {
+        return Ok("closed");
+    };
+    let directory = match state.engine.get_directory(id).await {
+        Ok(directory) => directory,
+        Err(AuthError::NotFound) => return Ok("closed"),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(match directory.signup_policy.as_str() {
+        "self_service" => "open",
+        _ => "closed",
+    })
 }

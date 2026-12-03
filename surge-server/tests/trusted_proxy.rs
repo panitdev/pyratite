@@ -84,7 +84,6 @@ async fn test_app() -> (axum::Router, Tokens) {
         cookie_domain: "proxy.test".to_string(),
         auth_ui_origin: AUTH_UI_ORIGIN.to_string(),
         session_ttl_hours: 1,
-        registration: surge::router::RegistrationMode::Open,
         bare_identifier_directory: None,
         factor_policy: surge::router::FactorPolicy::None,
         browser_public_origin: None,

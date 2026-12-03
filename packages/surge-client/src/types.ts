@@ -3,7 +3,7 @@
  * returned by the server exactly (snake_case) — see docs/api/browser.
  */
 
-/** Registration mode configured on the deployment (`SURGE_REGISTRATION`). */
+/** Registration availability from the configured directory's signup policy. */
 export type RegistrationMode = "open" | "invite" | "closed";
 
 /**

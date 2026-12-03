@@ -15,6 +15,8 @@ mod flow;
 pub use flow::FlowInfo;
 mod login_completion;
 pub use login_completion::{CompletedLogin, PassphraseProof, PasswordProof, VerifiedLogin};
+mod directory;
+pub use directory::{Directory, DEFAULT_DIRECTORY_ID};
 mod domain;
 pub use domain::Domain;
 mod identity;

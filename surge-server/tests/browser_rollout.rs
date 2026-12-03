@@ -78,7 +78,6 @@ async fn proxy(h: &Harness) -> (Router, tokio::task::JoinHandle<()>) {
             browser_public_origin: None,
             rate_limiter: None,
             return_origins: None,
-            registration: None,
             bare_identifier_directory: None,
             factor_policy: None,
             allow_inline: None,

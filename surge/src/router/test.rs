@@ -94,7 +94,6 @@ mod tests {
                 session_cors_origins: Vec::new(),
                 rate_limiter: None,
                 return_origins: None,
-                registration: None,
                 bare_identifier_directory: None,
                 factor_policy: None,
                 allow_inline: None,

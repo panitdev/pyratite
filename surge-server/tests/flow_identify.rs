@@ -108,7 +108,6 @@ impl Harness {
             browser_public_origin: None,
             rate_limiter: Some(limits.clone()),
             return_origins: None,
-            registration: None,
             bare_identifier_directory: Some(open),
             factor_policy: None,
             allow_inline: Some(true),
@@ -456,4 +455,38 @@ async fn credentials_and_signup_use_only_the_immutable_binding() {
             .1["error"],
         "session_expired"
     );
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres with CREATE DATABASE via DATABASE_URL"]
+async fn registration_metadata_tracks_directory_policy_without_restart() {
+    let h = Harness::new().await;
+    let flow = h.flow().await;
+    for (policy, enabled) in [
+        ("self_service", true),
+        ("admin_only", false),
+        ("invite_only", false),
+        ("self_service", true),
+    ] {
+        h.engine
+            .update_directory(h.open, None, Some(policy))
+            .await
+            .unwrap();
+        let response = h
+            .app
+            .clone()
+            .oneshot(
+                Request::get(format!("/v1/flows/{}", flow.id))
+                    .header("origin", "https://auth.test")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(body["registration_enabled"], enabled, "{policy}");
+    }
 }

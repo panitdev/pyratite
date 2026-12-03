@@ -157,7 +157,6 @@ pub async fn router(
         browser_public_origin: config.browser_public_origin.clone(),
         rate_limiter: Some(rate_limiter),
         return_origins: Some(return_origins),
-        registration: Some(config.registration),
         bare_identifier_directory: config.bare_identifier_directory,
         factor_policy: Some(config.factor_policy),
         allow_inline: Some(config.allow_served_inline),

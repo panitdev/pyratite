@@ -24,10 +24,12 @@ Your application code sees the same `AuthProvider` trait in both modes. Choosing
 | Passwords | Argon2id hashing with a server-side pepper |
 | Service authentication | Bearer tokens for backend calls, limited by grants |
 | OAuth | An OAuth authorization server for registered resource servers |
-| Registration | Open, invite-only, or closed sign-up |
+| Registration | Per-directory self-service or administrative signup policies |
 | Rate limiting | Windowed counters stored in Postgres |
 | Audit logging | A record of security-relevant actions and who took them |
 
 ## Issued credentials keep their meaning
 
 Once Surge issues a session or token, that credential means the same thing for its whole lifetime. Later versions may change API paths or response shapes, but upgrading Surge never invalidates or reinterprets credentials that are already in use.
+
+See [Directory administration](./directories) for CLI commands, domain verification, and signup configuration.

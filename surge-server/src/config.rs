@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use secrecy::SecretString;
 use surge::EmbeddedConfig;
-use surge::router::{FactorPolicy, RegistrationMode};
+use surge::router::FactorPolicy;
 
 pub struct ServerConfig {
     pub database_url: SecretString,
@@ -12,8 +12,7 @@ pub struct ServerConfig {
     pub auth_ui_origin: String,
     pub browser_public_origin: Option<String>,
     pub session_ttl_hours: u64,
-    pub registration: RegistrationMode,
-    /// Explicit directory for bare sign-in names. Unset disables bare names.
+    /// Defaults to the seeded directory; an empty value disables bare names.
     pub bare_identifier_directory: Option<uuid::Uuid>,
     /// Soft, server-wide factor-enrollment recommendation (`SURGE_FACTOR_POLICY`).
     /// Never blocks login/registration; surfaced to the frontend so it can
@@ -85,14 +84,6 @@ impl ServerConfig {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(72);
-        let registration = match std::env::var("SURGE_REGISTRATION")
-            .unwrap_or_else(|_| "open".to_string())
-            .as_str()
-        {
-            "invite" => RegistrationMode::Invite,
-            "closed" => RegistrationMode::Closed,
-            _ => RegistrationMode::Open,
-        };
         let factor_policy = match std::env::var("SURGE_FACTOR_POLICY")
             .unwrap_or_else(|_| "none".to_string())
             .as_str()
@@ -152,7 +143,6 @@ impl ServerConfig {
             auth_ui_origin,
             browser_public_origin: std::env::var("SURGE_BROWSER_PUBLIC_ORIGIN").ok(),
             session_ttl_hours,
-            registration,
             bare_identifier_directory: parse_bare_identifier_directory(
                 std::env::var("SURGE_BARE_IDENTIFIER_DIRECTORY")
                     .ok()
@@ -304,13 +294,15 @@ mod tests {
 }
 
 fn parse_bare_identifier_directory(value: Option<&str>) -> anyhow::Result<Option<uuid::Uuid>> {
-    value
-        .map(|value| {
-            value.parse().map_err(|e| {
-                anyhow::anyhow!("SURGE_BARE_IDENTIFIER_DIRECTORY must be a directory UUID: {e}")
-            })
-        })
-        .transpose()
+    match value {
+        None => Ok(Some(surge_engine::DEFAULT_DIRECTORY_ID)),
+        Some("") => Ok(None),
+        Some(value) => value.parse().map(Some).map_err(|e| {
+            anyhow::anyhow!(
+                "SURGE_BARE_IDENTIFIER_DIRECTORY must be a directory UUID or empty: {e}"
+            )
+        }),
+    }
 }
 
 #[cfg(test)]
@@ -318,14 +310,18 @@ mod identifier_config_tests {
     use super::parse_bare_identifier_directory;
 
     #[test]
-    fn bare_names_require_an_explicit_directory() {
-        assert_eq!(parse_bare_identifier_directory(None).unwrap(), None);
+    fn bare_names_default_to_seed_and_can_be_disabled() {
+        assert_eq!(
+            parse_bare_identifier_directory(None).unwrap(),
+            Some(surge_engine::DEFAULT_DIRECTORY_ID)
+        );
+        assert_eq!(parse_bare_identifier_directory(Some("")).unwrap(), None);
         let id = uuid::Uuid::now_v7();
         assert_eq!(
             parse_bare_identifier_directory(Some(&id.to_string())).unwrap(),
             Some(id)
         );
-        for invalid in ["", "default", "not-a-uuid"] {
+        for invalid in ["default", "not-a-uuid"] {
             assert!(parse_bare_identifier_directory(Some(invalid)).is_err());
         }
     }

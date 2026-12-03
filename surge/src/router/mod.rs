@@ -16,7 +16,7 @@ mod test;
 mod trusted_proxy;
 
 pub(crate) use browser::embedded_browser_router;
-pub use browser::{BrowserRouterConfig, FactorPolicy, RegistrationMode};
+pub use browser::{BrowserRouterConfig, FactorPolicy};
 pub use browser::{DEFAULT_MAINTENANCE_INTERVAL, spawn_maintenance};
 #[cfg(feature = "oauth-as")]
 pub use oauth_as::{

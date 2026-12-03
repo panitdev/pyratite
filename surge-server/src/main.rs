@@ -11,6 +11,8 @@ use surge_server::{cli, config};
 enum Cli {
     Serve(cli::ServeArgs),
     #[command(subcommand)]
+    Directory(cli::DirectoryCommand),
+    #[command(subcommand)]
     Identity(cli::IdentityCommand),
     #[command(subcommand)]
     Svc(cli::SvcCommand),
@@ -33,6 +35,7 @@ async fn main() -> anyhow::Result<()> {
 
     match cli {
         Cli::Serve(args) => cli::serve(args, Arc::clone(&embedded), config).await,
+        Cli::Directory(cmd) => cli::directory(cmd, engine).await,
         Cli::Identity(cmd) => cli::identity(cmd, engine).await,
         Cli::Svc(cmd) => cli::svc(cmd, engine).await,
         Cli::Oauth(cmd) => cli::oauth(cmd, engine, access_ttl).await,

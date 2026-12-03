@@ -1,3 +1,5 @@
+mod directory_cmd;
+pub use directory_cmd::*;
 mod identity_cmd;
 mod oauth_cmd;
 mod serve_cmd;

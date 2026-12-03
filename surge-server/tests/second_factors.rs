@@ -61,7 +61,6 @@ async fn test_app(policy: FactorPolicy) -> (axum::Router, String) {
         cookie_domain: "factors.test".to_string(),
         auth_ui_origin: AUTH_UI_ORIGIN.to_string(),
         session_ttl_hours: 1,
-        registration: surge::router::RegistrationMode::Open,
         bare_identifier_directory: Some(engine.single_directory_id().await.unwrap()),
         factor_policy: policy,
         browser_public_origin: None,
