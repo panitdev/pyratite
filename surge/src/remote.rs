@@ -246,10 +246,12 @@ impl AuthProvider for RemoteProvider {
         Self::parse_or_error(resp).await
     }
 
+    // Username-based provider methods use the server's configured bare directory.
+    // Explicit email/directory lookups are exposed by the service API itself.
     async fn identity_by_username(&self, username: &Username) -> Result<Identity, AuthError> {
         let resp = self
             .authed(reqwest::Method::GET, "/v1/identities")
-            .query(&[("username", username.as_str())])
+            .query(&[("identifier", username.as_str())])
             .send()
             .await
             .map_err(Self::map_reqwest_err)?;
@@ -279,7 +281,7 @@ impl AuthProvider for RemoteProvider {
         let resp = self
             .authed(reqwest::Method::POST, "/v1/register")
             .json(&serde_json::json!({
-                "username": req.username.as_str(),
+                "identifier": req.username.as_str(),
                 "password": req.password.expose(),
                 "display_name": req.display_name,
             }))
@@ -297,7 +299,7 @@ impl AuthProvider for RemoteProvider {
         let resp = self
             .authed(reqwest::Method::POST, "/v1/register-and-authenticate")
             .json(&serde_json::json!({
-                "username": req.username.as_str(),
+                "identifier": req.username.as_str(),
                 "password": req.password.expose(),
                 "display_name": req.display_name,
             }))
@@ -316,7 +318,7 @@ impl AuthProvider for RemoteProvider {
         let resp = self
             .authed(reqwest::Method::POST, "/v1/authenticate/password")
             .json(&serde_json::json!({
-                "username": username.as_str(),
+                "identifier": username.as_str(),
                 "password": password.expose(),
             }))
             .send()

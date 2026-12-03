@@ -30,7 +30,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(revoke_all_sessions),
         )
         .route("/identities/{id}", get(get_identity))
-        .route("/identities", get(get_identity_by_username))
+        .route("/identities", get(lookup_identity))
         .route("/identities/{id}/profile", patch(update_profile))
         .route("/register", post(register))
         .route(
@@ -167,35 +167,54 @@ pub(crate) async fn get_identity(
 }
 
 #[derive(Deserialize)]
-pub(crate) struct UsernameQuery {
-    username: String,
+#[serde(deny_unknown_fields)]
+pub(crate) struct IdentityQuery {
+    identifier: Option<String>,
+    directory_id: Option<Uuid>,
+    username: Option<String>,
 }
 
-pub(crate) async fn get_identity_by_username(
+pub(crate) async fn lookup_identity(
     State(state): State<Arc<AppState>>,
     Extension(auth): Extension<ServiceAuth>,
-    Query(query): Query<UsernameQuery>,
+    Query(query): Query<IdentityQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     require_grant(&auth, "identity_read").map_err(|_| AuthError::Forbidden)?;
-
-    let username = Username::new(&query.username)
-        .map_err(|e| AuthError::Validation(ValidationError::from(e)))?;
-    let identity = state.provider.identity_by_username(&username).await?;
-
+    let identity = match (&query.identifier, query.directory_id, &query.username) {
+        (Some(identifier), None, None) => {
+            let target = state
+                .engine
+                .resolve_identifier(identifier, state.bare_identifier_directory)
+                .await?
+                .ok_or(AuthError::NotFound)?;
+            state.engine.get_identity(target.identity_id).await?
+        }
+        (None, Some(directory), Some(username)) => {
+            let username = Username::new(username)
+                .map_err(|e| AuthError::Validation(ValidationError::from(e)))?;
+            state
+                .engine
+                .get_identity_by_username(directory, &username)
+                .await?
+        }
+        _ => {
+            return Err(AuthError::Validation(ValidationError::Field {
+                field: "identifier",
+                message: "provide identifier or directory_id and username".into(),
+            })
+            .into());
+        }
+    };
     state
         .engine
         .audit(
-            surge_engine::audit::AuditActor::Service {
-                id: auth.service_id.to_string(),
-                name: auth.service_name,
-            },
+            audit_actor(&auth),
             "identity_lookup",
-            json!({"username": username.as_str()}),
+            json!({"directory_id": identity.directory_id, "username": identity.username.as_str()}),
             None,
         )
         .await?;
-
-    Ok(Json(serde_json::to_value(&identity).unwrap()))
+    Ok(Json(identity))
 }
 
 pub(crate) async fn update_profile(
@@ -215,7 +234,7 @@ pub(crate) async fn update_profile(
 
 #[derive(Deserialize)]
 pub(crate) struct RegisterBody {
-    username: String,
+    identifier: String,
     password: String,
     display_name: String,
 }
@@ -227,8 +246,26 @@ pub(crate) async fn register(
 ) -> Result<impl IntoResponse, ApiError> {
     require_grant(&auth, "direct_auth").map_err(|_| AuthError::Forbidden)?;
 
-    let req = parse_register_body(body)?;
-    let identity = state.provider.register(req).await?;
+    let (directory, req) = parse_register_body(&state, body).await?;
+    let identity = state
+        .engine
+        .create_identity(directory, &req.username, &req.display_name)
+        .await?;
+    state
+        .engine
+        .set_password(identity.id, &req.password)
+        .await?;
+    state
+        .engine
+        .audit(
+            surge_engine::audit::AuditActor::Identity {
+                id: identity.id.to_string(),
+            },
+            "register",
+            json!({"identity_id": identity.id}),
+            None,
+        )
+        .await?;
     Ok((
         axum::http::StatusCode::CREATED,
         Json(serde_json::to_value(&identity).unwrap()),
@@ -242,8 +279,12 @@ pub(crate) async fn register_and_authenticate(
 ) -> Result<impl IntoResponse, ApiError> {
     require_grant(&auth, "direct_auth").map_err(|_| AuthError::Forbidden)?;
 
-    let req = parse_register_body(body)?;
-    let issued = state.provider.register_and_authenticate(req).await?;
+    let (directory, req) = parse_register_body(&state, body).await?;
+    let issued = state
+        .engine
+        .create_identity_and_session_in_directory(directory, req)
+        .await?;
+    audit_authentication(&state, &issued, "register_and_authenticate").await?;
     Ok((
         axum::http::StatusCode::CREATED,
         Json(json!({
@@ -253,22 +294,31 @@ pub(crate) async fn register_and_authenticate(
     ))
 }
 
-pub(crate) fn parse_register_body(body: RegisterBody) -> Result<RegisterRequest, AuthError> {
-    let username = Username::new(&body.username)
-        .map_err(|e| AuthError::Validation(ValidationError::from(e)))?;
+async fn parse_register_body(
+    state: &AppState,
+    body: RegisterBody,
+) -> Result<(Uuid, RegisterRequest), AuthError> {
+    let (directory, username) = state
+        .engine
+        .resolve_registration_identifier(&body.identifier, state.bare_identifier_directory)
+        .await?
+        .ok_or(AuthError::NotFound)?;
     let password = Password::new(secrecy::SecretString::from(body.password))
         .map_err(|e| AuthError::Validation(ValidationError::from(e)))?;
 
-    Ok(RegisterRequest {
-        username,
-        password,
-        display_name: body.display_name,
-    })
+    Ok((
+        directory,
+        RegisterRequest {
+            username,
+            password,
+            display_name: body.display_name,
+        },
+    ))
 }
 
 #[derive(Deserialize)]
 pub(crate) struct AuthenticateBody {
-    username: String,
+    identifier: String,
     password: String,
 }
 
@@ -279,20 +329,52 @@ pub(crate) async fn authenticate_password(
 ) -> Result<impl IntoResponse, ApiError> {
     require_grant(&auth, "direct_auth").map_err(|_| AuthError::Forbidden)?;
 
-    let username = Username::new(&body.username)
-        .map_err(|e| AuthError::Validation(ValidationError::from(e)))?;
     let password = Password::new(secrecy::SecretString::from(body.password))
         .map_err(|e| AuthError::Validation(ValidationError::from(e)))?;
-
-    let issued = state
-        .provider
-        .authenticate_password(&username, &password)
+    let target = state
+        .engine
+        .resolve_identifier(&body.identifier, state.bare_identifier_directory)
         .await?;
+    // Misses still perform the password verifier's dummy Argon2 work.
+    let (directory, username) = match target {
+        Some(target) => (Some(target.directory_id), target.username),
+        None => (
+            None,
+            Username::new("unknown").expect("valid dummy username"),
+        ),
+    };
+    let (identity, _) = state
+        .engine
+        .verify_login_password_in_directory(directory, &username, &password)
+        .await?;
+    let issued = state
+        .engine
+        .mint_session(identity.id, AuthMethod::Password)
+        .await?;
+    audit_authentication(&state, &issued, "authenticate").await?;
 
     Ok(Json(json!({
         "session": serde_json::to_value(&issued.session).unwrap(),
         "token": issued.token.expose_secret(),
     })))
+}
+
+async fn audit_authentication(
+    state: &AppState,
+    issued: &IssuedSession,
+    action: &str,
+) -> Result<(), AuthError> {
+    state
+        .engine
+        .audit(
+            surge_engine::audit::AuditActor::Identity {
+                id: issued.session.identity.id.to_string(),
+            },
+            action,
+            json!({"session_id": issued.session.id}),
+            None,
+        )
+        .await
 }
 
 /// Both columns are `TEXT`, so this is a policy cap rather than a column

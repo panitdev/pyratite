@@ -15,6 +15,7 @@ use crate::config::ServerConfig;
 pub struct AppState {
     pub engine: Arc<surge_engine::Engine>,
     pub provider: Arc<dyn AuthProvider>,
+    pub bare_identifier_directory: Option<uuid::Uuid>,
     /// The configured access-token lifetime, when the authorization server
     /// is enabled; sizes the reservation of a deleted resource's URI.
     pub oauth_access_ttl: Option<std::time::Duration>,
@@ -109,6 +110,7 @@ pub async fn router(
         engine: Arc::clone(&engine),
         provider: Arc::clone(&provider),
         oauth_access_ttl: config.oauth_access_ttl(),
+        bare_identifier_directory: config.bare_identifier_directory,
     });
 
     // Raised before anything can be issued, so the record is never behind the

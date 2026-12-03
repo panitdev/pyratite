@@ -107,6 +107,7 @@ async fn ownership_operator_verification_and_read_grant() {
         engine: engine.clone(),
         provider: embedded,
         oauth_access_ttl: None,
+        bare_identifier_directory: Some(directory),
     }));
     async fn read(app: &axum::Router, token: Option<&str>, name: &str) -> (StatusCode, Value) {
         let mut req = Request::builder().uri(format!("/domains/{name}"));

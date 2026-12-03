@@ -112,6 +112,39 @@ impl Engine {
         result
     }
 
+    /// Resolve the directory and local part for trusted service registration.
+    /// Unlike sign-in resolution, the address need not exist yet. Only verified
+    /// domains route here; bare names follow the caller's deployment policy.
+    pub async fn resolve_registration_identifier(
+        &self,
+        input: &str,
+        bare_directory: Option<Uuid>,
+    ) -> Result<Option<(Uuid, Username)>, AuthError> {
+        use diesel::OptionalExtension;
+        #[derive(QueryableByName)]
+        struct DirectoryRow {
+            #[diesel(sql_type = SqlUuid)]
+            id: Uuid,
+        }
+        let (directory, domain, local) = normalize_identifier(input, bare_directory);
+        let row = diesel::sql_query(
+            "SELECT id FROM surge.directory WHERE id = $1 AND $2::text IS NULL
+             UNION ALL SELECT directory_id AS id FROM surge.domain
+                 WHERE name = $2 AND verified_at IS NOT NULL LIMIT 1",
+        )
+        .bind::<Nullable<SqlUuid>, _>(directory)
+        .bind::<Nullable<Text>, _>(domain)
+        .get_result::<DirectoryRow>(&mut self.conn().await?)
+        .await
+        .optional()?;
+        row.map(|row| {
+            let username = Username::new(&local)
+                .map_err(|e| AuthError::Validation(crate::ValidationError::from(e)))?;
+            Ok((row.id, username))
+        })
+        .transpose()
+    }
+
     /// Resolve a sign-in identifier to a held, active address. Unknown domains,
     /// unverified claims, unknown names, malformed input and unheld addresses all
     /// return Ok(None). The Option is for trusted authentication code only.

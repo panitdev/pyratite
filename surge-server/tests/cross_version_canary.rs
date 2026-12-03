@@ -121,7 +121,7 @@ async fn test_app_inner() -> (axum::Router, Arc<surge_engine::Engine>, String, S
         auth_ui_origin: AUTH_UI_ORIGIN.to_string(),
         session_ttl_hours: 1,
         registration: surge::router::RegistrationMode::Open,
-        bare_identifier_directory: None,
+        bare_identifier_directory: Some(engine.single_directory_id().await.unwrap()),
         factor_policy: surge::router::FactorPolicy::None,
         browser_public_origin: None,
         session_cors_origins: vec![],
@@ -178,7 +178,7 @@ async fn register_identity(app: &axum::Router, token: &str, username: &str) -> S
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
-                        "username": username,
+                        "identifier": username,
                         "password": password,
                         "display_name": username,
                     })
@@ -221,6 +221,21 @@ async fn mint_browser(app: &axum::Router, version: &str, username: &str, passwor
     let resp = app
         .clone()
         .oneshot(
+            Request::post(format!("/{version}/flows/{flow_id}/identify"))
+                .header("content-type", "application/json")
+                .header("origin", AUTH_UI_ORIGIN)
+                .body(Body::from(
+                    json!({"identifier": username, "csrf_token": csrf_token}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "identify failed");
+
+    let resp = app
+        .clone()
+        .oneshot(
             Request::builder()
                 .method("POST")
                 .uri(format!("/{version}/flows/{flow_id}/password"))
@@ -228,7 +243,6 @@ async fn mint_browser(app: &axum::Router, version: &str, username: &str, passwor
                 .header("origin", AUTH_UI_ORIGIN)
                 .body(Body::from(
                     json!({
-                        "username": username,
                         "password": password,
                         "csrf_token": csrf_token,
                     })
@@ -307,7 +321,7 @@ async fn mint_service(
                 .header("authorization", format!("Bearer {token}"))
                 .header("content-type", "application/json")
                 .body(Body::from(
-                    json!({ "username": username, "password": password }).to_string(),
+                    json!({ "identifier": username, "password": password }).to_string(),
                 ))
                 .unwrap(),
         )

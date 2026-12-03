@@ -35,6 +35,16 @@ impl Engine {
         req: RegisterRequest,
     ) -> Result<IssuedSession, AuthError> {
         let directory_id = self.single_directory_id().await?;
+        self.create_identity_and_session_in_directory(directory_id, req)
+            .await
+    }
+
+    /// Atomic service registration in an explicitly resolved directory.
+    pub async fn create_identity_and_session_in_directory(
+        &self,
+        directory_id: uuid::Uuid,
+        req: RegisterRequest,
+    ) -> Result<IssuedSession, AuthError> {
         let hash = self.hash_password(&req.password)?;
         let ttl = self.session_ttl;
         let mut conn = self.conn().await?;
