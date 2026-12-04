@@ -31,6 +31,38 @@ SURGE_BARE_IDENTIFIER_DIRECTORY='' surge-server serve
 
 Full identifiers such as `alice@example.com` resolve through the domain's verified owner independently of this setting. Browser flow metadata reflects the configured bare-identifier directory's current signup policy; it reports registration closed when bare identifiers are disabled.
 
+## Sign-in, sessions and tokens
+
+Browser sign-in starts with `POST /v1/flows/{id}/identify` and a body of `{ identifier, csrf_token }`. Surge binds the flow to a directory and username and answers `{ next, identifier_display }`. The answer is the same for known accounts, unknown accounts and unknown or unverified domains. The password, passphrase and register steps take no username; they use the flow's binding and reject an unbound flow.
+
+Sessions (`whoami` and `/v1/sessions/verify`) carry these fields beside `identity`:
+
+| Field | Meaning |
+| --- | --- |
+| `directory_id` | The identity's directory |
+| `directory_kind` | `open` or `managed` |
+| `username` | The local part within the directory |
+| `address` | `username@primary_domain`, or `null` while the directory has no verified domain |
+| `address_id` | The address row's UUID; a reused name gets a new ID |
+
+OAuth access tokens add `directory_id`, `address_id` and `email` (the canonical address, omitted without a domain). Tokens issued before the migration keep working until they expire, without these claims. `/oauth2/userinfo` returns the same fields as the session, plus `email`. Services read the address from these claims and never build it from a username.
+
+## Service API
+
+`GET /v1/identities` takes `?identifier=local@domain`, or `?directory_id=<uuid>&username=<name>`. `POST /v1/register` and `POST /v1/authenticate/password` take an `identifier`. Requests that still send a bare `username` field fail.
+
+The `domain_read` grant allows `GET /v1/domains/{name}`, which returns `{ name, directory_id, verified_at }`. A service that binds mail or other resources to a domain uses it to check that Surge has verified the domain for the right directory. Grant it when creating the service:
+
+```sh
+surge-server svc create --name herald --grant introspect identity_read domain_read
+```
+
+`svc` has no command to change an existing service's grants. Create a new service and rotate its token, or update `surge.service.grants` directly while the service is stopped.
+
+## Inline sign-in
+
+By default a served Surge accepts credential entry (identify, password, passphrase, register) only from `SURGE_AUTH_UI_ORIGIN`, so apps redirect to the Auth UI. To let an app sign in inline with its own dialog, set `SURGE_ALLOW_SERVED_INLINE=1`. The app then proxies credential requests through its own origin, and Surge sees the app's address rather than the browser's for rate limiting. Pass a trusted `X-Forwarded-For` or accept coarser limits. Add the app's origin to `SURGE_SESSION_CORS_ORIGINS` so it can call `whoami` and `logout`.
+
 ## Domains and roles
 
 ```sh
@@ -55,4 +87,4 @@ surge-server directory create --kind open --signup-policy self_service
 surge-server directory domain add <new-directory-id> panit.so --verified
 ```
 
-Set `SURGE_BARE_IDENTIFIER_DIRECTORY` to the new directory UUID before restarting. Existing identities and addresses remain in the seeded directory. The domain names in this example are deployment choices; self-hosted operators supply their own.
+Set `SURGE_BARE_IDENTIFIER_DIRECTORY` to the new directory UUID before restarting. Migration 22 does not revoke sessions; if you want everyone to sign in again, revoke them in SQL while traffic is stopped (see your deployment runbook). Existing identities and addresses remain in the seeded directory. The domain names in this example are deployment choices; self-hosted operators supply their own.
