@@ -88,6 +88,7 @@ pub(crate) fn proxy_browser_router(config: ProxyConfig) -> Router {
     // handler needs the path exactly as upstream expects to receive it.
     let credential_entry = Router::new()
         .route("/v1/login", get(proxy_handler))
+        .route("/v1/registration", get(proxy_handler))
         .route("/v1/flows/{id}", get(proxy_handler))
         .route("/v1/flows/{id}/identify", post(proxy_handler))
         .route("/v1/flows/{id}/password", post(proxy_handler))
@@ -466,6 +467,33 @@ mod tests {
             received.headers[http::header::COOKIE],
             "surge_browser=browser"
         );
+    }
+
+    /// Registration metadata is credential-entry: forwarded unchanged and
+    /// answered under the auth UI's narrow CORS zone.
+    #[tokio::test]
+    async fn registration_is_forwarded_upstream() {
+        use tower::ServiceExt;
+
+        let (upstream, captured) = spawn_upstream().await;
+
+        let response = test_router(upstream)
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/v1/registration")
+                    .header("origin", "https://app.example.com")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            response.headers()[http::header::ACCESS_CONTROL_ALLOW_ORIGIN],
+            "https://app.example.com"
+        );
+        assert_eq!(captured.lock().unwrap().path, "/v1/registration");
     }
 
     /// Upstream keys rate limits on the address this header states, so a

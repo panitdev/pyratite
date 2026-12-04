@@ -13,7 +13,7 @@ use axum_extra::extract::CookieJar;
 use secrecy::SecretString;
 use serde::Deserialize;
 use serde_json::json;
-use surge_engine::{Engine, VerifiedLogin};
+use surge_engine::{Directory, Engine, VerifiedLogin};
 use tracing::warn;
 
 use super::cookie::{removal_cookie, session_cookie};
@@ -264,6 +264,7 @@ impl V1Router {
     fn into_router(self) -> Router {
         let credential_entry = Router::new()
             .route("/login", get(start_login))
+            .route("/registration", get(get_registration))
             .route("/flows/{id}", get(get_flow))
             .route("/flows/{id}/identify", post(identify))
             .route("/flows/{id}/password", post(submit_password))
@@ -447,7 +448,11 @@ async fn start_login(
         return Ok(Json(json!({
             "flow_id": flow.id,
             "csrf_token": flow.csrf_token,
-            "registration_mode": registration_mode(&state).await?,
+            "registration_mode": if registration_open(signup_directory(&state).await?.as_ref()) {
+                "open"
+            } else {
+                "closed"
+            },
         }))
         .into_response());
     }
@@ -475,7 +480,7 @@ async fn get_flow(
         "state": flow.state,
         "csrf_token": flow.csrf_token,
         "error": flow.error,
-        "registration_enabled": registration_mode(&state).await? == "open",
+        "registration_enabled": registration_open(signup_directory(&state).await?.as_ref()),
     })))
 }
 
@@ -1320,18 +1325,33 @@ async fn logout(
     Ok((jar, StatusCode::NO_CONTENT).into_response())
 }
 
-// Registration follows the configured bare-identifier directory's persisted policy.
-async fn registration_mode(state: &EmbeddedState) -> Result<&'static str, ApiError> {
+// Registration follows the configured bare-identifier directory's persisted
+// policy, read per request so a policy change needs no restart. None when
+// bare-name sign-in is disabled or its directory no longer exists.
+async fn signup_directory(state: &EmbeddedState) -> Result<Option<Directory>, ApiError> {
     let Some(id) = state.bare_identifier_directory else {
-        return Ok("closed");
+        return Ok(None);
     };
-    let directory = match state.engine.get_directory(id).await {
-        Ok(directory) => directory,
-        Err(AuthError::NotFound) => return Ok("closed"),
-        Err(error) => return Err(error.into()),
-    };
-    Ok(match directory.signup_policy.as_str() {
-        "self_service" => "open",
-        _ => "closed",
-    })
+    match state.engine.get_directory(id).await {
+        Ok(directory) => Ok(Some(directory)),
+        Err(AuthError::NotFound) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn registration_open(directory: Option<&Directory>) -> bool {
+    directory.is_some_and(|directory| directory.signup_policy == "self_service")
+}
+
+/// Whether self-service registration is open, and the domain a new bare name
+/// registers into. The domain is the directory's primary domain, which is
+/// only ever one of its verified domains.
+async fn get_registration(
+    State(state): State<Arc<EmbeddedState>>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let directory = signup_directory(&state).await?;
+    Ok(Json(json!({
+        "enabled": registration_open(directory.as_ref()),
+        "domain": directory.and_then(|directory| directory.primary_domain),
+    })))
 }

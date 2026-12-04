@@ -45,6 +45,7 @@ struct Harness {
     managed: Uuid,
     unverified: Uuid,
     limits: Arc<Limits>,
+    provider: Arc<EmbeddedProvider>,
 }
 impl Drop for Harness {
     fn drop(&mut self) {
@@ -52,6 +53,27 @@ impl Drop for Harness {
             .batch_execute(&format!("DROP DATABASE {} WITH (FORCE)", self.name))
             .unwrap();
     }
+}
+fn router(
+    provider: &Arc<EmbeddedProvider>,
+    limits: &Arc<Limits>,
+    bare_identifier_directory: Option<Uuid>,
+) -> Router {
+    Arc::clone(provider).browser_router(BrowserRouterConfig {
+        cookie_domain: "test".into(),
+        session_ttl: Duration::from_secs(3600),
+        auth_ui_origin: "https://auth.test".into(),
+        session_cors_origins: vec![],
+        browser_public_origin: None,
+        rate_limiter: Some(limits.clone()),
+        return_origins: None,
+        bare_identifier_directory,
+        factor_policy: None,
+        allow_inline: Some(true),
+        multi_account: false,
+        oauth_as: None,
+        maintenance_interval: Some(Duration::ZERO),
+    })
 }
 impl Harness {
     async fn new() -> Self {
@@ -101,21 +123,7 @@ impl Harness {
                 .unwrap();
         }
         let limits = Arc::new(Limits::default());
-        let app = provider.browser_router(BrowserRouterConfig {
-            cookie_domain: "test".into(),
-            session_ttl: Duration::from_secs(3600),
-            auth_ui_origin: "https://auth.test".into(),
-            session_cors_origins: vec![],
-            browser_public_origin: None,
-            rate_limiter: Some(limits.clone()),
-            return_origins: None,
-            bare_identifier_directory: Some(open),
-            factor_policy: None,
-            allow_inline: Some(true),
-            multi_account: false,
-            oauth_as: None,
-            maintenance_interval: Some(Duration::ZERO),
-        });
+        let app = router(&provider, &limits, Some(open));
         Self {
             app,
             engine,
@@ -126,7 +134,12 @@ impl Harness {
             managed,
             unverified,
             limits,
+            provider,
         }
+    }
+    /// The same database behind a router with another bare-identifier binding.
+    fn router(&self, bare_identifier_directory: Option<Uuid>) -> Router {
+        router(&self.provider, &self.limits, bare_identifier_directory)
     }
     async fn flow(&self) -> surge_engine::FlowInfo {
         self.engine.create_login_flow(None).await.unwrap()
@@ -561,4 +574,62 @@ async fn bare_identify_displays_the_directory_primary_domain() {
         .0,
         StatusCode::UNAUTHORIZED
     );
+}
+
+async fn get_registration(app: &Router) -> Value {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/v1/registration")
+                .header("origin", "https://auth.test")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "no-store");
+    assert_eq!(
+        response.headers()["access-control-allow-origin"],
+        "https://auth.test"
+    );
+    serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL with CREATE DATABASE"]
+async fn registration_reports_the_signup_directory_and_its_domain() {
+    let h = Harness::new().await;
+    // The open directory signs up into its verified primary domain.
+    assert_eq!(
+        get_registration(&h.app).await,
+        json!({"enabled": true, "domain": "open.test"})
+    );
+    // A closed policy keeps the domain but disables registration, and the
+    // change shows without a restart.
+    h.engine
+        .update_directory(h.open, None, Some("admin_only"))
+        .await
+        .unwrap();
+    assert_eq!(
+        get_registration(&h.app).await,
+        json!({"enabled": false, "domain": "open.test"})
+    );
+    // A directory whose only claim is unverified has no domain to offer.
+    h.engine
+        .update_directory(h.unverified, None, Some("self_service"))
+        .await
+        .unwrap();
+    assert_eq!(
+        get_registration(&h.router(Some(h.unverified))).await,
+        json!({"enabled": true, "domain": null})
+    );
+    // Disabled bare-name sign-in and a missing directory both report closed.
+    for directory in [None, Some(Uuid::now_v7())] {
+        assert_eq!(
+            get_registration(&h.router(directory)).await,
+            json!({"enabled": false, "domain": null}),
+            "{directory:?}"
+        );
+    }
 }
