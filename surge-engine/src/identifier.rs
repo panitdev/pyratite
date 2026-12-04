@@ -61,9 +61,13 @@ impl Engine {
     ) -> Result<String, AuthError> {
         let deadline = Instant::now() + RESOLUTION_FLOOR;
         let (directory, domain, local) = normalize_identifier(input, bare_directory);
-        let display = match &domain {
-            Some(domain) => format!("{local}@{domain}"),
-            None => input
+        // A bare name shows as local@primary_domain of its directory, read in
+        // the same statement as the binding. The domain depends only on the
+        // directory row, never on whether the name is held.
+        let display = |primary_domain: Option<String>| match (&domain, primary_domain) {
+            (Some(domain), _) => format!("{local}@{domain}"),
+            (None, Some(primary)) if directory.is_some() => format!("{local}@{primary}"),
+            (None, _) => input
                 .chars()
                 .take(1024)
                 .collect::<String>()
@@ -74,25 +78,29 @@ impl Engine {
             struct Bound {
                 #[diesel(sql_type = Text)]
                 username: String,
+                #[diesel(sql_type = Nullable<Text>)]
+                primary_domain: Option<String>,
             }
             // One query for hits and misses; no identity/address lookup. The
             // conditional update makes the binding immutable across concurrent
             // identify and credential submissions. Repeating it is idempotent.
             diesel::sql_query(
                 "WITH target AS (
-                SELECT id FROM surge.directory WHERE id = $1 AND $2::text IS NULL
-                UNION ALL SELECT directory_id FROM surge.domain
+                SELECT id, primary_domain::text AS primary_domain FROM surge.directory
+                    WHERE id = $1 AND $2::text IS NULL
+                UNION ALL SELECT directory_id, NULL::text FROM surge.domain
                     WHERE name = $2 AND verified_at IS NOT NULL
-            ), binding AS (SELECT (SELECT id FROM target LIMIT 1) AS directory_id)
+            ), binding AS (SELECT t.id AS directory_id, t.primary_domain
+                FROM (SELECT 1) one LEFT JOIN (SELECT * FROM target LIMIT 1) t ON true)
             UPDATE surge.login_flow f SET directory_id = b.directory_id, username = $3
             FROM binding b WHERE f.id = $4 AND f.csrf_token = $5
                 AND f.state = 'created' AND f.expires_at > now() AND f.attempts < 5
                 AND (f.username IS NULL OR (f.username = $3
                     AND f.directory_id IS NOT DISTINCT FROM b.directory_id))
-            RETURNING f.username",
+            RETURNING f.username, b.primary_domain",
             )
             .bind::<Nullable<SqlUuid>, _>(directory)
-            .bind::<Nullable<Text>, _>(domain)
+            .bind::<Nullable<Text>, _>(domain.as_deref())
             .bind::<Text, _>(&local)
             .bind::<Text, _>(id)
             .bind::<Text, _>(csrf)
@@ -100,7 +108,7 @@ impl Engine {
             .await
             .map(|row| {
                 let _ = row.username;
-                display
+                display(row.primary_domain)
             })
             .map_err(|e| match e {
                 diesel::result::Error::NotFound => AuthError::InvalidToken,

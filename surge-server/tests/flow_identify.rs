@@ -43,6 +43,7 @@ struct Harness {
     name: String,
     open: Uuid,
     managed: Uuid,
+    unverified: Uuid,
     limits: Arc<Limits>,
 }
 impl Drop for Harness {
@@ -123,6 +124,7 @@ impl Harness {
             name,
             open,
             managed,
+            unverified,
             limits,
         }
     }
@@ -186,6 +188,7 @@ async fn identify_conceals_account_and_domain_existence() {
         "alice@pending.test",
         "absent@pending.test",
         "alice",
+        "absent",
         "bad@@input",
     ] {
         let flow = h.flow().await;
@@ -195,9 +198,15 @@ async fn identify_conceals_account_and_domain_existence() {
             .await;
         let elapsed = start.elapsed();
         assert_eq!(status, StatusCode::OK);
+        // A bare name is shown at its directory's primary domain.
+        let display = if identifier.contains('@') {
+            identifier.to_owned()
+        } else {
+            format!("{identifier}@open.test")
+        };
         assert_eq!(
             body,
-            json!({"next":"password", "identifier_display":identifier})
+            json!({"next":"password", "identifier_display":display})
         );
         assert!(
             elapsed >= Duration::from_millis(20),
@@ -489,4 +498,67 @@ async fn registration_metadata_tracks_directory_policy_without_restart() {
                 .unwrap();
         assert_eq!(body["registration_enabled"], enabled, "{policy}");
     }
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL with CREATE DATABASE"]
+async fn bare_identify_displays_the_directory_primary_domain() {
+    let h = Harness::new().await;
+    // Known and unknown bare names get the same body apart from the name.
+    let mut bodies = Vec::new();
+    for identifier in ["Alice", "absent"] {
+        let flow = h.flow().await;
+        let start = tokio::time::Instant::now();
+        let (status, body) = h
+            .post(&flow, "identify", json!({"identifier":identifier}))
+            .await;
+        assert!(start.elapsed() >= Duration::from_millis(20));
+        assert_eq!(status, StatusCode::OK);
+        bodies.push(body);
+    }
+    assert_eq!(
+        bodies[0],
+        json!({"next":"password", "identifier_display":"alice@open.test"})
+    );
+    assert_eq!(
+        bodies[1],
+        json!({"next":"password", "identifier_display":"absent@open.test"})
+    );
+    // A directory without a primary domain (its only claim is unverified),
+    // a missing directory, and disabled bare sign-in all keep the bare name.
+    for (directory, name) in [
+        (Some(h.unverified), "Alice"),
+        (Some(h.unverified), "absent"),
+        (Some(Uuid::now_v7()), "alice"),
+        (None, "alice"),
+    ] {
+        let flow = h.flow().await;
+        let display = h
+            .engine
+            .identify_login_flow(&flow.id, &flow.csrf_token, name, directory)
+            .await
+            .unwrap();
+        assert_eq!(display, name.to_ascii_lowercase(), "{directory:?} {name}");
+    }
+    // Repeating identify returns the same display, and a rebound flow is
+    // still rejected rather than leaking another directory's domain.
+    let flow = h.identify("alice").await;
+    assert_eq!(
+        h.post(&flow, "identify", json!({"identifier":"alice"}))
+            .await,
+        (
+            StatusCode::OK,
+            json!({"next":"password", "identifier_display":"alice@open.test"})
+        )
+    );
+    assert_eq!(
+        h.post(
+            &flow,
+            "identify",
+            json!({"identifier":"alice@managed.test"})
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
 }
