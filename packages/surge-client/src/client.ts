@@ -18,6 +18,7 @@ import type {
   PasswordSubmitResult,
   RecoverSubmit,
   RegisterSubmit,
+  RegistrationInfo,
   Session,
   TotpEnrollment,
   TotpSubmit,
@@ -117,6 +118,21 @@ export class SurgeClient {
     );
     if (!response.ok) throw await errorFromResponse(response);
     return (await response.json()) as Flow;
+  }
+
+  /**
+   * Reads the deployment's registration settings (`GET /v1/registration`):
+   * whether self-service signup is open, and the domain new accounts are
+   * created under. `domain` is `null` when the signup directory has no
+   * verified domain; register a bare name then.
+   */
+  async getRegistration(): Promise<RegistrationInfo> {
+    const response = await this.fetch(`${this.baseUrl}/v1/registration`, {
+      headers: { Accept: "application/json" },
+      credentials: "include",
+    });
+    if (!response.ok) throw await errorFromResponse(response);
+    return (await response.json()) as RegistrationInfo;
   }
 
   /** Loads the consent flow identified by the auth UI's `consent_flow` query parameter. */

@@ -77,6 +77,14 @@ export interface FlowInit {
   registration_mode: RegistrationMode;
 }
 
+/** Response of `GET /v1/registration`. */
+export interface RegistrationInfo {
+  /** Whether the signup directory allows self-service registration. */
+  enabled: boolean;
+  /** The signup directory's verified primary domain, or `null` without one. */
+  domain: string | null;
+}
+
 /** Response of `GET /v1/flows/{id}`. */
 export interface Flow {
   /** Flow ID, prefixed `aeg_f_`. */

@@ -173,6 +173,25 @@ describe("getFlow", () => {
   });
 });
 
+describe("getRegistration", () => {
+  for (const info of [
+    { enabled: true, domain: "example.com" },
+    { enabled: false, domain: null },
+  ]) {
+    test(`reads ${JSON.stringify(info)}`, async () => {
+      const { client, requests } = mockClient(json(info));
+      expect(await client.getRegistration()).toEqual(info);
+      expect(requests[0]!.url).toBe("https://auth.example.com/v1/registration");
+      expect(requests[0]!.init?.credentials).toBe("include");
+    });
+  }
+
+  test("surfaces server errors", async () => {
+    const { client } = mockClient(json({ error: "internal_error" }, 500));
+    await expect(client.getRegistration()).rejects.toMatchObject({ status: 500 });
+  });
+});
+
 describe("identify", () => {
   for (const identifier of ["alice", "alice@example.com", "unknown@unknown.example"]) {
     test(`binds ${identifier} and returns the display identifier`, async () => {

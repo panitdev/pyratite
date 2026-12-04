@@ -26,6 +26,7 @@ export type {
   PolicyBlock,
   RecoverSubmit,
   RegisterSubmit,
+  RegistrationInfo,
   RegistrationMode,
   Session,
   TotpEnrollment,
@@ -41,4 +42,5 @@ export {
   type ServicePasswordSubmit,
   type IssuedSession,
   type DomainResult,
+  type DirectoryDomain,
 } from "./service.js";

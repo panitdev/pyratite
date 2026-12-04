@@ -34,6 +34,13 @@ export interface DomainResult {
   verified_at: string | null;
 }
 
+/** One entry of `GET /v1/directories/{id}/domains`. */
+export interface DirectoryDomain {
+  name: string;
+  /** ISO 8601, or null while ownership is unverified. */
+  verified_at: string | null;
+}
+
 /** Server-side client for directory-aware service API calls. */
 export class SurgeServiceClient {
   readonly baseUrl: string;
@@ -71,6 +78,14 @@ export class SurgeServiceClient {
   /** Reads domain ownership; requires `domain_read`. */
   async getDomain(name: string): Promise<DomainResult> {
     return this.request<DomainResult>(`/v1/domains/${encodeURIComponent(name)}`, "GET");
+  }
+
+  /** Lists every domain a directory owns, verified or not; requires `domain_read`. */
+  async getDirectoryDomains(directoryId: string): Promise<DirectoryDomain[]> {
+    return this.request<DirectoryDomain[]>(
+      `/v1/directories/${encodeURIComponent(directoryId)}/domains`,
+      "GET",
+    );
   }
 
   private async request<T>(path: string, method: string, body?: unknown): Promise<T> {

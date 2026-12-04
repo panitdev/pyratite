@@ -74,6 +74,22 @@ describe("service API", () => {
     expect(requests[0]!.init?.method).toBe("GET");
   });
 
+  test("lists a directory's domains and escapes the directory path segment", async () => {
+    const domains = [
+      { name: "example.com", verified_at: "2026-12-02T00:00:00Z" },
+      { name: "pending.example", verified_at: null },
+    ];
+    const { client, requests } = mockClient(domains);
+    expect(await client.getDirectoryDomains("dir/id")).toEqual(domains);
+    expect(requests[0]!.url).toBe("https://auth.example.com/v1/directories/dir%2Fid/domains");
+    expect(requests[0]!.init?.method).toBe("GET");
+  });
+
+  test("lists an empty directory as an empty array", async () => {
+    const { client } = mockClient([]);
+    expect(await client.getDirectoryDomains("directory-id")).toEqual([]);
+  });
+
   for (const [code, status] of [["not_found", 404], ["forbidden", 403], ["invalid_credentials", 401]] as const) {
     test(`surfaces ${code}`, async () => {
       const { client } = mockClient({ error: code }, status);
