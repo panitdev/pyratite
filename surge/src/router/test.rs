@@ -82,8 +82,10 @@ mod tests {
     use tower::ServiceExt;
 
     fn router() -> Router {
-        let provider: Arc<dyn AuthProvider> =
-            Arc::new(TestProvider::new(TestConfig::default()).unwrap());
+        router_with_provider(Arc::new(TestProvider::new(TestConfig::default()).unwrap()))
+    }
+
+    fn router_with_provider(provider: Arc<dyn AuthProvider>) -> Router {
         test_browser_router(
             provider,
             BrowserRouterConfig {
@@ -128,6 +130,48 @@ mod tests {
         let body = body_json(response).await;
         assert_eq!(body["identity"]["username"], "test-user");
         assert_eq!(body["identity"]["display_name"], "Test User");
+        assert_eq!(body["directory_id"], body["identity"]["directory_id"]);
+        assert_ne!(body["directory_id"], uuid::Uuid::nil().to_string());
+        assert_eq!(body["directory_kind"], "open");
+        assert_eq!(body["username"], "test-user");
+        assert_eq!(body["address"], "test-user@example.test");
+        assert!(!body["address_id"].is_null());
+    }
+
+    #[tokio::test]
+    async fn whoami_preserves_configured_claims() {
+        let config = TestConfig {
+            username: "Jane.Doe".into(),
+            directory_id: uuid::Uuid::from_u128(42),
+            directory_kind: "managed".into(),
+            primary_domain: "Mail.Example.TEST".into(),
+            address_id: uuid::Uuid::from_u128(43),
+            ..TestConfig::default()
+        };
+        let provider = Arc::new(TestProvider::new(config).unwrap());
+        let session = provider.verify_session(None).await.unwrap();
+        let response = router_with_provider(provider)
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/whoami")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = body_json(response).await;
+        let expected = serde_json::to_value(&session).unwrap();
+        for claim in [
+            "directory_id",
+            "directory_kind",
+            "username",
+            "address",
+            "address_id",
+        ] {
+            assert_eq!(body[claim], expected[claim], "{claim}");
+        }
+        assert_eq!(body["address"], "jane.doe@mail.example.test");
     }
 
     #[tokio::test]
