@@ -22,6 +22,7 @@ use super::middleware::{ServiceAuth, require_grant, service_auth};
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/domains/{name}", get(get_domain))
+        .route("/directories/{id}/domains", get(list_directory_domains))
         .route("/sessions/verify", post(verify_session))
         .route("/sessions/resolve-browser", post(resolve_browser))
         .route("/sessions/revoke", post(revoke_session))
@@ -1053,5 +1054,20 @@ async fn get_domain(
     Ok((
         [(axum::http::header::CACHE_CONTROL, "no-store")],
         Json(domain),
+    ))
+}
+
+/// Every domain a directory owns, verified or not, under the same read-only
+/// grant as a single-domain lookup.
+async fn list_directory_domains(
+    State(state): State<Arc<AppState>>,
+    Extension(auth): Extension<ServiceAuth>,
+    Path(id): Path<uuid::Uuid>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_grant(&auth, "domain_read").map_err(|_| AuthError::Forbidden)?;
+    let domains = state.engine.list_directory_domains(id).await?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(domains),
     ))
 }

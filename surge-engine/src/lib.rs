@@ -18,7 +18,7 @@ pub use login_completion::{CompletedLogin, PassphraseProof, PasswordProof, Verif
 mod directory;
 pub use directory::{Directory, DEFAULT_DIRECTORY_ID};
 mod domain;
-pub use domain::Domain;
+pub use domain::{DirectoryDomain, Domain};
 mod identity;
 mod identifier;
 pub use identifier::ResolvedIdentifier;

@@ -17,6 +17,15 @@ pub struct Domain {
     pub verified_at: Option<DateTime<Utc>>,
 }
 
+/// A directory's domain as service readers list it: the owner is implied by
+/// the directory being listed.
+#[derive(Debug, Clone, PartialEq, Eq, Queryable, Selectable, Serialize)]
+#[diesel(table_name = domain)]
+pub struct DirectoryDomain {
+    pub name: String,
+    pub verified_at: Option<DateTime<Utc>>,
+}
+
 /// Canonical DNS name shared by operator attachment, reads and sign-in.
 /// URLs, ports, IP literals, empty labels and trailing dots are not domains.
 pub(crate) fn normalize_domain(input: &str) -> Result<String, AuthError> {
@@ -143,6 +152,37 @@ impl Engine {
             .select(Domain::as_select())
             .first(&mut self.conn().await?)
             .await?)
+    }
+
+    /// Every domain the directory owns, verified or not, ordered by name.
+    /// An unknown directory is `NotFound`; a directory without domains is an
+    /// empty list.
+    pub async fn list_directory_domains(
+        &self,
+        directory_id: Uuid,
+    ) -> Result<Vec<DirectoryDomain>, AuthError> {
+        self.conn()
+            .await?
+            .build_transaction()
+            .read_only()
+            .repeatable_read()
+            .run(|conn| {
+                async move {
+                    directory::table
+                        .find(directory_id)
+                        .select(directory::id)
+                        .first::<Uuid>(conn)
+                        .await?;
+                    Ok(domain::table
+                        .filter(domain::directory_id.eq(directory_id))
+                        .order(domain::name.asc())
+                        .select(DirectoryDomain::as_select())
+                        .load(conn)
+                        .await?)
+                }
+                .scope_boxed()
+            })
+            .await
     }
 }
 
