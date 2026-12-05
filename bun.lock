@@ -11,9 +11,9 @@
     },
     "packages/surge-auth-react": {
       "name": "@panit/surge-auth-react",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
-        "@panit/surge-client": "npm:@jsr/panit__surge-client@^0.3.0",
+        "@panit/surge-client": "npm:@jsr/panit__surge-client@^0.3.1",
       },
       "devDependencies": {
         "@types/bun": "^1",
@@ -29,7 +29,7 @@
     },
     "packages/surge-client": {
       "name": "@panit/surge-client",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "devDependencies": {
         "@types/bun": "^1",
         "typescript": "^5",
@@ -571,7 +571,7 @@
 
     "zwitch": ["zwitch@2.0.4", "", {}, "sha512-bXE4cR/kVZhKZX/RjPEflHaKVhUVl85noU3v6b8apfQEc1x4A+zBxjZ4lN8LqGd6WZ3dl98pY4o717VFmoPp+A=="],
 
-    "@panit/surge-auth-react/@panit/surge-client": ["@jsr/panit__surge-client@0.3.0", "https://npm.jsr.io/~/11/@jsr/panit__surge-client/0.3.0.tgz", {}, "sha512-fvabguDeQi98j5cTgFOnjeMzbvzhKtOHhZTruDnQD0anH/5NpyAkPPqKJRtxjY41GgfDxnIVbidE5JNapzszdw=="],
+    "@panit/surge-auth-react/@panit/surge-client": ["@jsr/panit__surge-client@0.3.1", "https://npm.jsr.io/~/11/@jsr/panit__surge-client/0.3.1.tgz", {}, "sha512-gHEPxzXjerGweywhH7zs41GMdwq9WnDyUL7WwECw34MFBqf3BGzD50dnA5h2e5YhKFXekqionCdJgrZbBD5hVw=="],
 
     "@vue/compiler-core/entities": ["entities@7.0.1", "", {}, "sha512-TWrgLOFUQTH994YUyl1yT4uyavY5nNB5muff+RtWaqNVCAK408b5ZnnbNAUEWLTCpum9w6arT70i1XdQ4UeOPA=="],
 

@@ -1,12 +1,12 @@
 # @panit/surge-auth-react
 
 Shared sign-in for the Auth UI and embedded apps, built on `@panit/surge-client`
-0.3. A framework-independent controller owns flow transitions; React parts render
+0.3.1 or later. A framework-independent controller owns flow transitions; React parts render
 native elements without styles, routing, animation, icons, or translation dependencies.
 
 Install from JSR with `bunx jsr add @panit/surge-auth-react`. For npm-compatible
 installs, configure `@jsr:registry=https://npm.jsr.io` in `.npmrc` and use
-`"@panit/surge-auth-react": "npm:@jsr/panit__surge-auth-react@^0.1.0"`.
+`"@panit/surge-auth-react": "npm:@jsr/panit__surge-auth-react@^0.2.0"`.
 React is a peer dependency (18.3 or 19). The controller is also exported separately
 from `@panit/surge-auth-react/controller`.
 
@@ -31,7 +31,6 @@ function Login({ surgeUrl, onComplete }) {
     client: new SurgeClient({ baseUrl: surgeUrl }),
     mode: "inline",
     // Optional: flowId: new URLSearchParams(location.search).get("flow") ?? undefined,
-    registrationDomain: "example.com", // host config, not user input
     // A single-directory deployment can provide its known policy here.
     // Multi-directory hosts must resolve policy for the bound directory.
     capabilities: () => ({ registration: true, passphrase: true }),
@@ -108,14 +107,21 @@ For a dedicated registration page, replace the identifier-stage form above with:
 
 ```tsx
 <AuthForm registration>
-  <label>Username <UsernameInput /><span>@example.com</span></label>
+  <label>Username <UsernameInput />
+    <RegistrationDomain>{domain => <span>@{domain}</span>}</RegistrationDomain></label>
   <button>Continue</button>
 </AuthForm>
 ```
 
-Use the same host-configured domain for the suffix and `registrationDomain`.
-Submitting calls `identify("<username>@<domain>")`, then enters the register stage
-only when the host policy allows it. Slugs require 3–32 letters, digits or hyphens;
+The domain comes from Surge (`GET /v1/registration`): the signup directory's
+verified primary domain. `RegistrationDomain` loads it on mount; hosts without the
+React parts call `controller.loadRegistration()` and read `registration` from the
+state. Pass the `registrationDomain` option only to override it.
+Submitting calls `identify("<username>@<domain>")`, or `identify("<username>")`
+when the signup directory has no domain, then enters the register stage only when
+the host policy allows it. When Surge reports signup closed, it fails with
+`signup_not_allowed` without identifying. If Surge cannot be read, the error is
+shown, sign-in keeps working, and the next attempt reads it again. Slugs require 3–32 letters, digits or hyphens;
 login identifiers permit shorter managed-directory names according to server policy.
 The later registration request sends only password and CSRF token. A
 `signup_not_allowed` response returns to password and hides the registration method.
@@ -124,7 +130,7 @@ again with a different username.
 
 ## Directory capabilities and future SSO
 
-The 0.3.0 identify response contains only `next` and `identifier_display`. It exposes
+The identify response contains only `next` and `identifier_display`. It exposes
 neither directory permissions nor an external SSO destination. Until that API is
 extended, the host supplies `capabilities(result)` from deployment policy. Both
 optional paths default to hidden. Do not infer permissions from account existence,

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SurgeClient } from "@panit/surge-client";
-import { AuthController, AuthRoot, AuthStage, AuthForm, IdentifierInput, UsernameInput, PasswordInput, MethodButton, IdentifierDisplay } from "../src/index.js";
+import { AuthController, AuthRoot, AuthStage, AuthForm, IdentifierInput, UsernameInput, PasswordInput, MethodButton, IdentifierDisplay, RegistrationDomain } from "../src/index.js";
 
 test("unstyled parts render localized labels and native autocomplete without starting during SSR", () => {
   const controller = new AuthController({ client: new SurgeClient({ baseUrl: "https://surge.example" }) });
@@ -36,4 +36,17 @@ test("bound display is escaped; optional method buttons follow capabilities", as
   expect(html).not.toContain("Register");
   expect(html).toContain("Passphrase");
   expect(html).toContain("Recover");
+});
+
+test("registration suffix renders Surge's domain and nothing without one", async () => {
+  for (const [info, expected] of [[{ enabled: true, domain: "panit.so" }, "@panit.so"], [{ enabled: true, domain: null }, ""],
+    [{ enabled: false, domain: "panit.so" }, ""]] as const) {
+    const controller = new AuthController({ client: new SurgeClient({ baseUrl: "https://surge.example",
+      fetch: (async () => Response.json(info)) as unknown as typeof fetch }) });
+    await controller.loadRegistration();
+    const html = renderToStaticMarkup(<AuthRoot controller={controller}>
+      <RegistrationDomain>{(domain) => <span>@{domain}</span>}</RegistrationDomain>
+    </AuthRoot>);
+    expect(html).toBe(expected ? `<span>${expected}</span>` : "");
+  }
 });

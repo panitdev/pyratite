@@ -1,10 +1,10 @@
 import { SurgeError } from "@panit/surge-client";
-import type { FlowInit, FlowResult, IdentifyResult, LoginOptions, SurgeClient } from "@panit/surge-client";
+import type { FlowInit, FlowResult, IdentifyResult, LoginOptions, RegistrationInfo, SurgeClient } from "@panit/surge-client";
 
 /** The browser API used by the controller; injectable for tests and custom transports. */
 export type AuthClient = Pick<SurgeClient,
   "loginUrl" | "initLoginFlow" | "getFlow" | "identify" | "submitPassword" |
-  "submitTotp" | "submitPassphrase" | "recoverPassword" | "register">;
+  "submitTotp" | "submitPassphrase" | "recoverPassword" | "register" | "getRegistration">;
 export type Stage = "idle" | "identifier" | "password" | "totp" | "passphrase" |
   "register" | "recover" | "redirecting" | "complete";
 export interface Capabilities {
@@ -21,6 +21,11 @@ export interface AuthState {
   capabilities: Readonly<Capabilities>;
   error: unknown;
   result: FlowResult | null;
+  /**
+   * Self-service registration as Surge reports it, or as the host overrides it;
+   * null until loadRegistration() runs. A null domain registers a bare name.
+   */
+  registration: Readonly<RegistrationInfo> | null;
 }
 export interface AuthOptions {
   client: AuthClient;
@@ -30,10 +35,13 @@ export interface AuthOptions {
   loginOptions?: LoginOptions;
   /** Existing Auth UI flow from the `flow` query parameter. */
   flowId?: string;
-  /** Fixed registration domain, supplied by the host. Never derived from user input. */
+  /**
+   * Optional override for the registration domain. Without it the controller
+   * reads Surge's GET /v1/registration. Never derived from user input.
+   */
   registrationDomain?: string;
   /**
-   * Directory capabilities are not exposed by surge-client 0.3.0. Hosts supply
+   * The identify response does not expose directory capabilities. Hosts supply
    * deployment policy here. Omission hides both optional paths. Do not base this
    * on account existence; known and unknown identifiers must behave identically.
    */
@@ -44,22 +52,24 @@ export interface AuthOptions {
 }
 
 const denied: Readonly<Capabilities> = Object.freeze({ registration: false, passphrase: false });
+const domainPattern = /^[^\s/@:?#]+(?:\.[^\s/@:?#]+)*$/;
 
 /** Framework-independent controller. Never stores passwords, passphrases or TOTP codes. */
 export class AuthController {
   private state: AuthState = Object.freeze({
     stage: "idle", busy: false, flow: null, identifierDisplay: null,
-    capabilities: denied, error: null, result: null,
+    capabilities: denied, error: null, result: null, registration: null,
   });
   private listeners = new Set<() => void>();
   private generation = 0;
   private initialFlow: string | undefined;
+  private registrationLoad: Promise<Readonly<RegistrationInfo> | null> | null = null;
 
   constructor(private readonly options: AuthOptions) {
     if (options.mode === "redirect" && !options.returnTo) {
       throw new Error("returnTo is required in redirect mode");
     }
-    if (options.registrationDomain && !/^[^\s/@:?#]+(?:\.[^\s/@:?#]+)*$/.test(options.registrationDomain)) {
+    if (options.registrationDomain && !domainPattern.test(options.registrationDomain)) {
       throw new Error("registrationDomain must be a domain name");
     }
     this.initialFlow = options.flowId;
@@ -144,13 +154,55 @@ export class AuthController {
 
   identify = async (identifier: string): Promise<void> => this.bind(identifier, false);
 
-  /** Validates an open-directory slug then binds <name>@<host-supplied domain>. */
+  /**
+   * Reads whether self-service signup is open and its domain, once per
+   * controller. A registration page calls this on mount to show the domain
+   * suffix; identifyRegistration calls it when needed. The registrationDomain
+   * option, when given, replaces the domain and skips the request. Returns null
+   * and sets error when Surge cannot be read; sign-in is unaffected.
+   */
+  loadRegistration = (): Promise<Readonly<RegistrationInfo> | null> => {
+    this.registrationLoad ??= this.readRegistration();
+    return this.registrationLoad;
+  };
+
+  private async readRegistration(): Promise<Readonly<RegistrationInfo> | null> {
+    try {
+      const info = this.options.registrationDomain
+        ? { enabled: true, domain: this.options.registrationDomain }
+        : await this.options.client.getRegistration();
+      if (info.domain !== null && !domainPattern.test(info.domain)) {
+        throw new SurgeError("unexpected_response", 0, "Surge returned an invalid registration domain");
+      }
+      const registration = Object.freeze({ enabled: info.enabled, domain: info.domain });
+      this.update({ registration });
+      return registration;
+    } catch (error) {
+      this.registrationLoad = null;
+      this.update({ error });
+      return null;
+    }
+  }
+
+  /**
+   * Validates an open-directory slug then binds <name>@<domain>, or the bare
+   * name when the signup directory has no domain. Fails with
+   * signup_not_allowed, without identifying, when signup is closed.
+   */
   identifyRegistration = async (username: string): Promise<void> => {
-    if (!this.options.registrationDomain || !/^[a-z0-9-]{3,32}$/i.test(username)) {
-      this.update({ error: new SurgeError("validation_error", 400, "Choose a username of 3–32 letters, digits or hyphens and configure a registration domain.") });
+    if (this.state.busy || !this.state.flow || this.state.stage !== "identifier") return;
+    if (!/^[a-z0-9-]{3,32}$/i.test(username)) {
+      this.update({ error: new SurgeError("validation_error", 400, "Choose a username of 3–32 letters, digits or hyphens.") });
       return;
     }
-    await this.bind(`${username.toLowerCase()}@${this.options.registrationDomain}`, true);
+    const registration = await this.loadRegistration();
+    if (!registration) return;
+    if (!registration.enabled) {
+      this.update({ error: new SurgeError("signup_not_allowed", 403) });
+      return;
+    }
+    const name = username.toLowerCase();
+    await this.bind(registration.domain ? `${name}@${registration.domain}` : name, true);
   };
 
   private async bind(identifier: string, registration: boolean): Promise<void> {

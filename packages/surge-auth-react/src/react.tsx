@@ -30,6 +30,18 @@ export function AuthStage({ stage, children }: { stage: Stage; children: ReactNo
 /** Display text comes from Surge, not from the identifier the user typed. */
 export function IdentifierDisplay(): ReactNode { return useAuth().identifierDisplay; }
 
+/**
+ * The registration domain from Surge (or the host's registrationDomain override),
+ * for the suffix beside UsernameInput. Loads it on mount; renders nothing while
+ * loading, when signup is closed, or when the signup directory has no domain.
+ */
+export function RegistrationDomain({ children }: { children: (domain: string) => ReactNode }): ReactNode {
+  const controller = useAuthController();
+  const { registration } = useAuth();
+  useEffect(() => { void controller.loadRegistration(); }, [controller]);
+  return registration?.enabled && registration.domain ? children(registration.domain) : null;
+}
+
 /** Hosts translate errors by code, including invalid_credentials and signup_not_allowed. */
 export function AuthError({ children }: { children: (error: unknown) => ReactNode }): ReactNode {
   const { error } = useAuth();
@@ -39,7 +51,7 @@ export function AuthError({ children }: { children: (error: unknown) => ReactNod
 /**
  * Unstyled native form. Hosts supply labelled inputs and localized buttons.
  * Credential values live only in the DOM and are cleared after submission.
- * In the identifier stage, registration binds username@registrationDomain.
+ * In the identifier stage, registration binds username@<registration domain>.
  */
 export function AuthForm({ registration = false, children, ...props }:
   Omit<FormHTMLAttributes<HTMLFormElement>, "onSubmit"> & { registration?: boolean }): ReactElement {

@@ -1,6 +1,6 @@
 {
   "name": "@panit/surge-auth-react",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Headless Surge sign-in controller and unstyled React parts.",
   "license": "MIT",
   "type": "module",
@@ -12,7 +12,7 @@
   "sideEffects": false,
   "repository": { "type": "git", "url": "https://github.com/panitdev/surge", "directory": "packages/surge-auth-react" },
   "scripts": { "build": "tsc -p tsconfig.build.json", "typecheck": "tsc --noEmit", "test": "bun test" },
-  "dependencies": { "@panit/surge-client": "npm:@jsr/panit__surge-client@^0.3.0" },
+  "dependencies": { "@panit/surge-client": "npm:@jsr/panit__surge-client@^0.3.1" },
   "peerDependencies": { "react": "^18.3.0 || ^19.0.0" },
   "devDependencies": { "@types/bun": "^1", "@types/react": "^19", "@types/react-dom": "^19", "react": "^19", "react-dom": "^19", "typescript": "^5" }
 }

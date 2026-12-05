@@ -82,6 +82,74 @@ describe("sign-in transitions", () => {
     expect(f.controller.getSnapshot().stage).toBe("register");
   });
 
+  test("registration reads the domain from Surge once and binds <name>@<domain>", async () => {
+    const f = setup(enabled); await f.start();
+    f.reply({ enabled: true, domain: "panit.so" });
+    expect(await f.controller.loadRegistration()).toEqual({ enabled: true, domain: "panit.so" });
+    expect(f.requests.at(-1)?.url).toBe("https://surge.example/v1/registration");
+    expect(f.controller.getSnapshot().registration).toEqual({ enabled: true, domain: "panit.so" });
+    f.reply({ next: "password", identifier_display: "alice@panit.so" });
+    await f.controller.identifyRegistration("Alice");
+    expect(f.requests).toHaveLength(3);
+    expect(f.requests.at(-1)?.body).toEqual({ identifier: "alice@panit.so", csrf_token: "csrf" });
+    expect(f.controller.getSnapshot().stage).toBe("register");
+  });
+
+  test("registration loads Surge's domain on demand", async () => {
+    const f = setup(enabled); await f.start();
+    f.reply({ enabled: true, domain: "panit.so" });
+    f.reply({ next: "password", identifier_display: "alice@panit.so" });
+    await f.controller.identifyRegistration("alice");
+    expect(f.requests.map((r) => r.url).slice(1)).toEqual([
+      "https://surge.example/v1/registration", "https://surge.example/v1/flows/flow/identify"]);
+    expect(f.controller.getSnapshot().stage).toBe("register");
+  });
+
+  test("a signup directory without a domain registers a bare name", async () => {
+    const f = setup(enabled); await f.start();
+    f.reply({ enabled: true, domain: null });
+    f.reply({ next: "password", identifier_display: "alice" });
+    await f.controller.identifyRegistration("Alice");
+    expect(f.requests.at(-1)?.body).toEqual({ identifier: "alice", csrf_token: "csrf" });
+    expect(f.controller.getSnapshot().stage).toBe("register");
+  });
+
+  test("closed signup fails with signup_not_allowed without identifying", async () => {
+    const f = setup(enabled); await f.start();
+    f.reply({ enabled: false, domain: "panit.so" });
+    await f.controller.identifyRegistration("alice");
+    expect(f.requests).toHaveLength(2);
+    expect(f.controller.getSnapshot().error).toMatchObject({ code: "signup_not_allowed" });
+    expect(f.controller.getSnapshot().stage).toBe("identifier");
+  });
+
+  test("an unreadable registration surfaces the error, retries later, and leaves sign-in working", async () => {
+    const f = setup(enabled); await f.start();
+    f.reply({ error: "internal_error" }, 500);
+    await f.controller.identifyRegistration("alice");
+    expect(f.requests).toHaveLength(2);
+    expect(f.controller.getSnapshot().error).toBeTruthy();
+    expect(f.controller.getSnapshot().stage).toBe("identifier");
+    f.reply({ enabled: true, domain: "panit.so" });
+    expect(await f.controller.loadRegistration()).toEqual({ enabled: true, domain: "panit.so" });
+    await f.identify();
+    expect(f.controller.getSnapshot().stage).toBe("password");
+  });
+
+  test("an invalid domain from Surge is refused", async () => {
+    const f = setup(enabled); await f.start();
+    f.reply({ enabled: true, domain: "evil.com/path" });
+    await f.controller.identifyRegistration("alice");
+    expect(f.requests).toHaveLength(2);
+    expect(f.controller.getSnapshot().error).toMatchObject({ code: "unexpected_response" });
+  });
+
+  test("the registrationDomain override skips the Surge request", async () => {
+    const f = setup({ ...enabled, registrationDomain: "example.com" }); await f.start();
+    expect(await f.controller.loadRegistration()).toEqual({ enabled: true, domain: "example.com" });
+    expect(f.requests).toHaveLength(1);
+  });
+
   test("signup_not_allowed hides registration and preserves the error", async () => {
     const f = setup(enabled); await f.start(); await f.identify();
     f.controller.choose("register"); f.reply({ error: "signup_not_allowed" }, 403);
