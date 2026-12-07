@@ -68,6 +68,7 @@ async fn test_app_inner() -> (axum::Router, Arc<surge_engine::Engine>, String, S
             // pointed at one DATABASE_URL must agree on it.
             pepper: SecretString::from("surge-oauth-test-pepper".to_string()),
             session_ttl: Duration::from_secs(3600),
+            bare_identifier_directory: None,
         })
         .await
         .expect("failed to stand up EmbeddedProvider against DATABASE_URL"),

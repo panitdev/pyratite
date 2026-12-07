@@ -1,0 +1,217 @@
+//! DATABASE_URL=postgres://surge_test@127.0.0.1:55449/postgres cargo test -p surge-server --test provider_identifiers -- --ignored
+//!
+//! The AuthProvider trait resolves identifiers across directories the same
+//! way in-process (EmbeddedProvider) and over the service API (RemoteProvider).
+use axum::Router;
+use diesel::{Connection, PgConnection, connection::SimpleConnection};
+use std::{sync::Arc, time::Duration};
+use surge::{
+    AuthError, AuthProvider, EmbeddedConfig, EmbeddedProvider, Password, RegisterRequest,
+    RemoteConfig, RemoteProvider,
+};
+use surge_engine::ServiceToken;
+use surge_server::api::{AppState, service_v1};
+use uuid::Uuid;
+
+struct Database {
+    admin: PgConnection,
+    name: String,
+}
+impl Drop for Database {
+    fn drop(&mut self) {
+        self.admin
+            .batch_execute(&format!("DROP DATABASE {} WITH (FORCE)", self.name))
+            .unwrap();
+    }
+}
+
+fn password(value: &str) -> Password {
+    Password::new(value.to_owned().into()).unwrap()
+}
+
+async fn embedded(url: &str, bare_identifier_directory: Option<Uuid>) -> Arc<EmbeddedProvider> {
+    Arc::new(
+        EmbeddedProvider::new(EmbeddedConfig {
+            database_url: url.to_owned().into(),
+            pepper: "test-pepper".to_string().into(),
+            session_ttl: Duration::from_secs(3600),
+            bare_identifier_directory,
+        })
+        .await
+        .unwrap(),
+    )
+}
+
+/// Register, look up and authenticate in both directories through `provider`.
+/// `tag` keeps each provider's names apart in the shared database.
+async fn exercise(provider: &dyn AuthProvider, tag: &str, open: Uuid, managed: Uuid) {
+    let bare = format!("alice-{tag}");
+
+    // A bare name registers in the bare-identifier directory; the same local
+    // part registers again under the managed directory's verified domain.
+    let issued = provider
+        .register_and_authenticate(RegisterRequest {
+            identifier: bare.clone(),
+            password: password("open password"),
+            display_name: "Alice Open".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(issued.session.identity.directory_id, open);
+    let in_managed = provider
+        .register(RegisterRequest {
+            identifier: format!("{bare}@managed.test"),
+            password: password("managed password"),
+            display_name: "Alice Managed".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(in_managed.directory_id, managed);
+    assert_eq!(in_managed.username.as_str(), bare);
+
+    // Unverified and unknown domains register nothing.
+    for identifier in [
+        format!("{bare}@pending.test"),
+        format!("{bare}@unknown.test"),
+    ] {
+        let result = provider
+            .register(RegisterRequest {
+                identifier: identifier.clone(),
+                password: password("some password"),
+                display_name: "Nobody".into(),
+            })
+            .await;
+        assert!(
+            matches!(result, Err(AuthError::NotFound)),
+            "{identifier}: {result:?}"
+        );
+    }
+
+    for (identifier, directory) in [
+        (bare.clone(), open),
+        (format!("{bare}@open.test"), open),
+        (format!("{}@MANAGED.test", bare.to_uppercase()), managed),
+    ] {
+        let identity = provider.identity_by_identifier(&identifier).await.unwrap();
+        assert_eq!(identity.directory_id, directory, "{identifier}");
+    }
+    let missing = provider
+        .identity_by_identifier(&format!("{bare}@pending.test"))
+        .await;
+    assert!(matches!(missing, Err(AuthError::NotFound)), "{missing:?}");
+
+    let issued = provider
+        .authenticate_password(&format!("{bare}@managed.test"), &password("managed password"))
+        .await
+        .unwrap();
+    assert_eq!(issued.session.identity.id, in_managed.id);
+    let issued = provider
+        .authenticate_password(&bare, &password("open password"))
+        .await
+        .unwrap();
+    assert_eq!(issued.session.identity.directory_id, open);
+
+    // Wrong directory, wrong password and unresolvable identifiers all fail
+    // the same way.
+    for (identifier, secret) in [
+        (bare.clone(), "managed password"),
+        (format!("{bare}@managed.test"), "open password"),
+        (format!("nobody-{tag}@managed.test"), "managed password"),
+        (format!("{bare}@pending.test"), "managed password"),
+        (format!("{bare}@unknown.test"), "managed password"),
+        ("not a name".to_owned(), "managed password"),
+    ] {
+        let result = provider
+            .authenticate_password(&identifier, &password(secret))
+            .await;
+        assert!(
+            matches!(result, Err(AuthError::InvalidCredentials)),
+            "{identifier}: {result:?}"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL with CREATE DATABASE"]
+async fn providers_resolve_identifiers_across_directories() {
+    let base = std::env::var("DATABASE_URL").unwrap();
+    let mut admin = PgConnection::establish(&base).unwrap();
+    let name = format!("surge_provider_{}", Uuid::now_v7().simple());
+    admin
+        .batch_execute(&format!("CREATE DATABASE {name}"))
+        .unwrap();
+    let _db = Database {
+        admin,
+        name: name.clone(),
+    };
+    let mut url = url::Url::parse(&base).unwrap();
+    url.set_path(&format!("/{name}"));
+
+    // Without a bare-identifier directory, bare names resolve nowhere.
+    let strict = embedded(url.as_str(), None).await;
+    let engine = strict.engine();
+    let open = engine.list_directories().await.unwrap()[0].id;
+    let managed = Uuid::now_v7();
+    let pending = Uuid::now_v7();
+    let mut conn = PgConnection::establish(url.as_str()).unwrap();
+    conn.batch_execute(&format!(
+        "INSERT INTO surge.directory (id, kind, name_policy) VALUES \
+         ('{managed}', 'managed', 'slug'), ('{pending}', 'managed', 'slug')"
+    ))
+    .unwrap();
+    for (id, domain, verified) in [
+        (open, "open.test", true),
+        (managed, "managed.test", true),
+        (pending, "pending.test", false),
+    ] {
+        engine.attach_domain(id, domain, verified).await.unwrap();
+    }
+
+    let provider = embedded(url.as_str(), Some(open)).await;
+    exercise(provider.as_ref(), "embedded", open, managed).await;
+
+    let lookup = strict.identity_by_identifier("alice-embedded").await;
+    assert!(matches!(lookup, Err(AuthError::NotFound)), "{lookup:?}");
+    let login = strict
+        .authenticate_password("alice-embedded", &password("open password"))
+        .await;
+    assert!(matches!(login, Err(AuthError::InvalidCredentials)), "{login:?}");
+    let login = strict
+        .authenticate_password("alice-embedded@open.test", &password("open password"))
+        .await
+        .unwrap();
+    assert_eq!(login.session.identity.directory_id, open);
+
+    // RemoteProvider against the service API backed by the same database.
+    let token = ServiceToken::generate();
+    engine
+        .create_service(
+            "provider-test",
+            token.hash(),
+            vec!["identity_read".into(), "direct_auth".into()],
+            vec![],
+        )
+        .await
+        .unwrap();
+    let app = Router::new().nest(
+        "/v1",
+        service_v1::router(Arc::new(AppState {
+            engine: engine.clone(),
+            provider: provider.clone(),
+            oauth_access_ttl: None,
+            bare_identifier_directory: Some(open),
+        })),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let remote = RemoteProvider::new(RemoteConfig {
+        base_url: format!("http://{addr}").parse().unwrap(),
+        service_token: token.expose_secret().to_owned().into(),
+        cache_ttl: Duration::from_secs(1),
+        cache_max_entries: 16,
+        timeout: Duration::from_secs(10),
+    })
+    .unwrap();
+    exercise(&remote, "remote", open, managed).await;
+}

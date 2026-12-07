@@ -162,6 +162,7 @@ impl ServerConfig {
             database_url: self.database_url.clone(),
             pepper: self.pepper.clone(),
             session_ttl: self.session_ttl(),
+            bare_identifier_directory: self.bare_identifier_directory,
         }
     }
 

@@ -149,7 +149,7 @@ impl AuthProvider for TestProvider {
         Ok(self.identity.read().unwrap().clone())
     }
 
-    async fn identity_by_username(&self, _username: &Username) -> Result<Identity, AuthError> {
+    async fn identity_by_identifier(&self, _identifier: &str) -> Result<Identity, AuthError> {
         Ok(self.identity.read().unwrap().clone())
     }
 
@@ -182,7 +182,7 @@ impl AuthProvider for TestProvider {
 
     async fn authenticate_password(
         &self,
-        _username: &Username,
+        _identifier: &str,
         _password: &Password,
     ) -> Result<IssuedSession, AuthError> {
         Ok(self.issued_session())

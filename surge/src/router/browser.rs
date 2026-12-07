@@ -1150,7 +1150,7 @@ async fn submit_register(
     let display_name = body
         .display_name
         .unwrap_or_else(|| username.as_str().to_owned());
-    let req = RegisterRequest {
+    let req = surge_engine::RegisterRequest {
         username,
         password,
         display_name,

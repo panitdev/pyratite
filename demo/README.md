@@ -21,6 +21,11 @@ DATABASE_URL=postgres://localhost/surge_demo_embedded \
 
 Open <http://127.0.0.1:3100>.
 
+Sign-up and sign-in take an identifier: `local@domain` on a verified domain, or
+a bare name. Bare names resolve only when `SURGE_BARE_IDENTIFIER_DIRECTORY`
+names a directory, as with `surge-server`; find its ID with
+`cargo run -p surge-server -- directory list` against the same database.
+
 ## Served mode
 
 Start the auth server and create a service token with the grants used by the demo:

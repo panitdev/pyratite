@@ -38,6 +38,7 @@ async fn listening_as() -> (String, Arc<surge_engine::Engine>, axum::Router, Str
             database_url: SecretString::from(database_url),
             pepper: SecretString::from(TEST_PEPPER.to_string()),
             session_ttl: Duration::from_secs(3600),
+            bare_identifier_directory: None,
         })
         .await
         .unwrap(),

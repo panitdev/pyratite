@@ -13,10 +13,15 @@ pub struct EmbeddedConfig {
     pub database_url: SecretString,
     pub pepper: SecretString,
     pub session_ttl: Duration,
+    /// The directory a bare identifier (no `@domain`) resolves in, like
+    /// surge-server's `SURGE_BARE_IDENTIFIER_DIRECTORY`. `None` disables bare
+    /// identifiers: only `local@domain` on a verified domain resolves.
+    pub bare_identifier_directory: Option<uuid::Uuid>,
 }
 
 pub struct EmbeddedProvider {
     engine: Arc<Engine>,
+    bare_identifier_directory: Option<uuid::Uuid>,
 }
 
 impl EmbeddedProvider {
@@ -38,6 +43,7 @@ impl EmbeddedProvider {
 
         Ok(Self {
             engine: Arc::new(engine),
+            bare_identifier_directory: config.bare_identifier_directory,
         })
     }
 
@@ -49,6 +55,28 @@ impl EmbeddedProvider {
     /// ones.
     pub fn engine(&self) -> Arc<Engine> {
         Arc::clone(&self.engine)
+    }
+
+    /// Resolve a registration identifier to its directory and username. An
+    /// unknown or unverified domain, or a bare name with bare identifiers
+    /// disabled, is `NotFound`, as in the service API.
+    async fn resolve_registration(
+        &self,
+        req: RegisterRequest,
+    ) -> Result<(uuid::Uuid, surge_engine::RegisterRequest), AuthError> {
+        let (directory_id, username) = self
+            .engine
+            .resolve_registration_identifier(&req.identifier, self.bare_identifier_directory)
+            .await?
+            .ok_or(AuthError::NotFound)?;
+        Ok((
+            directory_id,
+            surge_engine::RegisterRequest {
+                username,
+                password: req.password,
+                display_name: req.display_name,
+            },
+        ))
     }
 }
 
@@ -79,8 +107,13 @@ impl AuthProvider for EmbeddedProvider {
         self.engine.get_identity(id).await
     }
 
-    async fn identity_by_username(&self, username: &Username) -> Result<Identity, AuthError> {
-        self.engine.get_identity_by_username(self.engine.single_directory_id().await?, username).await
+    async fn identity_by_identifier(&self, identifier: &str) -> Result<Identity, AuthError> {
+        let target = self
+            .engine
+            .resolve_identifier(identifier, self.bare_identifier_directory)
+            .await?
+            .ok_or(AuthError::NotFound)?;
+        self.engine.get_identity(target.identity_id).await
     }
 
     async fn update_profile(
@@ -92,9 +125,10 @@ impl AuthProvider for EmbeddedProvider {
     }
 
     async fn register(&self, req: RegisterRequest) -> Result<Identity, AuthError> {
+        let (directory_id, req) = self.resolve_registration(req).await?;
         let identity = self
             .engine
-            .create_identity(self.engine.single_directory_id().await?, &req.username, &req.display_name)
+            .create_identity(directory_id, &req.username, &req.display_name)
             .await?;
         self.engine.set_password(identity.id, &req.password).await?;
 
@@ -116,7 +150,11 @@ impl AuthProvider for EmbeddedProvider {
         &self,
         req: RegisterRequest,
     ) -> Result<IssuedSession, AuthError> {
-        let issued = self.engine.create_identity_and_session(req).await?;
+        let (directory_id, req) = self.resolve_registration(req).await?;
+        let issued = self
+            .engine
+            .create_identity_and_session_in_directory(directory_id, req)
+            .await?;
 
         self.engine
             .audit(
@@ -134,10 +172,23 @@ impl AuthProvider for EmbeddedProvider {
 
     async fn authenticate_password(
         &self,
-        username: &Username,
+        identifier: &str,
         password: &Password,
     ) -> Result<IssuedSession, AuthError> {
-        let identity = self.engine.verify_credential(username, password).await?;
+        let target = self
+            .engine
+            .resolve_identifier(identifier, self.bare_identifier_directory)
+            .await?;
+        // A miss still does the verifier's dummy Argon2 work in no directory,
+        // so an unknown identifier fails like a wrong password.
+        let (directory_id, username) = match target {
+            Some(target) => (Some(target.directory_id), target.username),
+            None => (None, Username::new("unknown").expect("valid dummy username")),
+        };
+        let (identity, _) = self
+            .engine
+            .verify_login_password_in_directory(directory_id, &username, password)
+            .await?;
         let issued = self
             .engine
             .mint_session(identity.id, AuthMethod::Password)

@@ -42,6 +42,7 @@ async fn fresh_database() -> (Database, url::Url, Arc<EmbeddedProvider>) {
             database_url: url.to_string().into(),
             pepper: "domain-test-pepper".to_string().into(),
             session_ttl: Duration::from_secs(3600),
+            bare_identifier_directory: None,
         })
         .await
         .unwrap(),

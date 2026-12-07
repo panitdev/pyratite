@@ -66,6 +66,7 @@ async fn service_identifiers_are_scoped_and_legacy_username_requests_fail() {
             database_url: url.to_string().into(),
             pepper: "test-pepper".to_string().into(),
             session_ttl: Duration::from_secs(3600),
+            bare_identifier_directory: None,
         })
         .await
         .unwrap(),

@@ -18,11 +18,20 @@ async fn main() -> anyhow::Result<()> {
     let pepper =
         std::env::var("SURGE_PEPPER").unwrap_or_else(|_| "local-demo-pepper-change-me".into());
 
+    // Bare names resolve only when a directory is named for them, as with
+    // surge-server's setting of the same name.
+    let bare_identifier_directory = std::env::var("SURGE_BARE_IDENTIFIER_DIRECTORY")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .map(|value| value.parse::<uuid::Uuid>())
+        .transpose()?;
+
     info!(%database_url, %bind, "embedded demo starting");
     let auth = surge::embedded(EmbeddedConfig {
         database_url: SecretString::from(database_url),
         pepper: SecretString::from(pepper),
         session_ttl: Duration::from_secs(72 * 60 * 60),
+        bare_identifier_directory,
     })
     .await?;
 

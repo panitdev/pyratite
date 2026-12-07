@@ -43,6 +43,7 @@ async fn list_grants_apply_directly_and_through_proxy() {
             database_url: std::env::var("DATABASE_URL").unwrap().into(),
             pepper: "test-pepper".to_owned().into(),
             session_ttl: Duration::from_secs(3600),
+            bare_identifier_directory: None,
         })
         .await
         .unwrap(),

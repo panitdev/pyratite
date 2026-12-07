@@ -9,7 +9,7 @@ use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use secrecy::SecretString;
 use serde::Deserialize;
-use surge::{AuthError, AuthProvider, Password, RegisterRequest, Session, SessionToken, Username};
+use surge::{AuthError, AuthProvider, Password, RegisterRequest, Session, SessionToken};
 use tracing::warn;
 
 const COOKIE_NAME: &str = "surge_session";
@@ -80,9 +80,8 @@ async fn login(
     jar: CookieJar,
     Form(form): Form<LoginForm>,
 ) -> Response {
-    let result = credentials(&form.username, &form.password);
-    let result = match result {
-        Ok((username, password)) => state.auth.authenticate_password(&username, &password).await,
+    let result = match password(&form.password) {
+        Ok(password) => state.auth.authenticate_password(&form.username, &password).await,
         Err(error) => Err(error),
     };
 
@@ -107,16 +106,6 @@ async fn signup(
     jar: CookieJar,
     Form(form): Form<SignupForm>,
 ) -> Response {
-    let username = match Username::new(&form.username) {
-        Ok(username) => username,
-        Err(error) => {
-            return render_page(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                None,
-                Some(error.to_string()),
-            );
-        }
-    };
     let password = match Password::new(SecretString::from(form.password)) {
         Ok(password) => password,
         Err(error) => {
@@ -138,7 +127,7 @@ async fn signup(
     }
 
     let request = RegisterRequest {
-        username,
+        identifier: form.username.clone(),
         password,
         display_name: display_name.to_owned(),
     };
@@ -173,11 +162,8 @@ async fn logout(State(state): State<AppState>, jar: CookieJar) -> Response {
     (jar.add(removal), Redirect::to("/")).into_response()
 }
 
-fn credentials(username: &str, password: &str) -> Result<(Username, Password), AuthError> {
-    let username = Username::new(username).map_err(|_| AuthError::InvalidCredentials)?;
-    let password = Password::new(SecretString::from(password.to_owned()))
-        .map_err(|_| AuthError::InvalidCredentials)?;
-    Ok((username, password))
+fn password(password: &str) -> Result<Password, AuthError> {
+    Password::new(SecretString::from(password.to_owned())).map_err(|_| AuthError::InvalidCredentials)
 }
 
 async fn current_session(state: &AppState, jar: &CookieJar) -> Result<Option<Session>, AuthError> {
@@ -247,7 +233,7 @@ fn render_page(status: StatusCode, session: Option<&Session>, error: Option<Stri
             })
             .unwrap_or_default();
         format!(
-            r#"<header><p class="eyebrow">Surge demo</p><h1>One UI, two deployment modes.</h1><p>Sign in to an existing account or create one below.</p></header>{alert}<main><section class="card"><h2>Sign in</h2><form method="post" action="/login"><label>Username<input name="username" autocomplete="username" required minlength="3" maxlength="32"></label><label>Password<input name="password" type="password" autocomplete="current-password" required minlength="8"></label><button type="submit">Sign in</button></form></section><section class="card"><h2>Create account</h2><form method="post" action="/signup"><label>Username<input name="username" autocomplete="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9-]+"></label><label>Display name<input name="display_name" autocomplete="name" required maxlength="100"></label><label>Password<input name="password" type="password" autocomplete="new-password" required minlength="8"></label><button type="submit">Sign up</button></form></section></main>"#,
+            r#"<header><p class="eyebrow">Surge demo</p><h1>One UI, two deployment modes.</h1><p>Sign in to an existing account or create one below.</p></header>{alert}<main><section class="card"><h2>Sign in</h2><form method="post" action="/login"><label>Username or email<input name="username" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required minlength="8"></label><button type="submit">Sign in</button></form></section><section class="card"><h2>Create account</h2><form method="post" action="/signup"><label>Username or email<input name="username" autocomplete="username" required></label><label>Display name<input name="display_name" autocomplete="name" required maxlength="100"></label><label>Password<input name="password" type="password" autocomplete="new-password" required minlength="8"></label><button type="submit">Sign up</button></form></section></main>"#,
         )
     };
 

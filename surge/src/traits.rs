@@ -1,6 +1,17 @@
 use async_trait::async_trait;
 use surge_engine::types::*;
 
+/// A trusted registration. `identifier` is a bare name or `local@domain`,
+/// resolved like the service API's `POST /v1/register`: a bare name lands in
+/// the provider's bare-identifier directory, and `local@domain` needs a
+/// verified domain.
+#[derive(Debug)]
+pub struct RegisterRequest {
+    pub identifier: String,
+    pub password: Password,
+    pub display_name: String,
+}
+
 /// Trusted, programmatic auth surface. These methods are **unthrottled** —
 /// they carry no rate limiting, CSRF, or CORS policy of their own. Callers
 /// invoking them directly (service-to-service, CLI, tests) are assumed to
@@ -35,7 +46,9 @@ pub trait AuthProvider: Send + Sync {
 
     async fn identity(&self, id: IdentityId) -> Result<Identity, AuthError>;
 
-    async fn identity_by_username(&self, username: &Username) -> Result<Identity, AuthError>;
+    /// Look up an identity by sign-in identifier: a bare name or
+    /// `local@domain`. Anything that does not resolve is `NotFound`.
+    async fn identity_by_identifier(&self, identifier: &str) -> Result<Identity, AuthError>;
 
     async fn update_profile(
         &self,
@@ -55,9 +68,11 @@ pub trait AuthProvider: Send + Sync {
         req: RegisterRequest,
     ) -> Result<IssuedSession, AuthError>;
 
+    /// Authenticate by sign-in identifier and password. An identifier that
+    /// resolves to nobody fails exactly like a wrong password.
     async fn authenticate_password(
         &self,
-        username: &Username,
+        identifier: &str,
         password: &Password,
     ) -> Result<IssuedSession, AuthError>;
 

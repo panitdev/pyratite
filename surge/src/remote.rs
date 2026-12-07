@@ -248,10 +248,10 @@ impl AuthProvider for RemoteProvider {
 
     // Username-based provider methods use the server's configured bare directory.
     // Explicit email/directory lookups are exposed by the service API itself.
-    async fn identity_by_username(&self, username: &Username) -> Result<Identity, AuthError> {
+    async fn identity_by_identifier(&self, identifier: &str) -> Result<Identity, AuthError> {
         let resp = self
             .authed(reqwest::Method::GET, "/v1/identities")
-            .query(&[("identifier", username.as_str())])
+            .query(&[("identifier", identifier)])
             .send()
             .await
             .map_err(Self::map_reqwest_err)?;
@@ -281,7 +281,7 @@ impl AuthProvider for RemoteProvider {
         let resp = self
             .authed(reqwest::Method::POST, "/v1/register")
             .json(&serde_json::json!({
-                "identifier": req.username.as_str(),
+                "identifier": req.identifier,
                 "password": req.password.expose(),
                 "display_name": req.display_name,
             }))
@@ -299,7 +299,7 @@ impl AuthProvider for RemoteProvider {
         let resp = self
             .authed(reqwest::Method::POST, "/v1/register-and-authenticate")
             .json(&serde_json::json!({
-                "identifier": req.username.as_str(),
+                "identifier": req.identifier,
                 "password": req.password.expose(),
                 "display_name": req.display_name,
             }))
@@ -312,13 +312,13 @@ impl AuthProvider for RemoteProvider {
 
     async fn authenticate_password(
         &self,
-        username: &Username,
+        identifier: &str,
         password: &Password,
     ) -> Result<IssuedSession, AuthError> {
         let resp = self
             .authed(reqwest::Method::POST, "/v1/authenticate/password")
             .json(&serde_json::json!({
-                "identifier": username.as_str(),
+                "identifier": identifier,
                 "password": password.expose(),
             }))
             .send()

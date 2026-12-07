@@ -77,6 +77,7 @@ pub async fn harness_at(
             database_url: SecretString::from(database_url),
             pepper: SecretString::from(TEST_PEPPER.to_string()),
             session_ttl: Duration::from_secs(3600),
+            bare_identifier_directory: None,
         })
         .await
         .expect("failed to stand up EmbeddedProvider against DATABASE_URL"),
