@@ -162,6 +162,20 @@ mod tests {
         })
     }
 
+    /// A registration for a fresh name, with `flow` bound to that name.
+    async fn bound_registration(engine: &Engine, flow: &str, csrf: &str) -> VerifiedLogin {
+        let login = registration();
+        let VerifiedLogin::Register(req) = &login else {
+            unreachable!()
+        };
+        let directory = engine.list_directories().await.unwrap()[0].id;
+        engine
+            .identify_login_flow(flow, csrf, req.username.as_str(), Some(directory))
+            .await
+            .unwrap();
+        login
+    }
+
     #[tokio::test]
     #[ignore = "requires a disposable PostgreSQL DATABASE_URL"]
     async fn account_mutations_serialize_with_flow_completion() {
@@ -187,7 +201,7 @@ mod tests {
                 None,
                 None,
                 true,
-                registration(),
+                bound_registration(&engine, &flow.id, &flow.csrf_token).await,
                 "register",
                 None,
             )
@@ -210,7 +224,7 @@ mod tests {
                 Some(&browser.token),
                 None,
                 true,
-                registration(),
+                bound_registration(&engine, &flow.id, &flow.csrf_token).await,
                 "register",
                 None,
             )
@@ -270,7 +284,7 @@ mod tests {
             Some(&browser.token),
             None,
             true,
-            registration(),
+            bound_registration(&engine, &flow.id, &flow.csrf_token).await,
             "register",
             None,
         );
@@ -297,7 +311,7 @@ mod tests {
             .unwrap();
         let adoption = engine.finish_login_flow(
             &flow.id, &flow.csrf_token, None, Some(&other_device.token),
-            true, registration(), "register", None,
+            true, bound_registration(&engine, &flow.id, &flow.csrf_token).await, "register", None,
         );
         let (adopted, logout) = tokio::join!(adoption, engine.logout_legacy_browser(&other_device.token));
         match adopted {

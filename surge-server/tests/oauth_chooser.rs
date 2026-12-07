@@ -50,7 +50,9 @@ async fn register(h: &Harness, login: &str, cookie: &str) -> Response {
     let path = format!("/v1/flows/{id}");
     let flow = body_json(send(h, &path, cookie, None, false).await).await;
     let name = uuid::Uuid::now_v7().simple().to_string();
-    let response = send(h,&format!("{path}/register"),cookie,Some(json!({"csrf_token":flow["csrf_token"],"username":name,"display_name":name,"password":"long enough test password"})),false).await;
+    let identified = send(h,&format!("{path}/identify"),cookie,Some(json!({"csrf_token":flow["csrf_token"],"identifier":name})),false).await;
+    assert_eq!(identified.status(), StatusCode::OK);
+    let response = send(h,&format!("{path}/register"),cookie,Some(json!({"csrf_token":flow["csrf_token"],"display_name":name,"password":"long enough test password"})),false).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     response
 }

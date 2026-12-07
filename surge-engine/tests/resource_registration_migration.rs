@@ -27,6 +27,8 @@ use surge_engine::{AuthError, Engine, EngineConfig, PepperConfig, MIGRATIONS};
 use uuid::Uuid;
 
 const LAST_LEGACY: &str = "00000000000011";
+/// The last migration before directories; the rollback checks start here.
+const LAST_PRE_WATERSHED: &str = "00000000000021";
 
 const CREATOR: &str = "00000000-0000-0000-0000-0000000000a1";
 const OWNER: &str = "00000000-0000-0000-0000-0000000000a2";
@@ -96,6 +98,12 @@ fn bound(conn: &mut PgConnection, sql: &str) -> HashMap<String, Uuid> {
         .into_iter()
         .map(|b| (b.label, b.registration_id))
         .collect()
+}
+
+fn revert_to(conn: &mut PgConnection, last: &str) {
+    while conn.applied_migrations().unwrap()[0].to_string() != last {
+        conn.revert_last_migration(MIGRATIONS).unwrap();
+    }
 }
 
 fn migrate_to(conn: &mut PgConnection, last: &str) {
@@ -238,8 +246,8 @@ async fn exercise(url: String) {
     let mut conn = PgConnection::establish(&url).unwrap();
     migrate_to(&mut conn, LAST_LEGACY);
     seed_legacy(&mut conn);
-    // This test exercises the pre-Watershed engine and rolls back from 21.
-    migrate_to(&mut conn, "00000000000021");
+    // The legacy upgrade is checked at 21; the engine needs the full schema.
+    migrate_to(&mut conn, LAST_PRE_WATERSHED);
 
     let owner: Uuid = OWNER.parse().unwrap();
     let creator: Uuid = CREATOR.parse().unwrap();
@@ -312,6 +320,7 @@ async fn exercise(url: String) {
         "a registration's URI is part of its identity"
     );
 
+    conn.run_pending_migrations(MIGRATIONS).unwrap();
     let engine = Engine::new(EngineConfig {
         database_url: SecretString::from(url.clone()),
         pepper: PepperConfig {
@@ -449,6 +458,7 @@ async fn exercise(url: String) {
         .await
         .unwrap();
     drop(engine);
+    revert_to(&mut conn, LAST_PRE_WATERSHED);
 
     // And the migration reverses cleanly.
     conn.revert_last_migration(MIGRATIONS).unwrap(); // 21, client registrars
@@ -469,5 +479,5 @@ async fn exercise(url: String) {
         ),
         0
     );
-    migrate_to(&mut conn, "00000000000021");
+    migrate_to(&mut conn, LAST_PRE_WATERSHED);
 }

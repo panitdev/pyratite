@@ -281,8 +281,28 @@ async fn failed_login(
     let flow_id = flow["flow_id"].as_str().unwrap();
     let csrf = flow["csrf_token"].as_str().unwrap();
 
+    let identified = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/v1/flows/{flow_id}/identify"))
+                .header("content-type", "application/json")
+                .header(CLIENT_IP_HEADER, client_ip)
+                .header(SERVICE_TOKEN_HEADER, proxy_token)
+                .body(Body::from(
+                    serde_json::json!({"identifier": username, "csrf_token": csrf}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status();
+    if identified != StatusCode::OK {
+        return identified;
+    }
+
     let body = serde_json::json!({
-        "username": username,
         "password": "definitely not the password",
         "csrf_token": csrf,
     });

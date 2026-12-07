@@ -120,7 +120,7 @@ async fn register(app: &axum::Router, token: &str, username: &str) {
                 .header("authorization", format!("Bearer {token}"))
                 .header("content-type", "application/json")
                 .body(Body::from(
-                    json!({ "username": username, "password": PASSWORD, "display_name": username })
+                    json!({ "identifier": username, "password": PASSWORD, "display_name": username })
                         .to_string(),
                 ))
                 .unwrap(),

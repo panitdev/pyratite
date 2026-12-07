@@ -9,6 +9,9 @@ use surge_engine::{
 };
 use uuid::Uuid;
 
+/// The migration whose rollback refuses once a retired address is reused.
+const RETIRED_ADDRESS_REUSE: &str = "00000000000023";
+
 struct Database {
     admin: PgConnection,
     conn: PgConnection,
@@ -318,6 +321,10 @@ async fn retired_names_require_explicit_managed_reuse_and_keep_old_ids() {
             .await,
         Err(AuthError::UsernameTaken)
     ));
+    // Undo every later migration so that 23's rollback is the one tested.
+    while db.conn.applied_migrations().unwrap()[0].to_string() != RETIRED_ADDRESS_REUSE {
+        db.conn.revert_last_migration(MIGRATIONS).unwrap();
+    }
     assert!(
         db.conn.revert_last_migration(MIGRATIONS).is_err(),
         "rollback must preserve reused historical rows"

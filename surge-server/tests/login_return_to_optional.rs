@@ -135,7 +135,7 @@ async fn register_identity(app: &axum::Router, token: &str, username: &str) -> S
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
-                        "username": username,
+                        "identifier": username,
                         "password": password,
                         "display_name": username,
                     })

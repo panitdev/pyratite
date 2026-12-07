@@ -17,9 +17,24 @@ fn password() -> Password {
     Password::new("authorization binding test password".to_owned().into()).unwrap()
 }
 
+/// Completes a registration, binding the flow to the name it registers.
 async fn member(
     h: &Harness,
     token: Option<&BrowserSessionToken>,
+    login: VerifiedLogin,
+) -> CompletedLogin {
+    let VerifiedLogin::Register(req) = &login else {
+        panic!("member derives the bound name from a registration; use member_as");
+    };
+    let name = req.username.clone();
+    member_as(h, token, &name, login).await
+}
+
+/// Completes `login` on a flow bound to `name` in the harness directory.
+async fn member_as(
+    h: &Harness,
+    token: Option<&BrowserSessionToken>,
+    name: &Username,
     login: VerifiedLogin,
 ) -> CompletedLogin {
     let flow = h
@@ -27,6 +42,7 @@ async fn member(
         .create_browser_login_flow(None, token.is_some(), token, None)
         .await
         .unwrap();
+    identify(h, &flow.id, &flow.csrf_token, name).await;
     h.engine
         .finish_login_flow(
             &flow.id,
@@ -40,6 +56,14 @@ async fn member(
         )
         .await
         .unwrap()
+}
+
+async fn identify(h: &Harness, flow: &str, csrf: &str, name: &Username) {
+    let directory = h.engine.list_directories().await.unwrap()[0].id;
+    h.engine
+        .identify_login_flow(flow, csrf, name.as_str(), Some(directory))
+        .await
+        .unwrap();
 }
 
 fn registration() -> VerifiedLogin {
@@ -183,7 +207,13 @@ async fn invalidated_members_cannot_finish_consent() {
                     )
                     .await
                     .unwrap();
-                let replacement = member(&h, Some(token), VerifiedLogin::Password(proof)).await;
+                let replacement = member_as(
+                    &h,
+                    Some(token),
+                    &work.issued.session.identity.username,
+                    VerifiedLogin::Password(proof),
+                )
+                .await;
                 assert_eq!(replacement.account_id, Some(account));
             }
         }
@@ -251,6 +281,11 @@ async fn adopted_legacy_consent_uses_the_original_session_after_default_switch()
         .create_browser_login_flow(None, true, None, Some(&token))
         .await
         .unwrap();
+    let login = registration();
+    let VerifiedLogin::Register(req) = &login else {
+        unreachable!()
+    };
+    identify(&h, &add.id, &add.csrf_token, &req.username).await;
     let added = h
         .engine
         .finish_login_flow(
@@ -259,7 +294,7 @@ async fn adopted_legacy_consent_uses_the_original_session_after_default_switch()
             None,
             Some(&token),
             true,
-            registration(),
+            login,
             "test_login",
             None,
         )

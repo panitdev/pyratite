@@ -196,6 +196,11 @@ async fn list_grants_apply_directly_and_through_proxy() {
             .await
             .unwrap();
         let username = Uuid::now_v7().simple().to_string();
+        let directory = engine.list_directories().await.unwrap()[0].id;
+        engine
+            .identify_login_flow(&flow.id, &flow.csrf_token, &username, Some(directory))
+            .await
+            .unwrap();
         let login = surge_engine::VerifiedLogin::Register(surge_engine::RegisterRequest {
             username: surge_engine::Username::new(&username).unwrap(),
             password: surge_engine::Password::new(
