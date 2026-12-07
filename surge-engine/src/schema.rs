@@ -5,7 +5,7 @@ pub mod sql_types {
 }
 
 diesel::table! {
-    use diesel::sql_types::*;
+    use crate::db::sql_types::*;
     use super::sql_types::NamePolicy;
     surge.directory (id) {
         id -> Uuid,
@@ -17,6 +17,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.domain (name) {
         name -> Text,
         directory_id -> Uuid,
@@ -28,6 +30,8 @@ diesel::table! {
 diesel::joinable!(domain -> directory (directory_id));
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.address (id) {
         id -> Uuid,
         directory_id -> Uuid,
@@ -41,6 +45,8 @@ diesel::joinable!(address -> identity (identity_id));
 diesel::joinable!(identity -> directory (directory_id));
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.identity (id) {
         id -> Uuid,
         directory_id -> Uuid,
@@ -53,6 +59,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.credential_password (identity_id) {
         identity_id -> Uuid,
         hash -> Text,
@@ -61,6 +69,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.credential_totp (identity_id) {
         identity_id -> Uuid,
         secret_encrypted -> Text,
@@ -72,6 +82,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.credential_passphrase (identity_id) {
         identity_id -> Uuid,
         hash -> Text,
@@ -81,6 +93,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.session (id) {
         id -> Uuid,
         token_hash -> Bytea,
@@ -93,6 +107,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.login_flow (id) {
         id -> Text,
         return_to -> Nullable<Text>,
@@ -113,6 +129,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.invite_code (code_hash) {
         code_hash -> Bytea,
         created_at -> Timestamptz,
@@ -122,6 +140,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.service (id) {
         id -> Uuid,
         name -> Text,
@@ -134,6 +154,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.audit_log (id) {
         id -> Int8,
         at -> Timestamptz,
@@ -145,6 +167,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.identity_link (provider, subject) {
         provider -> Text,
         subject -> Text,
@@ -155,6 +179,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.rate_limit_window (key, window_start) {
         key -> Text,
         window_start -> Timestamptz,
@@ -163,6 +189,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.oauth_client (client_id) {
         client_id -> Text,
         client_secret_hash -> Nullable<Bytea>,
@@ -186,6 +214,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.oauth_resource (id) {
         resource_uri -> Text,
         service_id -> Nullable<Uuid>,
@@ -203,6 +233,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.oauth_client_audience (client_id, registration_id) {
         client_id -> Text,
         registration_id -> Uuid,
@@ -210,6 +242,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.oauth_consent (client_id, identity_id, registration_id) {
         client_id -> Text,
         identity_id -> Uuid,
@@ -222,6 +256,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.oauth_consent_flow (id) {
         id -> Text,
         client_id -> Text,
@@ -244,6 +280,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.oauth_authorization_code (code_hash) {
         code_hash -> Bytea,
         client_id -> Text,
@@ -263,6 +301,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.oauth_refresh_token (token_hash) {
         token_hash -> Bytea,
         client_id -> Text,
@@ -281,6 +321,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.oauth_signing_key (kid) {
         kid -> Text,
         algorithm -> Text,
@@ -297,6 +339,8 @@ diesel::joinable!(credential_totp -> identity (identity_id));
 diesel::joinable!(credential_passphrase -> identity (identity_id));
 diesel::joinable!(identity_link -> identity (identity_id));
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.browser_session (id) {
         id -> Uuid,
         token_hash -> Bytea,
@@ -309,6 +353,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.browser_session_account (browser_session_id, account_id) {
         browser_session_id -> Uuid,
         account_id -> Uuid,
@@ -350,6 +396,8 @@ diesel::allow_tables_to_appear_in_same_query!(
 );
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.oauth_authorization_request (id) {
         id -> Text,
         browser_id -> Nullable<Uuid>,
@@ -363,6 +411,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.oauth_resource_reservation (resource_uri) {
         resource_uri -> Text,
         registration_id -> Uuid,
@@ -375,6 +425,8 @@ diesel::table! {
 }
 
 diesel::table! {
+    use crate::db::sql_types::*;
+
     surge.oauth_access_ttl_high_water (singleton) {
         singleton -> Bool,
         max_access_ttl_secs -> Int8,

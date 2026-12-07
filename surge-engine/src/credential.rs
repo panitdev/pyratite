@@ -2,9 +2,10 @@ use argon2::password_hash::SaltString;
 use argon2::{Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version};
 use chrono::Utc;
 use diesel::prelude::*;
-use diesel_async::{AsyncPgConnection, RunQueryDsl};
+use diesel_async::RunQueryDsl;
 use secrecy::ExposeSecret;
 
+use crate::db::DbConn;
 use crate::models::{CredentialPasswordRow, NewCredentialPassword};
 use crate::schema::credential_password;
 use crate::types::*;
@@ -186,7 +187,7 @@ impl Engine {
 /// Connection-taking core of [`Engine::set_password`], reused inside the
 /// atomic `create_identity_and_session` transaction (session.rs).
 pub(crate) async fn insert_password(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     identity_id: IdentityId,
     hash: &str,
 ) -> Result<(), AuthError> {

@@ -38,7 +38,7 @@ impl AuthorizationSession {
 
     pub(super) async fn validate(
         &self,
-        conn: &mut diesel_async::AsyncPgConnection,
+        conn: &mut crate::db::DbConn,
         session_id: uuid::Uuid,
         identity_id: IdentityId,
     ) -> Result<chrono::DateTime<Utc>, AuthError> {

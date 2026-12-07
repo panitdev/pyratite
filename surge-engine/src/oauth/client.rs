@@ -366,7 +366,7 @@ struct RegistrarBinding {
 /// `Forbidden`: a missing id, one that does not admit the registrar, and an
 /// administrator's look the same.
 async fn lock_registrar_resources(
-    conn: &mut diesel_async::AsyncPgConnection,
+    conn: &mut crate::db::DbConn,
     binding: &RegistrarBinding,
 ) -> Result<Vec<(Uuid, String)>, AuthError> {
     let mut ids = binding.registration_ids.clone();
@@ -393,7 +393,7 @@ async fn lock_registrar_resources(
 }
 
 async fn approve_registrations(
-    conn: &mut diesel_async::AsyncPgConnection,
+    conn: &mut crate::db::DbConn,
     client_id: &str,
     bound: &[(Uuid, String)],
 ) -> Result<(), AuthError> {
@@ -430,7 +430,7 @@ fn canonical_audiences(uris: &[String]) -> Result<Vec<String>, AuthError> {
 /// shared rule; the approval names the registration id, so a URI that is
 /// later deleted and registered again is not approved.
 async fn approve_audiences(
-    conn: &mut diesel_async::AsyncPgConnection,
+    conn: &mut crate::db::DbConn,
     client: &OauthClient,
     uris: &[String],
     policy: super::EligibilityPolicy,
@@ -495,7 +495,7 @@ async fn approve_audiences(
 /// Maps rows to clients, translating approvals for restricted clients back
 /// to the canonical URIs of the registrations they name.
 pub(crate) async fn rows_to_clients(
-    conn: &mut diesel_async::AsyncPgConnection,
+    conn: &mut crate::db::DbConn,
     rows: Vec<OauthClientRow>,
 ) -> Result<Vec<OauthClient>, AuthError> {
     let restricted: Vec<&str> = rows

@@ -1,11 +1,12 @@
 use chrono::Utc;
 use diesel::prelude::*;
 use diesel_async::{
-    AsyncConnection, AsyncPgConnection, RunQueryDsl, scoped_futures::ScopedFutureExt,
+    AsyncConnection, RunQueryDsl, scoped_futures::ScopedFutureExt,
 };
 use url::Url;
 use uuid::Uuid;
 
+use crate::db::DbConn;
 use crate::Engine;
 use crate::models::{IdentityRow, NewIdentity};
 use crate::schema::identity;
@@ -164,7 +165,7 @@ impl Engine {
 /// atomic `create_identity_and_session` transaction (session.rs) so the
 /// identity insert shares one connection/transaction with the rest.
 pub(crate) async fn insert_identity(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     directory_id: Uuid,
     username: &Username,
     display_name: &str,
@@ -175,7 +176,7 @@ pub(crate) async fn insert_identity(
 // Call only inside a transaction: lock the directory so policy changes and
 // simultaneous creation/reuse cannot race the reservation check.
 async fn insert_identity_with_reuse(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     directory_id: Uuid,
     username: &Username,
     display_name: &str,
@@ -186,7 +187,7 @@ async fn insert_identity_with_reuse(
         .find(directory_id)
         .select((
             directory::kind,
-            diesel::dsl::sql::<diesel::sql_types::Text>("name_policy::text"),
+            diesel::dsl::sql::<crate::db::sql_types::Text>("name_policy::text"),
         ))
         .for_update()
         .first::<(String, String)>(conn)
@@ -243,6 +244,7 @@ async fn insert_identity_with_reuse(
 
     diesel::insert_into(address::table)
         .values((
+            address::id.eq(Uuid::now_v7()),
             address::directory_id.eq(directory_id),
             address::local_part.eq(username.as_str()),
             address::identity_id.eq(Some(*id.as_uuid())),

@@ -1,4 +1,5 @@
 pub mod credential;
+pub mod db;
 pub mod schema;
 pub mod types;
 
@@ -31,9 +32,6 @@ pub use factor::{FactorStatus, TotpEnrollment};
 
 use std::time::Duration;
 
-use diesel_async::pooled_connection::deadpool::Pool;
-use diesel_async::pooled_connection::AsyncDieselConnectionManager;
-use diesel_async::AsyncPgConnection;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations};
 use secrecy::{ExposeSecret, SecretString};
 
@@ -54,7 +52,7 @@ pub struct PepperConfig {
 }
 
 pub struct Engine {
-    pool: Pool<AsyncPgConnection>,
+    pool: db::DbPool,
     database_url: String,
     pepper: PepperConfig,
     session_ttl: Duration,
@@ -84,8 +82,7 @@ impl Engine {
 
     pub async fn new(config: EngineConfig) -> Result<Self, anyhow::Error> {
         let db_url = config.database_url.expose_secret().to_string();
-        let manager = AsyncDieselConnectionManager::<AsyncPgConnection>::new(&db_url);
-        let pool = Pool::builder(manager).build()?;
+        let pool = db::build_pool(&db_url)?;
 
         Ok(Self {
             pool,
@@ -97,26 +94,12 @@ impl Engine {
     }
 
     pub async fn run_migrations(&self) -> Result<(), anyhow::Error> {
-        use diesel::{Connection, RunQueryDsl};
-        use diesel_migrations::MigrationHarness;
-
-        let url = self.database_url.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut conn = diesel::PgConnection::establish(&url)?;
-            // Hold the lock on this dedicated connection across all migration transactions.
-            diesel::sql_query("SELECT pg_advisory_lock(1937076839, 1)").execute(&mut conn)?;
-            conn.run_pending_migrations(MIGRATIONS)
-                .map_err(|e| anyhow::anyhow!("migration error: {e}"))?;
-            Ok::<_, anyhow::Error>(())
-        })
-        .await??;
-        Ok(())
+        db::run_migrations(self.database_url.clone()).await
     }
 
     pub(crate) async fn conn(
         &self,
-    ) -> Result<deadpool::managed::Object<AsyncDieselConnectionManager<AsyncPgConnection>>, AuthError>
-    {
+    ) -> Result<db::PooledConn, AuthError> {
         self.pool
             .get()
             .await

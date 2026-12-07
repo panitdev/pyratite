@@ -17,9 +17,10 @@
 
 use chrono::Utc;
 use diesel::prelude::*;
-use diesel::sql_types::{Array, BigInt, Bool, Nullable, Text, Timestamptz};
+use crate::db::DbConn;
+use crate::db::sql_types::{Array, BigInt, Bool, Nullable, Text, Timestamptz};
 use diesel_async::scoped_futures::ScopedFutureExt;
-use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
+use diesel_async::{AsyncConnection, RunQueryDsl};
 
 use super::client::{field, validate_client, SUPPORTED_GRANT_TYPES};
 use super::{now, NewOauthClient, OauthClient, OauthResource, RegistrationSource};
@@ -286,7 +287,7 @@ fn validate_metadata(metadata: &CimdMetadata) -> Result<(), AuthError> {
 /// locked. Concurrent upserts converge on one row; a revoked row is never
 /// touched and yields `Forbidden`.
 pub(super) async fn upsert_cimd_client(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     metadata: &CimdMetadata,
 ) -> Result<(), AuthError> {
     validate_metadata(metadata)?;

@@ -12,13 +12,14 @@
 
 use chrono::Utc;
 use diesel::prelude::*;
-use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl, scoped_futures::ScopedFutureExt};
+use diesel_async::{AsyncConnection, RunQueryDsl, scoped_futures::ScopedFutureExt};
 use p256::ecdsa::SigningKey;
 use p256::pkcs8::EncodePrivateKey;
 use rand::Rng;
 use zeroize::Zeroizing;
 
 use super::{now, PublicSigningKey, SigningKeyMaterial};
+use crate::db::DbConn;
 use crate::crypto::OAUTH_KEY_ENC_DOMAIN;
 use crate::models::{NewOauthSigningKey, OauthSigningKeyRow};
 use crate::schema::oauth_signing_key;
@@ -213,7 +214,7 @@ struct NewSigningKey {
 }
 
 impl NewSigningKey {
-    async fn insert(&self, conn: &mut AsyncPgConnection, activate: bool) -> Result<(), AuthError> {
+    async fn insert(&self, conn: &mut DbConn, activate: bool) -> Result<(), AuthError> {
         let created_at = now();
         diesel::insert_into(oauth_signing_key::table)
             .values(&NewOauthSigningKey {

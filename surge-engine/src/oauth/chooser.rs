@@ -1,11 +1,12 @@
 use crate::schema::{
     browser_session as browser, identity, oauth_authorization_request as request, session,
 };
+use crate::db::DbConn;
 use crate::{AuthError, BrowserSessionToken, Engine, FlowId, IssuedBrowserSession, SessionToken};
 use chrono::{Duration, Utc};
 use diesel::prelude::*;
 use diesel_async::{
-    AsyncConnection, AsyncPgConnection, RunQueryDsl, scoped_futures::ScopedFutureExt,
+    AsyncConnection, RunQueryDsl, scoped_futures::ScopedFutureExt,
 };
 use uuid::Uuid;
 
@@ -17,7 +18,7 @@ pub enum ChooserCredential {
 /// Serialize choices before checking wall-clock expiry. PostgreSQL transaction
 /// time can predate a wait on another choice or cleanup.
 async fn lock_request(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     id: &str,
     browser: Option<Uuid>,
     legacy: Option<Uuid>,
@@ -45,9 +46,12 @@ async fn lock_request(
 impl Engine {
     pub async fn create_chooser_browser(&self) -> Result<IssuedBrowserSession, AuthError> {
         let token = BrowserSessionToken::generate();
-        let expires_at = Utc::now() + Duration::minutes(10);
+        let issued_at = Utc::now();
+        let expires_at = issued_at + Duration::minutes(10);
         let id = diesel::insert_into(browser::table)
             .values((
+                browser::id.eq(uuid::Uuid::new_v4()),
+                browser::issued_at.eq(issued_at),
                 browser::token_hash.eq(token.hash()),
                 browser::expires_at.eq(expires_at),
                 browser::provisional.eq(true),
@@ -63,7 +67,7 @@ impl Engine {
     }
 
     async fn chooser_owner(
-        conn: &mut AsyncPgConnection,
+        conn: &mut DbConn,
         credential: &ChooserCredential,
     ) -> Result<(Option<Uuid>, Option<Uuid>), AuthError> {
         let token = match credential {

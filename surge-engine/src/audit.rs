@@ -29,7 +29,7 @@ impl Engine {
 }
 
 pub(crate) async fn audit_conn(
-    conn: &mut diesel_async::AsyncPgConnection,
+    conn: &mut crate::db::DbConn,
     actor: AuditActor,
     action: &str,
     subject: serde_json::Value,

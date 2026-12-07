@@ -1,17 +1,18 @@
 use chrono::Utc;
 use diesel::prelude::*;
 use diesel_async::{
-    scoped_futures::ScopedFutureExt, AsyncConnection, AsyncPgConnection, RunQueryDsl,
+    scoped_futures::ScopedFutureExt, AsyncConnection, RunQueryDsl,
 };
 use uuid::Uuid;
 
+use crate::db::DbConn;
 use crate::schema::{
     browser_session as browser, browser_session_account as member, identity, session,
 };
 use crate::{AuthError, BrowserSessionToken, Engine, SessionId};
 
 async fn lock_browser(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     token: &BrowserSessionToken,
 ) -> Result<Option<Uuid>, AuthError> {
     Ok(browser::table

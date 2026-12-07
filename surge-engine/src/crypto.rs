@@ -111,7 +111,7 @@ mod tests {
     fn engine_for_crypto() -> Engine {
         // A pool that is never used (crypto is pure/offline).
         let manager = diesel_async::pooled_connection::AsyncDieselConnectionManager::<
-            diesel_async::AsyncPgConnection,
+            crate::db::DbConn,
         >::new("postgres://invalid/invalid");
         let pool = diesel_async::pooled_connection::deadpool::Pool::builder(manager)
             .build()

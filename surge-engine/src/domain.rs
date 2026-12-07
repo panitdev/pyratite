@@ -127,7 +127,7 @@ impl Engine {
                             .filter(domain::directory_id.eq(directory_id)),
                     )
                     .set(domain::verified_at.eq(diesel::dsl::sql::<
-                        diesel::sql_types::Nullable<diesel::sql_types::Timestamptz>,
+                        crate::db::sql_types::Nullable<crate::db::sql_types::Timestamptz>,
                     >(
                         "COALESCE(verified_at, now())"
                     )))

@@ -14,10 +14,11 @@
 use chrono::{Duration, Utc};
 use diesel::prelude::*;
 use diesel_async::scoped_futures::ScopedFutureExt;
-use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
+use diesel_async::{AsyncConnection, RunQueryDsl};
 use uuid::Uuid;
 
 use super::{now, RefreshGrant};
+use crate::db::DbConn;
 use crate::models::{NewOauthRefreshToken, OauthRefreshTokenRow};
 use crate::schema::{oauth_client, oauth_consent, oauth_refresh_token};
 use crate::types::*;
@@ -368,7 +369,7 @@ impl Engine {
 }
 
 async fn insert_refresh_token(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     grant: &RefreshGrant,
     parent_hash: Option<Vec<u8>>,
     ttl: std::time::Duration,
@@ -406,7 +407,7 @@ async fn insert_refresh_token(
 }
 
 async fn revoke_client_grants(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     client_id: &str,
     registration_id: Uuid,
 ) -> Result<u64, AuthError> {
@@ -424,7 +425,7 @@ async fn revoke_client_grants(
 }
 
 pub(crate) async fn revoke_family(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     family_id: Uuid,
 ) -> Result<(), AuthError> {
     diesel::update(
@@ -440,7 +441,7 @@ pub(crate) async fn revoke_family(
 }
 
 pub(crate) async fn revoke_identity_tokens(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     identity_id: Uuid,
 ) -> Result<u64, AuthError> {
     let affected = diesel::update(

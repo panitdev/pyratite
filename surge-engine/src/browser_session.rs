@@ -1,10 +1,15 @@
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
-use diesel_async::{AsyncPgConnection, RunQueryDsl};
+use diesel_async::RunQueryDsl;
 use uuid::Uuid;
 
+use crate::db::DbConn;
 use crate::schema::browser_session;
 use crate::{AuthError, BrowserSessionToken, Engine};
+
+/// The longest a browser session may live. The `browser_session` CHECK
+/// constraint enforces the same bound.
+pub(crate) const BROWSER_SESSION_TTL: chrono::Duration = chrono::Duration::hours(720);
 
 /// The plaintext credential is returned only when the browser session is issued.
 pub struct IssuedBrowserSession {
@@ -134,11 +139,19 @@ impl Engine {
 }
 
 pub(crate) async fn create_browser_session_conn(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
 ) -> Result<IssuedBrowserSession, AuthError> {
     let token = BrowserSessionToken::generate();
+    // Every value comes from here, not a column default, so the backends agree.
+    // Ids stay random (v4) because they are not meant to reveal creation time.
+    let issued_at = Utc::now();
     let (id, expires_at) = diesel::insert_into(browser_session::table)
-        .values(browser_session::token_hash.eq(token.hash()))
+        .values((
+            browser_session::id.eq(Uuid::new_v4()),
+            browser_session::token_hash.eq(token.hash()),
+            browser_session::issued_at.eq(issued_at),
+            browser_session::expires_at.eq(issued_at + BROWSER_SESSION_TTL),
+        ))
         .returning((browser_session::id, browser_session::expires_at))
         .get_result(conn)
         .await
@@ -182,6 +195,7 @@ mod tests {
                 .unwrap();
             let account: Uuid = diesel::insert_into(member::table)
                 .values((
+                    member::account_id.eq(uuid::Uuid::new_v4()),
                     member::browser_session_id.eq(browser.id),
                     member::identity_id.eq(*identity.id.as_uuid()),
                     member::session_id.eq(*issued.session.id.as_uuid()),

@@ -3,8 +3,9 @@ use std::time::Duration;
 use chrono::Utc;
 use diesel::prelude::*;
 use diesel_async::scoped_futures::ScopedFutureExt;
-use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
+use diesel_async::{AsyncConnection, RunQueryDsl};
 
+use crate::db::DbConn;
 use crate::identity::{insert_identity, row_to_identity};
 use crate::credential::insert_password;
 use crate::models::{IdentityRow, NewSession, SessionRow};
@@ -144,8 +145,8 @@ impl Engine {
                        AND a.identity_id = i.id
                        AND (i.state <> 'active' OR s.expires_at <= $2 OR s.revoked_at IS NOT NULL)",
                 )
-                .bind::<diesel::sql_types::Array<diesel::sql_types::Uuid>, _>(&browsers)
-                .bind::<diesel::sql_types::Timestamptz, _>(now)
+                .bind::<crate::db::sql_types::Array<crate::db::sql_types::Uuid>, _>(&browsers)
+                .bind::<crate::db::sql_types::Timestamptz, _>(now)
                 .execute(conn)
                 .await?;
 
@@ -168,7 +169,7 @@ impl Engine {
 /// `create_identity_and_session`. Takes the already-fetched `Identity` so
 /// the atomic path doesn't re-query it inside the transaction.
 pub(crate) async fn mint_session_conn(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     identity: Identity,
     method: AuthMethod,
     ttl: Duration,
@@ -208,7 +209,7 @@ pub(crate) async fn mint_session_conn(
 }
 
 pub(crate) async fn verify_session_conn(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     token: &SessionToken,
 ) -> Result<Session, AuthError> {
     let hash = token.hash();
@@ -231,7 +232,7 @@ pub(crate) async fn verify_session_conn(
 }
 
 pub(crate) async fn session_from_rows(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     session_row: SessionRow,
     identity_row: IdentityRow,
 ) -> Result<Session, AuthError> {
@@ -265,7 +266,7 @@ impl Engine {
 }
 
 async fn identity_claims_conn(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     id: IdentityId,
 ) -> Result<IdentityClaims, AuthError> {
     use crate::schema::{address, directory};

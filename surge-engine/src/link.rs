@@ -10,8 +10,9 @@
 use chrono::Utc;
 use diesel::prelude::*;
 use diesel_async::scoped_futures::ScopedFutureExt;
-use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
+use diesel_async::{AsyncConnection, RunQueryDsl};
 
+use crate::db::DbConn;
 use crate::identity::insert_identity;
 use crate::models::{IdentityLinkRow, NewIdentityLink};
 use crate::schema::identity_link;
@@ -237,7 +238,7 @@ pub(crate) const LINK_CONFLICT_FIELD: &str = "identity_link";
 /// the winner's link, and `link_identity` re-runs this function so the read
 /// branch can decide idempotent-confirm versus genuine conflict.
 pub(crate) async fn insert_link(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     identity_id: IdentityId,
     provider: &str,
     subject: &str,

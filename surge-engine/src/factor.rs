@@ -194,7 +194,7 @@ impl Engine {
 
     pub(crate) async fn verify_totp_conn(
         &self,
-        conn: &mut diesel_async::AsyncPgConnection,
+        conn: &mut crate::db::DbConn,
         identity_id: IdentityId,
         code: &str,
     ) -> Result<(), AuthError> {
@@ -470,7 +470,7 @@ impl Engine {
 }
 
 pub(crate) async fn factor_status_conn(
-    conn: &mut diesel_async::AsyncPgConnection,
+    conn: &mut crate::db::DbConn,
     identity_id: IdentityId,
 ) -> Result<FactorStatus, AuthError> {
     use diesel::dsl::exists;

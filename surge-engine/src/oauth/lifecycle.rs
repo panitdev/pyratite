@@ -60,9 +60,10 @@ use std::time::Duration;
 
 use chrono::Utc;
 use diesel::prelude::*;
-use diesel::sql_types::{Array, Text, Uuid as SqlUuid};
+use crate::db::DbConn;
+use crate::db::sql_types::{Array, Text, Uuid as SqlUuid};
 use diesel_async::scoped_futures::ScopedFutureExt;
-use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
+use diesel_async::{AsyncConnection, RunQueryDsl};
 use uuid::Uuid;
 
 use super::eligibility::{cimd_client_may_use_resource, is_cimd_client_id};
@@ -205,7 +206,7 @@ fn internal(e: diesel::result::Error) -> AuthError {
 /// `NotFound`: the registration is gone. `Forbidden`: the client may no
 /// longer use it. `ScopeNotGranted`: it no longer offers a scope.
 pub(crate) async fn admit(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     client_id: &str,
     registration_id: Uuid,
     scopes: &[String],
@@ -252,7 +253,7 @@ pub(crate) async fn admit(
 
 /// `FOR SHARE` on a registration: see the module docs.
 pub(crate) async fn lock_registration_shared(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     registration_id: Uuid,
 ) -> Result<OauthResource, AuthError> {
     let row: OauthResourceRow = oauth_resource::table
@@ -344,7 +345,7 @@ fn validate_cimd_ids(ids: Vec<String>) -> Result<Vec<String>, AuthError> {
 
 /// De-duplicates and orders the registrar list, which must name live services.
 async fn validate_client_registrars(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     ids: Vec<Uuid>,
 ) -> Result<Vec<Uuid>, AuthError> {
     const FIELD: &str = "allowed_client_registrars";
@@ -379,7 +380,7 @@ fn resource_subject(resource: &OauthResource) -> serde_json::Value {
 
 /// `FOR UPDATE` on the registration holding `canonical`, if any.
 async fn lock_registration_exclusive(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     canonical: &str,
 ) -> Result<Option<OauthResource>, AuthError> {
     let row: Option<OauthResourceRow> = oauth_resource::table
@@ -716,7 +717,7 @@ impl Engine {
             .values(hw::max_access_ttl_secs.eq(secs))
             .on_conflict(hw::singleton)
             .do_update()
-            .set(hw::max_access_ttl_secs.eq(diesel::dsl::sql::<diesel::sql_types::BigInt>(
+            .set(hw::max_access_ttl_secs.eq(diesel::dsl::sql::<crate::db::sql_types::BigInt>(
                 "GREATEST(oauth_access_ttl_high_water.max_access_ttl_secs, excluded.max_access_ttl_secs)",
             )))
             .execute(&mut conn)
@@ -766,7 +767,7 @@ struct LiveGrants {
 }
 
 async fn count_live_grants(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     registration_id: Uuid,
 ) -> Result<LiveGrants, AuthError> {
     Ok(LiveGrants {
@@ -792,7 +793,7 @@ async fn count_live_grants(
 /// scope are untouched.
 #[allow(clippy::field_reassign_with_default)]
 async fn trim_removed_scopes(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     registration_id: Uuid,
     removed: &[String],
 ) -> Result<Invalidated, AuthError> {
@@ -833,7 +834,7 @@ async fn trim_removed_scopes(
     ended.consents_removed = diesel::delete(
         oauth_consent::table
             .filter(oauth_consent::registration_id.eq(registration_id))
-            .filter(diesel::dsl::sql::<diesel::sql_types::Bool>(
+            .filter(diesel::dsl::sql::<crate::db::sql_types::Bool>(
                 "cardinality(scopes) = 0",
             )),
     )
@@ -870,7 +871,7 @@ async fn trim_removed_scopes(
 // `redundant_field_names` is a false positive from `QueryableByName`.
 #[allow(clippy::field_reassign_with_default, clippy::redundant_field_names)]
 async fn end_ineligible_grants(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     old: &OauthResource,
     resource: &OauthResource,
     reevaluate: bool,
@@ -1018,7 +1019,7 @@ async fn end_ineligible_grants(
     Ok(ended)
 }
 
-async fn access_ttl_high_water(conn: &mut AsyncPgConnection) -> Result<Option<Duration>, AuthError> {
+async fn access_ttl_high_water(conn: &mut DbConn) -> Result<Option<Duration>, AuthError> {
     use crate::schema::oauth_access_ttl_high_water as hw;
     let secs: Option<i64> = hw::table
         .select(hw::max_access_ttl_secs)
@@ -1032,7 +1033,7 @@ async fn access_ttl_high_water(conn: &mut AsyncPgConnection) -> Result<Option<Du
 /// Whether `id` is a registration this manager could manage that was deleted
 /// from `canonical` and is still remembered: a retried delete.
 async fn already_deleted(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     manager: ResourceManager,
     canonical: &str,
     id: Uuid,
@@ -1059,7 +1060,7 @@ async fn already_deleted(
 /// concurrent delete of the URI to commit, so the reservation that delete
 /// leaves behind is visible to this check.
 pub(super) async fn check_reservation(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     canonical: &str,
 ) -> Result<(), AuthError> {
     let until: Option<chrono::DateTime<Utc>> = oauth_resource_reservation::table

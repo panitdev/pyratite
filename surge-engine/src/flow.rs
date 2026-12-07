@@ -89,7 +89,7 @@ impl Engine {
     }
 
     pub(crate) async fn insert_login_flow_conn(
-        conn: &mut diesel_async::AsyncPgConnection,
+        conn: &mut crate::db::DbConn,
         return_to: Option<&str>,
         login_intent: &str,
         bound_browser_id: Option<uuid::Uuid>,

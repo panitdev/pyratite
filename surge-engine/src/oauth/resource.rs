@@ -3,11 +3,12 @@
 //! the row points at the `service` that owns the resource server — a join no
 //! external authorization server can perform.
 
+use crate::db::DbConn;
 use crate::audit::{audit_conn, AuditActor};
 use diesel::prelude::*;
 use diesel::result::{DatabaseErrorKind, Error};
 use diesel_async::scoped_futures::ScopedFutureExt;
-use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
+use diesel_async::{AsyncConnection, RunQueryDsl};
 use uuid::Uuid;
 
 use super::{now, OauthResource, ResourceSource};
@@ -270,7 +271,7 @@ fn not_found(e: Error) -> AuthError {
 }
 
 async fn insert_resource(
-    conn: &mut AsyncPgConnection,
+    conn: &mut DbConn,
     resource_uri: &str,
     owner: Option<Uuid>,
     registrar_service_id: Option<Uuid>,

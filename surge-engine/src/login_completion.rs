@@ -128,7 +128,7 @@ impl Engine {
                         }
                         if provisional {
                             let token = BrowserSessionToken::generate();
-                            let expires_at = issued_at + chrono::Duration::hours(720);
+                            let expires_at = issued_at + crate::browser_session::BROWSER_SESSION_TTL;
                             diesel::update(browser::table.find(id))
                                 .set((
                                     browser::token_hash.eq(token.hash()),
@@ -178,6 +178,7 @@ impl Engine {
                         let new = crate::browser_session::create_browser_session_conn(conn).await?;
                         let account = diesel::insert_into(member::table)
                             .values((
+                                member::account_id.eq(uuid::Uuid::new_v4()),
                                 member::browser_session_id.eq(new.id),
                                 member::identity_id.eq(owner),
                                 member::session_id.eq(bound),
@@ -333,6 +334,7 @@ impl Engine {
                     } else {
                         diesel::insert_into(member::table)
                             .values((
+                                member::account_id.eq(uuid::Uuid::new_v4()),
                                 member::browser_session_id.eq(browser_id),
                                 member::identity_id.eq(identity_id),
                                 member::session_id.eq(session_id),

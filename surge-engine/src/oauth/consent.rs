@@ -29,7 +29,7 @@ const CONSENT_FLOW_TTL_MINUTES: i64 = 10;
 /// unioning it: the screen the user just read is the whole agreement, so
 /// a later narrower approval must actually narrow.
 pub(super) async fn record_approval(
-    conn: &mut diesel_async::AsyncPgConnection,
+    conn: &mut crate::db::DbConn,
     client_id: &str,
     identity_id: IdentityId,
     registration_id: uuid::Uuid,
@@ -73,7 +73,7 @@ pub(super) async fn record_approval(
 }
 
 pub(super) async fn consume_flow(
-    conn: &mut diesel_async::AsyncPgConnection,
+    conn: &mut crate::db::DbConn,
     id: &str,
 ) -> Result<chrono::DateTime<Utc>, AuthError> {
     let expires_at = oauth_consent_flow::table
