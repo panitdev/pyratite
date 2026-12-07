@@ -10,7 +10,7 @@
 use chrono::{Duration, Utc};
 use diesel::prelude::*;
 use diesel_async::scoped_futures::ScopedFutureExt;
-use diesel_async::{AsyncConnection, RunQueryDsl};
+use diesel_async::{RunQueryDsl};
 
 use super::{Connection, ConsentFlow, ConsentGrant, now};
 use crate::Engine;
@@ -180,7 +180,7 @@ impl Engine {
         let client_id = client_id.to_string();
         let identity_uuid = *identity_id.as_uuid();
 
-        conn.transaction::<_, AuthError, _>(|conn| {
+        crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
                 let affected = diesel::update(
                     oauth_consent::table
@@ -229,7 +229,7 @@ impl Engine {
         let mut conn = self.conn().await?;
         let new_flow = &flow;
         let (flow_id, csrf_str) = (id.as_str(), csrf.as_str());
-        conn.transaction::<_, AuthError, _>(|conn| {
+        crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
                 // Under the registration's shared lock, so a flow cannot
                 // outlive a policy change that would have refused it.
@@ -322,7 +322,7 @@ impl Engine {
         binding: &super::AuthorizationSession,
     ) -> Result<(), AuthError> {
         let mut conn = self.conn().await?;
-        conn.transaction::<_, AuthError, _>(|conn| {
+        crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
                 let expiry = binding
                     .validate(conn, flow.session_id, flow.identity_id)

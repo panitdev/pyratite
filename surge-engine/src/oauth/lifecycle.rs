@@ -63,7 +63,7 @@ use diesel::prelude::*;
 use crate::db::DbConn;
 use crate::db::sql_types::{Array, Text, Uuid as SqlUuid};
 use diesel_async::scoped_futures::ScopedFutureExt;
-use diesel_async::{AsyncConnection, RunQueryDsl};
+use diesel_async::{RunQueryDsl};
 use uuid::Uuid;
 
 use super::eligibility::{cimd_client_may_use_resource, is_cimd_client_id};
@@ -440,7 +440,7 @@ impl Engine {
         let descriptions = patch.scope_descriptions;
 
         let mut conn = self.conn().await?;
-        conn.transaction::<_, AuthError, _>(|conn| {
+        crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
                 let old = lock_registration_exclusive(conn, &canonical)
                     .await?
@@ -612,7 +612,7 @@ impl Engine {
         let canonical = canonicalize_resource_uri(resource_uri)?;
 
         let mut conn = self.conn().await?;
-        conn.transaction::<_, AuthError, _>(|conn| {
+        crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
                 let current = lock_registration_exclusive(conn, &canonical)
                     .await?

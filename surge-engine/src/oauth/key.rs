@@ -12,7 +12,7 @@
 
 use chrono::Utc;
 use diesel::prelude::*;
-use diesel_async::{AsyncConnection, RunQueryDsl, scoped_futures::ScopedFutureExt};
+use diesel_async::{RunQueryDsl, scoped_futures::ScopedFutureExt};
 use p256::ecdsa::SigningKey;
 use p256::pkcs8::EncodePrivateKey;
 use rand::Rng;
@@ -149,7 +149,7 @@ impl Engine {
         // serializes rival rotations: the loser waits, then re-evaluates
         // `retired_at IS NULL` against the committed row, finds no active
         // key, and rotates nothing.
-        conn.transaction(|conn| {
+        crate::db::transaction(&mut *conn, |conn| {
             async move {
                 let Some(active) = oauth_signing_key::table
                     .filter(oauth_signing_key::activated_at.is_not_null())

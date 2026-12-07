@@ -9,7 +9,7 @@
 use chrono::{Duration, Utc};
 use diesel::prelude::*;
 use diesel_async::scoped_futures::ScopedFutureExt;
-use diesel_async::{AsyncConnection, RunQueryDsl};
+use diesel_async::{RunQueryDsl};
 
 use super::{now, AuthorizationGrant};
 use crate::models::{NewOauthAuthorizationCode, OauthAuthorizationCodeRow};
@@ -118,7 +118,7 @@ impl Engine {
 
         let policy = self.eligibility_policy();
         let mut conn = self.conn().await?;
-        conn.transaction::<_, AuthError, _>(|conn| {
+        crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
                 // First, before any grant-side row: see `lifecycle` for the
                 // locking scheme and the order it requires.
@@ -225,7 +225,7 @@ impl Engine {
         let client_id = client_id.to_string();
         let mut conn = self.conn().await?;
 
-        conn.transaction::<_, AuthError, _>(|conn| {
+        crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
                 let row: OauthAuthorizationCodeRow = oauth_authorization_code::table
                     .find(&code_hash)

@@ -3,7 +3,7 @@ use std::time::Duration;
 use chrono::Utc;
 use diesel::prelude::*;
 use diesel_async::scoped_futures::ScopedFutureExt;
-use diesel_async::{AsyncConnection, RunQueryDsl};
+use diesel_async::{RunQueryDsl};
 
 use crate::db::DbConn;
 use crate::identity::{insert_identity, row_to_identity};
@@ -40,7 +40,7 @@ impl Engine {
         let ttl = self.session_ttl;
         let mut conn = self.conn().await?;
 
-        conn.transaction::<_, AuthError, _>(|conn| {
+        crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
                 let identity = insert_identity(conn, directory_id, &req.username, &req.display_name).await?;
                 insert_password(conn, identity.id, &hash).await?;
@@ -83,7 +83,7 @@ impl Engine {
         let now = Utc::now();
         let identity_uuid = *identity_id.as_uuid();
 
-        conn.transaction::<_, AuthError, _>(|conn| {
+        crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
                 let affected = diesel::update(
                     session::table
@@ -108,7 +108,7 @@ impl Engine {
         let mut conn = self.conn().await?;
         let now = Utc::now();
 
-        conn.transaction::<_, AuthError, _>(|conn| {
+        crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
                 use crate::schema::{browser_session, browser_session_account as member};
 

@@ -6,7 +6,7 @@ use crate::{AuthError, BrowserSessionToken, Engine, FlowId, IssuedBrowserSession
 use chrono::{Duration, Utc};
 use diesel::prelude::*;
 use diesel_async::{
-    AsyncConnection, RunQueryDsl, scoped_futures::ScopedFutureExt,
+    RunQueryDsl, scoped_futures::ScopedFutureExt,
 };
 use uuid::Uuid;
 
@@ -127,9 +127,7 @@ impl Engine {
         registration_id: Uuid,
         payload: serde_json::Value,
     ) -> Result<String, AuthError> {
-        self.conn()
-            .await?
-            .transaction(|conn| {
+        crate::db::transaction(&mut *self.conn().await?, |conn| {
                 async move {
                     if let Some(client_id) = payload.get("client_id").and_then(|id| id.as_str())
                         && super::eligibility::is_cimd_client_id(client_id)
@@ -171,7 +169,7 @@ impl Engine {
         resume: &str,
     ) -> Result<String, AuthError> {
         let mut conn = self.conn().await?;
-        conn.transaction(|conn| {
+        crate::db::transaction(&mut *conn, |conn| {
             async move {
                 let (browser, legacy) = Self::chooser_owner(conn, credential).await?;
                 lock_request(conn, id, browser, legacy, false).await?;
@@ -211,7 +209,7 @@ impl Engine {
         after_login: bool,
     ) -> Result<(serde_json::Value, Option<Uuid>, Uuid), AuthError> {
         let mut conn = self.conn().await?;
-        conn.transaction(|conn| {
+        crate::db::transaction(&mut *conn, |conn| {
             async move {
                 let (browser, legacy) = Self::chooser_owner(conn, credential).await?;
                 lock_request(conn, id, browser, legacy, after_login).await?;

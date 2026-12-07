@@ -1,7 +1,7 @@
 use chrono::Utc;
 use diesel::prelude::*;
 use diesel_async::{
-    AsyncConnection, RunQueryDsl, scoped_futures::ScopedFutureExt,
+    RunQueryDsl, scoped_futures::ScopedFutureExt,
 };
 use url::Url;
 use uuid::Uuid;
@@ -20,7 +20,7 @@ impl Engine {
         display_name: &str,
     ) -> Result<Identity, AuthError> {
         let mut conn = self.conn().await?;
-        conn.transaction(|conn| {
+        crate::db::transaction(&mut *conn, |conn| {
             async move { insert_identity(conn, directory_id, username, display_name).await }
                 .scope_boxed()
         })
@@ -56,7 +56,7 @@ impl Engine {
         display_name: &str,
     ) -> Result<Identity, AuthError> {
         let mut conn = self.conn().await?;
-        conn.transaction(|conn| {
+        crate::db::transaction(&mut *conn, |conn| {
             async move {
                 insert_identity_with_reuse(conn, directory_id, username, display_name, true).await
             }

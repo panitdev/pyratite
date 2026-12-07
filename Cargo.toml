@@ -26,8 +26,9 @@ chacha20poly1305 = "0.10"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive", "env"] }
 deadpool = "0.12"
-diesel = { version = "2.2", features = ["postgres", "uuid", "chrono", "serde_json"] }
-diesel-async = { version = "0.5", features = ["postgres", "deadpool"] }
+# Backend features (postgres, sqlite) are enabled by surge-engine's own features.
+diesel = { version = "2.2", features = ["uuid", "chrono", "serde_json"] }
+diesel-async = { version = "0.5", features = ["deadpool"] }
 diesel_migrations = "2.2"
 futures-util = { version = "0.3", features = ["std", "sink", "async-await", "async-await-macro"] }
 hex = "0.4"

@@ -5,7 +5,7 @@
 use chrono::Utc;
 use diesel::prelude::*;
 use diesel_async::scoped_futures::ScopedFutureExt;
-use diesel_async::{AsyncConnection, RunQueryDsl};
+use diesel_async::{RunQueryDsl};
 use uuid::Uuid;
 
 use super::resource::{canonicalize_resource_uri, row_to_resource};
@@ -173,8 +173,7 @@ impl Engine {
         let row_ref = &row;
         let client_ref = &client;
         let registrar_ref = registrar.as_ref();
-        let bound = conn
-            .transaction::<_, AuthError, _>(|conn| {
+        let bound = crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
                 async move {
                     // Lock first, so the registrations cannot change between
                     // the check and the approvals.
@@ -278,7 +277,7 @@ impl Engine {
         let at = now();
         let client_id = client_id.to_string();
 
-        conn.transaction::<_, AuthError, _>(|conn| {
+        crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
                 let affected = diesel::update(
                     oauth_client::table

@@ -700,8 +700,10 @@ dependencies = [
  "chrono",
  "diesel_derives",
  "itoa",
+ "libsqlite3-sys",
  "pq-sys",
  "serde_json",
+ "time",
  "uuid",
 ]
 
@@ -1540,6 +1542,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c943259e342f1e06ff2da7a83eabdfe7f92ce10262688dbf1895ff0b3e6e4652"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "libsqlite3-sys"
+version = "0.35.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "133c182a6a2c87864fe97778797e46c7e999672690dc9fa3ee8e241aa4a9c13f"
+dependencies = [
+ "cc",
+ "pkg-config",
+ "vcpkg",
 ]
 
 [[package]]
@@ -2779,6 +2792,7 @@ dependencies = [
  "futures-util",
  "hex",
  "hkdf",
+ "libsqlite3-sys",
  "p256 0.14.0",
  "password-hash",
  "rand 0.9.4",

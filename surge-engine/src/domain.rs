@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
-use diesel_async::{AsyncConnection, RunQueryDsl, scoped_futures::ScopedFutureExt};
+use diesel_async::{RunQueryDsl, scoped_futures::ScopedFutureExt};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -70,9 +70,7 @@ impl Engine {
         verified: bool,
     ) -> Result<Domain, AuthError> {
         let name = normalize_domain(name)?;
-        self.conn()
-            .await?
-            .transaction(|conn| {
+        crate::db::transaction(&mut *self.conn().await?, |conn| {
                 async move {
                     directory::table
                         .find(directory_id)
@@ -111,9 +109,7 @@ impl Engine {
         name: &str,
     ) -> Result<Domain, AuthError> {
         let name = normalize_domain(name)?;
-        self.conn()
-            .await?
-            .transaction(|conn| {
+        crate::db::transaction(&mut *self.conn().await?, |conn| {
                 async move {
                     directory::table
                         .find(directory_id)
@@ -161,12 +157,7 @@ impl Engine {
         &self,
         directory_id: Uuid,
     ) -> Result<Vec<DirectoryDomain>, AuthError> {
-        self.conn()
-            .await?
-            .build_transaction()
-            .read_only()
-            .repeatable_read()
-            .run(|conn| {
+        crate::db::read_only_transaction(&mut *self.conn().await?, |conn| {
                 async move {
                     directory::table
                         .find(directory_id)

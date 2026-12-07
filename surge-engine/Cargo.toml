@@ -4,6 +4,18 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+# The storage backend, chosen at compile time. Exactly one must be enabled.
+[features]
+default = ["postgres"]
+postgres = ["diesel/postgres", "diesel-async/postgres", "diesel_migrations/postgres"]
+sqlite = [
+    "diesel/sqlite",
+    "diesel/returning_clauses_for_sqlite_3_35",
+    "diesel-async/sqlite",
+    "diesel_migrations/sqlite",
+    "dep:libsqlite3-sys",
+]
+
 [dependencies]
 anyhow.workspace = true
 argon2.workspace = true
@@ -32,6 +44,9 @@ unicode-normalization.workspace = true
 url.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
+# Bundled so the SQLite build has a known version (RETURNING, UPDATE ... FROM
+# and ->> need 3.35 to 3.38) and no system library. Diesel 2.2 accepts < 0.36.
+libsqlite3-sys = { version = ">=0.30, <0.36", features = ["bundled"], optional = true }
 p256.workspace = true
 
 [dev-dependencies]

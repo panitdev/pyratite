@@ -1,6 +1,6 @@
 use chrono::Utc;
 use diesel::prelude::*;
-use diesel_async::{AsyncConnection, RunQueryDsl, scoped_futures::ScopedFutureExt};
+use diesel_async::{RunQueryDsl, scoped_futures::ScopedFutureExt};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -72,7 +72,7 @@ impl Engine {
         };
         let ttl = self.session_ttl;
         let mut conn = self.conn().await?;
-        conn.transaction(|conn| {
+        crate::db::transaction(&mut *conn, |conn| {
             async move {
                 let flow = login_flow::table
                     .find(id)

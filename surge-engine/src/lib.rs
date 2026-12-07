@@ -38,7 +38,20 @@ use secrecy::{ExposeSecret, SecretString};
 pub use counter::WindowCount;
 pub use types::*;
 
-pub const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
+#[cfg(all(feature = "postgres", feature = "sqlite"))]
+compile_error!(
+    "surge-engine: enable exactly one storage backend, `postgres` or `sqlite`, not both \
+     (for sqlite, build with `--no-default-features --features sqlite`)"
+);
+#[cfg(not(any(feature = "postgres", feature = "sqlite")))]
+compile_error!("surge-engine: enable a storage backend, `postgres` or `sqlite`");
+
+/// The schema migrations for the compiled backend. Each backend has its own
+/// folder; a schema change needs a migration in both.
+#[cfg(feature = "postgres")]
+pub const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/postgres");
+#[cfg(feature = "sqlite")]
+pub const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations/sqlite");
 
 pub struct EngineConfig {
     pub database_url: SecretString,

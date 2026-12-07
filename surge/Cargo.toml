@@ -5,7 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = []
+# The storage backend, forwarded to surge-engine. Exactly one must be enabled.
+default = ["postgres"]
+postgres = ["surge-engine/postgres"]
+sqlite = ["surge-engine/sqlite"]
 embedded = []
 test-provider = []
 router = ["dep:tower-http"]
@@ -42,7 +45,7 @@ tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
 
-surge-engine = { path = "../surge-engine" }
+surge-engine = { path = "../surge-engine", default-features = false }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full", "test-util"] }

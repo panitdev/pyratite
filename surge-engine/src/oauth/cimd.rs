@@ -20,7 +20,7 @@ use diesel::prelude::*;
 use crate::db::DbConn;
 use crate::db::sql_types::{Array, BigInt, Bool, Nullable, Text, Timestamptz};
 use diesel_async::scoped_futures::ScopedFutureExt;
-use diesel_async::{AsyncConnection, RunQueryDsl};
+use diesel_async::{RunQueryDsl};
 
 use super::client::{field, validate_client, SUPPORTED_GRANT_TYPES};
 use super::{now, NewOauthClient, OauthClient, OauthResource, RegistrationSource};
@@ -362,8 +362,7 @@ impl Engine {
             #[diesel(sql_type = BigInt)]
             n: i64,
         }
-        let deleted = conn
-            .transaction::<_, AuthError, _>(|conn| {
+        let deleted = crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
                 async move {
                     let rows = diesel::sql_query(
                         "WITH doomed AS ( \

@@ -8,7 +8,7 @@ use crate::audit::{audit_conn, AuditActor};
 use diesel::prelude::*;
 use diesel::result::{DatabaseErrorKind, Error};
 use diesel_async::scoped_futures::ScopedFutureExt;
-use diesel_async::{AsyncConnection, RunQueryDsl};
+use diesel_async::{RunQueryDsl};
 use uuid::Uuid;
 
 use super::{now, OauthResource, ResourceSource};
@@ -29,7 +29,7 @@ impl Engine {
         scope_descriptions: serde_json::Value,
     ) -> Result<OauthResource, AuthError> {
         let mut conn = self.conn().await?;
-        conn.transaction(|conn| {
+        crate::db::transaction(&mut *conn, |conn| {
             async move {
                 insert_resource(
                     conn,
@@ -59,7 +59,7 @@ impl Engine {
         scope_descriptions: serde_json::Value,
     ) -> Result<OauthResource, AuthError> {
         let mut conn = self.conn().await?;
-        conn.transaction(|conn| {
+        crate::db::transaction(&mut *conn, |conn| {
             async move {
                 let resource = insert_resource(
                     conn,
@@ -129,7 +129,7 @@ impl Engine {
         cimd_open: bool,
     ) -> Result<OauthResource, AuthError> {
         let mut conn = self.conn().await?;
-        conn.transaction(|conn| {
+        crate::db::transaction(&mut *conn, |conn| {
             async move {
                 let resource = insert_resource(
                     conn,

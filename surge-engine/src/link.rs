@@ -10,7 +10,7 @@
 use chrono::Utc;
 use diesel::prelude::*;
 use diesel_async::scoped_futures::ScopedFutureExt;
-use diesel_async::{AsyncConnection, RunQueryDsl};
+use diesel_async::{RunQueryDsl};
 
 use crate::db::DbConn;
 use crate::identity::insert_identity;
@@ -200,7 +200,7 @@ impl Engine {
         let directory_id = seed.directory_id;
         let mut conn = self.conn().await?;
 
-        conn.transaction::<_, AuthError, _>(|conn| {
+        crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
                 let identity = insert_identity(conn, directory_id, &seed.username, &seed.display_name).await?;
                 insert_link(conn, identity.id, provider, subject, true).await?;

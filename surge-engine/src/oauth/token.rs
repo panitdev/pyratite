@@ -14,7 +14,7 @@
 use chrono::{Duration, Utc};
 use diesel::prelude::*;
 use diesel_async::scoped_futures::ScopedFutureExt;
-use diesel_async::{AsyncConnection, RunQueryDsl};
+use diesel_async::{RunQueryDsl};
 use uuid::Uuid;
 
 use super::{now, RefreshGrant};
@@ -57,7 +57,7 @@ impl Engine {
     ) -> Result<RefreshToken, AuthError> {
         let policy = self.eligibility_policy();
         let mut conn = self.conn().await?;
-        conn.transaction::<_, AuthError, _>(|conn| {
+        crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
                 super::lifecycle::admit(
                     conn,
@@ -126,8 +126,7 @@ impl Engine {
         // because returning `Err` from a transaction rolls it back — and the
         // one thing that must survive a detected replay is the revocation it
         // triggers.
-        let outcome = conn
-            .transaction::<_, AuthError, _>(|conn| {
+        let outcome = crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
                 async move {
                     // The registration is locked before the token row, never
                     // after: see `lifecycle` for why the order matters.

@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+# The storage backend, forwarded to surge-engine. Exactly one must be enabled.
+[features]
+default = ["postgres"]
+postgres = ["surge-engine/postgres", "surge/postgres"]
+sqlite = ["surge-engine/sqlite", "surge/sqlite"]
+
 [lib]
 name = "surge_server"
 path = "src/lib.rs"
@@ -24,8 +30,8 @@ secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-surge-engine = { path = "../surge-engine" }
-surge = { path = "../surge", features = ["embedded", "router", "oauth-as"] }
+surge-engine = { path = "../surge-engine", default-features = false }
+surge = { path = "../surge", default-features = false, features = ["embedded", "router", "oauth-as"] }
 thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
@@ -43,7 +49,7 @@ diesel-async.workspace = true
 base64.workspace = true
 # The resource-server half, exercised end to end by `oauth_resource_server.rs`
 # against a real listening authorization server.
-surge = { path = "../surge", features = ["embedded", "router", "oauth-as", "resource-server"] }
+surge = { path = "../surge", default-features = false, features = ["embedded", "router", "oauth-as", "resource-server"] }
 jsonwebtoken.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true

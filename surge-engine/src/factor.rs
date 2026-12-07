@@ -187,9 +187,9 @@ impl Engine {
         identity_id: IdentityId,
         code: &str,
     ) -> Result<(), AuthError> {
-        use diesel_async::{scoped_futures::ScopedFutureExt, AsyncConnection};
+        use diesel_async::{scoped_futures::ScopedFutureExt};
         let mut conn = self.conn().await?;
-        conn.transaction(|conn| self.verify_totp_conn(conn, identity_id, code).scope_boxed()).await
+        crate::db::transaction(&mut *conn, |conn| self.verify_totp_conn(conn, identity_id, code).scope_boxed()).await
     }
 
     pub(crate) async fn verify_totp_conn(

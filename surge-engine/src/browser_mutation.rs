@@ -1,7 +1,7 @@
 use chrono::Utc;
 use diesel::prelude::*;
 use diesel_async::{
-    scoped_futures::ScopedFutureExt, AsyncConnection, RunQueryDsl,
+    scoped_futures::ScopedFutureExt, RunQueryDsl,
 };
 use uuid::Uuid;
 
@@ -32,9 +32,7 @@ impl Engine {
         token: &BrowserSessionToken,
         account: Uuid,
     ) -> Result<(), AuthError> {
-        self.conn()
-            .await?
-            .transaction(|conn| {
+        crate::db::transaction(&mut *self.conn().await?, |conn| {
                 async move {
                     let id = lock_browser(conn, token)
                         .await?
@@ -69,9 +67,7 @@ impl Engine {
         account: Uuid,
         expected: Option<SessionId>,
     ) -> Result<(), AuthError> {
-        self.conn()
-            .await?
-            .transaction(|conn| {
+        crate::db::transaction(&mut *self.conn().await?, |conn| {
                 async move {
                     let id = lock_browser(conn, token)
                         .await?
@@ -119,9 +115,7 @@ impl Engine {
     }
 
     pub async fn logout_browser(&self, token: &BrowserSessionToken) -> Result<(), AuthError> {
-        self.conn()
-            .await?
-            .transaction(|conn| {
+        crate::db::transaction(&mut *self.conn().await?, |conn| {
                 async move {
                     if let Some(id) = lock_browser(conn, token).await? {
                         let members = member::table.filter(member::browser_session_id.eq(id));
