@@ -76,7 +76,7 @@ async fn test_app_with_engine(
         cookie_domain: "canary.test".to_string(),
         auth_ui_origin: AUTH_UI_ORIGIN.to_string(),
         session_ttl_hours: 1,
-        bare_identifier_directory: Some(engine.single_directory_id().await.unwrap()),
+        bare_identifier_directory: Some(engine.list_directories().await.unwrap()[0].id),
         factor_policy: surge::router::FactorPolicy::None,
         browser_public_origin: None,
         session_cors_origins: vec![],

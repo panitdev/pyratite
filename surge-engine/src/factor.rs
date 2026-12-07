@@ -373,26 +373,11 @@ impl Engine {
     }
 
     /// Username-keyed passphrase verification for the standalone bypass login
-    /// and unauthenticated recovery. Runs the same dummy-hash anti-enumeration
-    /// path as `verify_credential` so a missing user is indistinguishable.
-    pub async fn verify_passphrase_by_username(
-        &self,
-        username: &Username,
-        passphrase: &str,
-    ) -> Result<Identity, AuthError> {
-        self.verify_login_passphrase(username, passphrase).await.map(|(identity, _)| identity)
-    }
-
-    pub async fn verify_login_passphrase(
-        &self, username: &Username, passphrase: &str,
-    ) -> Result<(Identity, crate::PassphraseProof), AuthError> {
-        let directory_id = self.single_directory_id().await?;
-        self.verify_login_passphrase_in_directory(Some(directory_id), username, passphrase)
-            .await
-    }
-
-    /// Verify only within the bound directory. None performs the ordinary
-    /// missing-credential dummy work without selecting a fallback directory.
+    /// and unauthenticated recovery, only within the bound directory. Runs the
+    /// same dummy-hash anti-enumeration path as
+    /// `verify_login_password_in_directory`, so a missing user is
+    /// indistinguishable. None performs the ordinary missing-credential dummy
+    /// work without selecting a fallback directory.
     pub async fn verify_login_passphrase_in_directory(
         &self,
         directory_id: Option<uuid::Uuid>,

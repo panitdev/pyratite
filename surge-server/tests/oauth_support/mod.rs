@@ -149,7 +149,7 @@ pub async fn harness_at(
         cookie_domain: "oauth.test".to_string(),
         auth_ui_origin: AUTH_UI_ORIGIN.to_string(),
         session_ttl_hours: 1,
-        bare_identifier_directory: Some(engine.single_directory_id().await.unwrap()),
+        bare_identifier_directory: Some(engine.list_directories().await.unwrap()[0].id),
         factor_policy: surge::router::FactorPolicy::None,
         browser_public_origin: None,
         session_cors_origins: vec![],
@@ -275,7 +275,7 @@ impl Harness {
     pub async fn identity_id(&self) -> surge_engine::IdentityId {
         let username = surge_engine::Username::new(&format!("oauth-user-{}", self.suffix)).unwrap();
         self.engine
-            .get_identity_by_username(self.engine.single_directory_id().await.unwrap(), &username)
+            .get_identity_by_username(self.engine.list_directories().await.unwrap()[0].id, &username)
             .await
             .unwrap()
             .id

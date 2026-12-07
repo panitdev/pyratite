@@ -27,26 +27,6 @@ impl Engine {
         insert_password(&mut conn, identity_id, &hash).await
     }
 
-    pub async fn verify_credential(
-        &self,
-        username: &Username,
-        password: &Password,
-    ) -> Result<Identity, AuthError> {
-        self.verify_login_password(username, password)
-            .await
-            .map(|(identity, _)| identity)
-    }
-
-    pub async fn verify_login_password(
-        &self,
-        username: &Username,
-        password: &Password,
-    ) -> Result<(Identity, crate::PasswordProof), AuthError> {
-        let directory_id = self.single_directory_id().await?;
-        self.verify_login_password_in_directory(Some(directory_id), username, password)
-            .await
-    }
-
     /// Verify only within the bound directory. None performs the ordinary
     /// missing-credential dummy work without selecting a fallback directory.
     pub async fn verify_login_password_in_directory(
@@ -107,7 +87,8 @@ impl Engine {
         format!("v{}${DUMMY_HASH_BODY}", self.pepper.current_version)
     }
 
-    /// Identity-keyed sibling of [`Engine::verify_credential`] (which is
+    /// Identity-keyed sibling of
+    /// [`Engine::verify_login_password_in_directory`] (which is
     /// username-keyed). Used by the step-up fallback and authenticated
     /// change-password, where the identity is already known from the session.
     pub async fn verify_password_by_id(

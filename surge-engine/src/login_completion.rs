@@ -408,7 +408,7 @@ mod tests {
         .unwrap();
         engine.run_migrations().await.unwrap();
         let username = Username::new(&Uuid::now_v7().simple().to_string()).unwrap();
-        let identity = engine.create_identity(engine.single_directory_id().await.unwrap(), &username, "test").await.unwrap();
+        let identity = engine.create_identity(engine.list_directories().await.unwrap()[0].id, &username, "test").await.unwrap();
         let password = Password::new("original test password".to_owned().into()).unwrap();
         engine.set_password(identity.id, &password).await.unwrap();
         let single = engine.create_login_flow(None).await.unwrap();
@@ -425,11 +425,11 @@ mod tests {
                 .unwrap();
         }
         let (_, first) = engine
-            .verify_login_password(&username, &password)
+            .verify_login_password_in_directory(Some(identity.directory_id), &username, &password)
             .await
             .unwrap();
         let (_, second) = engine
-            .verify_login_password(&username, &password)
+            .verify_login_password_in_directory(Some(identity.directory_id), &username, &password)
             .await
             .unwrap();
         engine
@@ -503,11 +503,11 @@ mod tests {
             .await
             .unwrap();
         let (_, login) = engine
-            .verify_login_passphrase(&username, &phrase)
+            .verify_login_passphrase_in_directory(Some(identity.directory_id), &username, &phrase)
             .await
             .unwrap();
         let (_, recovery) = engine
-            .verify_login_passphrase(&username, &phrase)
+            .verify_login_passphrase_in_directory(Some(identity.directory_id), &username, &phrase)
             .await
             .unwrap();
         engine.remove_passphrase(identity.id).await.unwrap();

@@ -26,20 +26,10 @@ impl Engine {
         mint_session_conn(&mut conn, identity, method, self.session_ttl).await
     }
 
-    /// Atomically create an identity, set its password, and mint a session
-    /// for it — one identity + one session, or neither, on a single
-    /// connection/transaction. This is `register_and_authenticate`'s
-    /// primitive; it never re-authenticates.
-    pub async fn create_identity_and_session(
-        &self,
-        req: RegisterRequest,
-    ) -> Result<IssuedSession, AuthError> {
-        let directory_id = self.single_directory_id().await?;
-        self.create_identity_and_session_in_directory(directory_id, req)
-            .await
-    }
-
-    /// Atomic service registration in an explicitly resolved directory.
+    /// Atomically create an identity in an explicitly resolved directory, set
+    /// its password, and mint a session for it — one identity + one session,
+    /// or neither, on a single connection/transaction. This is
+    /// `register_and_authenticate`'s primitive; it never re-authenticates.
     pub async fn create_identity_and_session_in_directory(
         &self,
         directory_id: uuid::Uuid,

@@ -175,7 +175,7 @@ mod tests {
         let mut accounts = Vec::new();
         for label in ["work", "personal"] {
             let username = Username::new(&Uuid::now_v7().simple().to_string()).unwrap();
-            let identity = engine.create_identity(engine.single_directory_id().await.unwrap(), &username, label).await.unwrap();
+            let identity = engine.create_identity(engine.list_directories().await.unwrap()[0].id, &username, label).await.unwrap();
             let issued = engine
                 .mint_session(identity.id, AuthMethod::Password)
                 .await

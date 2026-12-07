@@ -26,9 +26,11 @@ impl Engine {
         .await
     }
 
-    /// Compatibility for the existing bare-username entry points until identify
-    /// binds a directory. Never choose an arbitrary tenant on a multi-directory
-    /// installation, and never encode the migration's seeded UUID in code.
+    /// The installation's only directory, for the CLI's default when
+    /// `--directory` is omitted. Errors on a multi-directory installation
+    /// rather than choosing an arbitrary tenant; never encode the migration's
+    /// seeded UUID in code. Sign-in and registration resolve identifiers
+    /// instead.
     pub async fn single_directory_id(&self) -> Result<Uuid, AuthError> {
         let ids = crate::schema::directory::table
             .select(crate::schema::directory::id)

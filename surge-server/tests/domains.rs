@@ -55,7 +55,7 @@ async fn fresh_database() -> (Database, url::Url, Arc<EmbeddedProvider>) {
 async fn ownership_operator_verification_and_read_grant() {
     let (_db, url, embedded) = fresh_database().await;
     let engine = embedded.engine();
-    let directory = engine.single_directory_id().await.unwrap();
+    let directory = engine.list_directories().await.unwrap()[0].id;
     let other = Uuid::now_v7();
     let mut conn = PgConnection::establish(url.as_str()).unwrap();
     conn.batch_execute(&format!(
@@ -224,7 +224,7 @@ async fn ownership_operator_verification_and_read_grant() {
 async fn list_directory_domains_under_read_grant() {
     let (_db, url, embedded) = fresh_database().await;
     let engine = embedded.engine();
-    let empty = engine.single_directory_id().await.unwrap();
+    let empty = engine.list_directories().await.unwrap()[0].id;
     let verified_dir = Uuid::now_v7();
     let unverified_dir = Uuid::now_v7();
     let mut conn = PgConnection::establish(url.as_str()).unwrap();

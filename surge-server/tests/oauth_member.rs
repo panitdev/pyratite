@@ -176,7 +176,11 @@ async fn invalidated_members_cannot_finish_consent() {
             _ => {
                 let (_, proof) = h
                     .engine
-                    .verify_login_password(&work.issued.session.identity.username, &password())
+                    .verify_login_password_in_directory(
+                        Some(work.issued.session.identity.directory_id),
+                        &work.issued.session.identity.username,
+                        &password(),
+                    )
                     .await
                     .unwrap();
                 let replacement = member(&h, Some(token), VerifiedLogin::Password(proof)).await;

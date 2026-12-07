@@ -121,7 +121,7 @@ async fn test_app_inner() -> (axum::Router, Arc<surge_engine::Engine>, String, S
         cookie_domain: "canary.test".to_string(),
         auth_ui_origin: AUTH_UI_ORIGIN.to_string(),
         session_ttl_hours: 1,
-        bare_identifier_directory: Some(engine.single_directory_id().await.unwrap()),
+        bare_identifier_directory: Some(engine.list_directories().await.unwrap()[0].id),
         factor_policy: surge::router::FactorPolicy::None,
         browser_public_origin: None,
         session_cors_origins: vec![],
@@ -577,7 +577,7 @@ async fn remote_browser_resolution_matches_the_embedded_provider() {
     let mut accounts = Vec::new();
     for _ in 0..2 {
         let username = surge::Username::new(&uuid::Uuid::now_v7().simple().to_string()).unwrap();
-        let identity = engine.create_identity(engine.single_directory_id().await.unwrap(), &username, "Member").await.unwrap();
+        let identity = engine.create_identity(engine.list_directories().await.unwrap()[0].id, &username, "Member").await.unwrap();
         let issued = engine
             .mint_session(identity.id, surge::AuthMethod::Password)
             .await

@@ -104,7 +104,7 @@ fn count(conn: &mut PgConnection, sql: &str) -> i64 {
 #[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
 async fn directory_uniqueness_reservations_and_lookup() {
     let mut db = Database::new().await;
-    let default = db.engine.single_directory_id().await.unwrap();
+    let default = db.engine.list_directories().await.unwrap()[0].id;
     let other = db.directory("managed", "slug");
     let alice = Username::new("Alice").unwrap();
     let first = db
@@ -184,7 +184,7 @@ async fn directory_uniqueness_reservations_and_lookup() {
 #[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
 async fn policies_are_loaded_from_the_directory_and_dots_are_significant() {
     let mut db = Database::new().await;
-    let default = db.engine.single_directory_id().await.unwrap();
+    let default = db.engine.list_directories().await.unwrap()[0].id;
     let dotted = db.directory("managed", "dotted");
     for raw in ["a", "ab", "jane.doe", "-", "a--b", &"a".repeat(64)] {
         let name = Username::new(raw).unwrap();
@@ -246,7 +246,7 @@ async fn policies_are_loaded_from_the_directory_and_dots_are_significant() {
 #[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
 async fn retired_names_require_explicit_managed_reuse_and_keep_old_ids() {
     let mut db = Database::new().await;
-    let default = db.engine.single_directory_id().await.unwrap();
+    let default = db.engine.list_directories().await.unwrap()[0].id;
     let managed = db.directory("managed", "slug");
     let name = Username::new("retired-user").unwrap();
     for directory in [default, managed] {
@@ -335,7 +335,7 @@ async fn retired_names_require_explicit_managed_reuse_and_keep_old_ids() {
 #[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
 async fn creation_is_atomic_and_concurrent_duplicates_have_one_winner() {
     let mut db = Database::new().await;
-    let directory = db.engine.single_directory_id().await.unwrap();
+    let directory = db.engine.list_directories().await.unwrap()[0].id;
     let name = Username::new("concurrent-user").unwrap();
     let (a, b) = tokio::join!(
         db.engine.create_identity(directory, &name, "First"),
@@ -378,7 +378,7 @@ async fn creation_is_atomic_and_concurrent_duplicates_have_one_winner() {
 #[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
 async fn existing_password_login_and_sessions_use_the_address() {
     let db = Database::new().await;
-    let directory = db.engine.single_directory_id().await.unwrap();
+    let directory = db.engine.list_directories().await.unwrap()[0].id;
     let name = Username::new("existing-user").unwrap();
     let identity = db
         .engine
@@ -392,9 +392,10 @@ async fn existing_password_login_and_sessions_use_the_address() {
         .unwrap();
     assert_eq!(
         db.engine
-            .verify_credential(&name, &password)
+            .verify_login_password_in_directory(Some(directory), &name, &password)
             .await
             .unwrap()
+            .0
             .id,
         identity.id
     );
@@ -418,7 +419,7 @@ async fn existing_password_login_and_sessions_use_the_address() {
 #[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
 async fn identifiers_route_only_verified_domains_and_explicit_bare_directories() {
     let mut db = Database::new().await;
-    let open = db.engine.single_directory_id().await.unwrap();
+    let open = db.engine.list_directories().await.unwrap()[0].id;
     let managed = db.directory("managed", "dotted");
     let pending = db.directory("managed", "slug");
     let name = Username::new("alice").unwrap();
@@ -546,7 +547,7 @@ async fn identifiers_route_only_verified_domains_and_explicit_bare_directories()
 #[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
 async fn identifier_resolution_preserves_dots_and_ignores_unheld_and_retired_addresses() {
     let mut db = Database::new().await;
-    let default = db.engine.single_directory_id().await.unwrap();
+    let default = db.engine.list_directories().await.unwrap()[0].id;
     let managed = db.directory("managed", "dotted");
     // No implicit bare-name default, including on a fresh single-directory DB.
     db.engine

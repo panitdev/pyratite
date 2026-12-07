@@ -96,7 +96,7 @@ impl Harness {
             .unwrap(),
         );
         let engine = provider.engine();
-        let open = engine.single_directory_id().await.unwrap();
+        let open = engine.list_directories().await.unwrap()[0].id;
         let managed = Uuid::now_v7();
         let unverified = Uuid::now_v7();
         let mut conn = PgConnection::establish(url.as_str()).unwrap();
