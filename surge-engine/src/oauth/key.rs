@@ -12,7 +12,7 @@
 
 use chrono::Utc;
 use diesel::prelude::*;
-use diesel_async::RunQueryDsl;
+use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl, scoped_futures::ScopedFutureExt};
 use p256::ecdsa::SigningKey;
 use p256::pkcs8::EncodePrivateKey;
 use rand::Rng;
@@ -60,6 +60,15 @@ impl Engine {
         &self,
         activate: bool,
     ) -> Result<SigningKeyMaterial, AuthError> {
+        let key = self.new_signing_key()?;
+        let mut conn = self.conn().await?;
+        key.insert(&mut conn, activate).await?;
+        Ok(key.material)
+    }
+
+    /// Fresh key material, encrypted for storage but not yet written, so the
+    /// caller chooses the connection (and transaction) that inserts it.
+    fn new_signing_key(&self) -> Result<NewSigningKey, AuthError> {
         let signing_key = generate_p256()?;
         let pkcs8 = signing_key
             .to_pkcs8_der()
@@ -69,27 +78,14 @@ impl Engine {
         let kid = new_kid();
         let public_jwk = public_jwk(&signing_key, &kid);
         let encrypted = self.encrypt_in_domain(OAUTH_KEY_ENC_DOMAIN, &pkcs8_der)?;
-        let created_at = now();
-
-        let mut conn = self.conn().await?;
-        diesel::insert_into(oauth_signing_key::table)
-            .values(&NewOauthSigningKey {
-                kid: &kid,
-                algorithm: ES256,
-                private_key_encrypted: &encrypted,
-                public_jwk: public_jwk.clone(),
-                created_at,
-                activated_at: activate.then_some(created_at),
-            })
-            .execute(&mut conn)
-            .await
-            .map_err(|e| AuthError::Internal(e.into()))?;
-
-        Ok(SigningKeyMaterial {
-            kid,
-            algorithm: ES256.to_string(),
-            pkcs8_der,
-            public_jwk,
+        Ok(NewSigningKey {
+            encrypted,
+            material: SigningKeyMaterial {
+                kid,
+                algorithm: ES256.to_string(),
+                pkcs8_der,
+                public_jwk,
+            },
         })
     }
 
@@ -142,25 +138,47 @@ impl Engine {
         .await
         .map_err(|e| AuthError::Internal(e.into()))?;
 
-        let Some(active) = self.load_active_signing_key().await? else {
-            return Ok(false);
-        };
-        let activated_at = active.activated_at.unwrap_or(active.created_at);
-        if Utc::now() - activated_at < rotate_after {
-            return Ok(false);
-        }
+        // Generated before the transaction so the row lock is not held
+        // across key generation; unused when there is nothing to rotate.
+        let next = self.new_signing_key()?;
 
-        // Retire first, then activate: the partial unique index permits only
-        // one active key, so the order is not a preference.
-        let mut conn = self.conn().await?;
-        diesel::update(oauth_signing_key::table.find(&active.kid))
-            .set(oauth_signing_key::retired_at.eq(Utc::now()))
-            .execute(&mut conn)
-            .await
-            .map_err(|e| AuthError::Internal(e.into()))?;
+        // Retire and activate in one transaction. Until it commits, every
+        // other connection still sees the old key as active, so a signer
+        // never finds the gap and generates a key of its own. The row lock
+        // serializes rival rotations: the loser waits, then re-evaluates
+        // `retired_at IS NULL` against the committed row, finds no active
+        // key, and rotates nothing.
+        conn.transaction(|conn| {
+            async move {
+                let Some(active) = oauth_signing_key::table
+                    .filter(oauth_signing_key::activated_at.is_not_null())
+                    .filter(oauth_signing_key::retired_at.is_null())
+                    .select(OauthSigningKeyRow::as_select())
+                    .for_update()
+                    .first(conn)
+                    .await
+                    .optional()?
+                else {
+                    return Ok(false);
+                };
+                let activated_at = active.activated_at.unwrap_or(active.created_at);
+                if Utc::now() - activated_at < rotate_after {
+                    return Ok(false);
+                }
 
-        self.generate_oauth_signing_key(true).await?;
-        Ok(true)
+                // Retire first, then activate: the partial unique index
+                // permits only one active key, so the order is not a
+                // preference.
+                diesel::update(oauth_signing_key::table.find(&active.kid))
+                    .set(oauth_signing_key::retired_at.eq(Utc::now()))
+                    .execute(conn)
+                    .await?;
+                next.insert(conn, true).await?;
+                Ok(true)
+            }
+            .scope_boxed()
+        })
+        .await
     }
 
     async fn load_active_signing_key(&self) -> Result<Option<OauthSigningKeyRow>, AuthError> {
@@ -186,6 +204,30 @@ impl Engine {
             pkcs8_der: Zeroizing::new(der),
             public_jwk: row.public_jwk,
         })
+    }
+}
+
+struct NewSigningKey {
+    encrypted: String,
+    material: SigningKeyMaterial,
+}
+
+impl NewSigningKey {
+    async fn insert(&self, conn: &mut AsyncPgConnection, activate: bool) -> Result<(), AuthError> {
+        let created_at = now();
+        diesel::insert_into(oauth_signing_key::table)
+            .values(&NewOauthSigningKey {
+                kid: &self.material.kid,
+                algorithm: ES256,
+                private_key_encrypted: &self.encrypted,
+                public_jwk: self.material.public_jwk.clone(),
+                created_at,
+                activated_at: activate.then_some(created_at),
+            })
+            .execute(conn)
+            .await
+            .map_err(|e| AuthError::Internal(e.into()))?;
+        Ok(())
     }
 }
 
