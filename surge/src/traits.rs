@@ -12,6 +12,15 @@ pub struct RegisterRequest {
     pub display_name: String,
 }
 
+/// The identity to create when an external link resolves to nobody.
+/// `identifier` is resolved like [`RegisterRequest::identifier`]. A returning
+/// link ignores the seed entirely, unresolvable identifier included.
+#[derive(Debug, Clone)]
+pub struct LinkSeed {
+    pub identifier: String,
+    pub display_name: String,
+}
+
 /// Trusted, programmatic auth surface. These methods are **unthrottled** —
 /// they carry no rate limiting, CSRF, or CORS policy of their own. Callers
 /// invoking them directly (service-to-service, CLI, tests) are assumed to
@@ -79,7 +88,9 @@ pub trait AuthProvider: Send + Sync {
     /// Sign in through an external provider, creating the identity on first
     /// sight. `seed` is consulted only when the link resolves to nobody, so a
     /// callback can pass the same value every time without knowing whether it
-    /// is handling a signup or a returning user.
+    /// is handling a signup or a returning user. On a signup, an identifier
+    /// that does not resolve (unknown or unverified domain, or a bare name
+    /// with bare identifiers disabled) is `NotFound` and creates nothing.
     ///
     /// Only *verified* links authenticate. Surge cannot check an external
     /// account itself, so reaching this method is the caller's assertion that

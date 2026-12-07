@@ -340,7 +340,7 @@ impl AuthProvider for RemoteProvider {
                 "provider": provider,
                 "subject": subject,
                 "seed": {
-                    "username": seed.username.as_str(),
+                    "identifier": seed.identifier,
                     "display_name": seed.display_name,
                 },
             }))

@@ -214,10 +214,31 @@ impl AuthProvider for EmbeddedProvider {
         subject: &str,
         seed: &LinkSeed,
     ) -> Result<LinkAuth, AuthError> {
-        let auth = self
+        let auth = match self
             .engine
-            .authenticate_by_link(provider, subject, seed)
-            .await?;
+            .authenticate_existing_link(provider, subject)
+            .await?
+        {
+            Some(issued) => LinkAuth::new(issued, false),
+            None => {
+                let (directory_id, username) = self
+                    .engine
+                    .resolve_registration_identifier(
+                        &seed.identifier,
+                        self.bare_identifier_directory,
+                    )
+                    .await?
+                    .ok_or(AuthError::NotFound)?;
+                let seed = surge_engine::LinkSeed {
+                    directory_id,
+                    username,
+                    display_name: seed.display_name.clone(),
+                };
+                self.engine
+                    .authenticate_by_link(provider, subject, &seed)
+                    .await?
+            }
+        };
 
         self.engine
             .audit(

@@ -233,8 +233,12 @@ impl IdentityLink {
 /// The identity to create when a link resolves to nobody. Used only on the
 /// miss: an existing link ignores it entirely, so a caller can pass the same
 /// seed on every callback without worrying which branch it takes.
+///
+/// `directory_id` and `username` are already resolved: callers turn an
+/// identifier into them with [`Engine::resolve_registration_identifier`].
 #[derive(Debug, Clone)]
 pub struct LinkSeed {
+    pub directory_id: uuid::Uuid,
     pub username: Username,
     pub display_name: String,
 }

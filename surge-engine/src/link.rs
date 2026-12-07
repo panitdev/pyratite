@@ -40,8 +40,7 @@ impl Engine {
         subject: &str,
         seed: &LinkSeed,
     ) -> Result<LinkAuth, AuthError> {
-        if let Some(identity) = self.resolve_verified_link(provider, subject).await? {
-            let issued = self.mint_for(identity).await?;
+        if let Some(issued) = self.authenticate_existing_link(provider, subject).await? {
             return Ok(LinkAuth::new(issued, false));
         }
 
@@ -64,6 +63,21 @@ impl Engine {
                 Ok(LinkAuth::new(issued, false))
             }
             Err(other) => Err(other),
+        }
+    }
+
+    /// The returning-login half of [`Engine::authenticate_by_link`]: a session
+    /// for the identity behind a verified link, or `None` when there is no
+    /// such link. A caller that must resolve a seed before it can sign anyone
+    /// up checks this first, so a returning login never depends on the seed.
+    pub async fn authenticate_existing_link(
+        &self,
+        provider: &str,
+        subject: &str,
+    ) -> Result<Option<IssuedSession>, AuthError> {
+        match self.resolve_verified_link(provider, subject).await? {
+            Some(identity) => self.mint_for(identity).await.map(Some),
+            None => Ok(None),
         }
     }
 
@@ -182,7 +196,7 @@ impl Engine {
         seed: &LinkSeed,
     ) -> Result<IssuedSession, AuthError> {
         let ttl = self.session_ttl;
-        let directory_id = self.single_directory_id().await?;
+        let directory_id = seed.directory_id;
         let mut conn = self.conn().await?;
 
         conn.transaction::<_, AuthError, _>(|conn| {

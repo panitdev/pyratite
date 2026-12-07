@@ -15,7 +15,7 @@ pub mod router;
 pub mod resource;
 
 pub use extract::{AuthRejection, AuthSession, require_header_csrf};
-pub use traits::{AuthProvider, RegisterRequest};
+pub use traits::{AuthProvider, LinkSeed, RegisterRequest};
 
 #[cfg(feature = "embedded")]
 pub use embedded::{EmbeddedConfig, EmbeddedProvider};
@@ -27,7 +27,7 @@ pub use remote::{RemoteConfig, RemoteProvider};
 
 pub use surge_engine::types::{
     AuthError, AuthMethod, BrowserSessionToken, Identity, IdentityClaims, IdentityId, IdentityLink, IdentityState,
-    IssuedSession, LinkAuth, LinkSeed, Password, ProfilePatch, Session, SessionId,
+    IssuedSession, LinkAuth, Password, ProfilePatch, Session, SessionId,
     SessionToken, Username, ValidationError,
 };
 

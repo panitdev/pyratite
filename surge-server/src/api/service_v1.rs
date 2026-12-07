@@ -406,7 +406,7 @@ fn validate_link_ref(provider: &str, subject: &str) -> Result<(), AuthError> {
 
 #[derive(Deserialize)]
 pub(crate) struct LinkSeedBody {
-    username: String,
+    identifier: String,
     display_name: String,
 }
 
@@ -429,10 +429,10 @@ pub(crate) async fn authenticate_by_link(
 
     validate_link_ref(&body.provider, &body.subject)?;
 
-    let username = Username::new(&body.seed.username)
-        .map_err(|e| AuthError::Validation(ValidationError::from(e)))?;
-    let seed = LinkSeed {
-        username,
+    // Resolved by the provider, and only on a signup: a returning link
+    // ignores the seed.
+    let seed = surge::LinkSeed {
+        identifier: body.seed.identifier,
         display_name: body.seed.display_name,
     };
 

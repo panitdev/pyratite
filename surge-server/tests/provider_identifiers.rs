@@ -6,8 +6,8 @@ use axum::Router;
 use diesel::{Connection, PgConnection, connection::SimpleConnection};
 use std::{sync::Arc, time::Duration};
 use surge::{
-    AuthError, AuthProvider, EmbeddedConfig, EmbeddedProvider, Password, RegisterRequest,
-    RemoteConfig, RemoteProvider,
+    AuthError, AuthProvider, EmbeddedConfig, EmbeddedProvider, LinkSeed, Password,
+    RegisterRequest, RemoteConfig, RemoteProvider,
 };
 use surge_engine::ServiceToken;
 use surge_server::api::{AppState, service_v1};
@@ -131,6 +131,70 @@ async fn exercise(provider: &dyn AuthProvider, tag: &str, open: Uuid, managed: U
     }
 }
 
+fn seed(identifier: &str) -> LinkSeed {
+    LinkSeed {
+        identifier: identifier.to_owned(),
+        display_name: "Linked".into(),
+    }
+}
+
+/// A first link signs up in the directory its seed resolves to, an
+/// unresolvable seed creates nothing, and a returning link ignores the seed.
+async fn exercise_links(provider: &dyn AuthProvider, tag: &str, open: Uuid, managed: Uuid) {
+    let bare = format!("linked-{tag}");
+
+    for (subject, identifier, directory) in [
+        (format!("bare-{tag}"), bare.clone(), open),
+        (format!("domain-{tag}"), format!("{bare}@managed.test"), managed),
+    ] {
+        let auth = provider
+            .authenticate_by_link("idp", &subject, &seed(&identifier))
+            .await
+            .unwrap();
+        assert!(auth.created, "{identifier}");
+        let identity = &auth.issued.session.identity;
+        assert_eq!(identity.directory_id, directory, "{identifier}");
+        assert_eq!(identity.username.as_str(), bare, "{identifier}");
+        assert_eq!(
+            provider.identity_by_identifier(&identifier).await.unwrap().id,
+            identity.id,
+        );
+
+        // Returning: the seed is ignored, even one that resolves nowhere.
+        let again = provider
+            .authenticate_by_link("idp", &subject, &seed("x@unknown.test"))
+            .await
+            .unwrap();
+        assert!(!again.created);
+        assert_eq!(again.issued.session.identity.id, identity.id);
+    }
+
+    let subject = format!("unresolved-{tag}");
+    for identifier in [
+        format!("{bare}-new@pending.test"),
+        format!("{bare}-new@unknown.test"),
+    ] {
+        let result = provider
+            .authenticate_by_link("idp", &subject, &seed(&identifier))
+            .await;
+        assert!(
+            matches!(result, Err(AuthError::NotFound)),
+            "{identifier}: {result:?}"
+        );
+    }
+    // Nothing was created: neither the name nor the link.
+    for identifier in [format!("{bare}-new"), format!("{bare}-new@managed.test")] {
+        let lookup = provider.identity_by_identifier(&identifier).await;
+        assert!(matches!(lookup, Err(AuthError::NotFound)), "{identifier}: {lookup:?}");
+    }
+    let auth = provider
+        .authenticate_by_link("idp", &subject, &seed(&format!("{bare}-new@managed.test")))
+        .await
+        .unwrap();
+    assert!(auth.created);
+    assert_eq!(auth.issued.session.identity.directory_id, managed);
+}
+
 #[tokio::test]
 #[ignore = "requires PostgreSQL with CREATE DATABASE"]
 async fn providers_resolve_identifiers_across_directories() {
@@ -169,6 +233,7 @@ async fn providers_resolve_identifiers_across_directories() {
 
     let provider = embedded(url.as_str(), Some(open)).await;
     exercise(provider.as_ref(), "embedded", open, managed).await;
+    exercise_links(provider.as_ref(), "embedded", open, managed).await;
 
     let lookup = strict.identity_by_identifier("alice-embedded").await;
     assert!(matches!(lookup, Err(AuthError::NotFound)), "{lookup:?}");
@@ -181,6 +246,10 @@ async fn providers_resolve_identifiers_across_directories() {
         .await
         .unwrap();
     assert_eq!(login.session.identity.directory_id, open);
+    let link = strict
+        .authenticate_by_link("idp", "strict", &seed("strict-bare"))
+        .await;
+    assert!(matches!(link, Err(AuthError::NotFound)), "{link:?}");
 
     // RemoteProvider against the service API backed by the same database.
     let token = ServiceToken::generate();
@@ -188,7 +257,11 @@ async fn providers_resolve_identifiers_across_directories() {
         .create_service(
             "provider-test",
             token.hash(),
-            vec!["identity_read".into(), "direct_auth".into()],
+            vec![
+                "identity_read".into(),
+                "direct_auth".into(),
+                "external_auth".into(),
+            ],
             vec![],
         )
         .await
@@ -214,4 +287,5 @@ async fn providers_resolve_identifiers_across_directories() {
     })
     .unwrap();
     exercise(&remote, "remote", open, managed).await;
+    exercise_links(&remote, "remote", open, managed).await;
 }
