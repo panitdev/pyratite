@@ -164,11 +164,13 @@ describe("getFlow", () => {
         state: "created",
         csrf_token: "tok",
         error: null,
+        return_to: "https://app.example.com/after",
         registration_enabled: true,
       }),
     );
     const flow = await client.getFlow("aeg_f_x");
     expect(flow.state).toBe("created");
+    expect(flow.return_to).toBe("https://app.example.com/after");
     expect(requests[0]!.url).toBe("https://auth.example.com/v1/flows/aeg_f_x");
   });
 });

@@ -480,6 +480,7 @@ async fn get_flow(
         "state": flow.state,
         "csrf_token": flow.csrf_token,
         "error": flow.error,
+        "return_to": flow.return_to,
         "registration_enabled": registration_open(signup_directory(&state).await?.as_ref()),
     })))
 }

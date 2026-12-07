@@ -94,6 +94,13 @@ export interface Flow {
   csrf_token: string;
   /** Error code recorded by a previous failed submission, if any. */
   error: string | null;
+  /**
+   * The URL the flow returns to after authentication: an app URL or an
+   * `/oauth2/authorize` URL. `null` for inline flows started without one.
+   * A new flow started with the same `return_to` replaces this one, e.g. to
+   * change the identifier after `identify` has bound it.
+   */
+  return_to: string | null;
   /** Whether the deployment allows self-service registration. */
   registration_enabled: boolean;
 }

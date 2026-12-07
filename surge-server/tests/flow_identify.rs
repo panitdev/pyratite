@@ -516,6 +516,40 @@ async fn registration_metadata_tracks_directory_policy_without_restart() {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL with CREATE DATABASE"]
+async fn get_flow_returns_the_stored_return_to() {
+    let h = Harness::new().await;
+    let hosted = h
+        .engine
+        .create_login_flow(Some("https://app.test/after?x=1"))
+        .await
+        .unwrap();
+    let inline = h.flow().await;
+    for (flow, expected) in [
+        (&hosted, json!("https://app.test/after?x=1")),
+        (&inline, Value::Null),
+    ] {
+        let response = h
+            .app
+            .clone()
+            .oneshot(
+                Request::get(format!("/v1/flows/{}", flow.id))
+                    .header("origin", "https://auth.test")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap())
+                .unwrap();
+        assert_eq!(body["return_to"], expected);
+        assert!(body.as_object().unwrap().contains_key("return_to"));
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL with CREATE DATABASE"]
 async fn bare_identify_displays_the_directory_primary_domain() {
     let h = Harness::new().await;
     // Known and unknown bare names get the same body apart from the name.
