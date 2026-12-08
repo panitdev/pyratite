@@ -1,4 +1,4 @@
-import { SurgeClient } from "../../packages/surge-client/src/index";
+import { SurgeClient } from "../../packages/pyratite-client/src/index";
 
 const { origin: baseUrl, clientId, resource, scope } = await (await fetch("/config")).json();
 // Surge fills the opt-in callback fragment with the completed membership.

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use secrecy::SecretString;
-use surge::RemoteConfig;
+use pyratite::RemoteConfig;
 use tokio::net::TcpListener;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
@@ -18,7 +18,7 @@ async fn main() -> anyhow::Result<()> {
     let service_token = std::env::var("SURGE_SERVICE_TOKEN")
         .map_err(|_| anyhow::anyhow!("SURGE_SERVICE_TOKEN is required"))?;
 
-    let auth = surge::remote(RemoteConfig {
+    let auth = pyratite::remote(RemoteConfig {
         base_url: Url::parse(&base_url)?,
         service_token: SecretString::from(service_token),
         cache_ttl: Duration::from_secs(30),
@@ -30,6 +30,6 @@ async fn main() -> anyhow::Result<()> {
     info!(%base_url, %bind, "served demo starting");
     let listener = TcpListener::bind(&bind).await?;
     info!("served demo listening at http://{bind}");
-    axum::serve(listener, surge_demo_common::app(auth)).await?;
+    axum::serve(listener, pyratite_demo_common::app(auth)).await?;
     Ok(())
 }

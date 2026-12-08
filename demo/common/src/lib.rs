@@ -9,7 +9,7 @@ use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use secrecy::SecretString;
 use serde::Deserialize;
-use surge::{AuthError, AuthProvider, Password, RegisterRequest, Session, SessionToken};
+use pyratite::{AuthError, AuthProvider, Password, RegisterRequest, Session, SessionToken};
 use tracing::warn;
 
 const COOKIE_NAME: &str = "surge_session";

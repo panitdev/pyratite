@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use secrecy::SecretString;
-use surge::EmbeddedConfig;
+use pyratite::EmbeddedConfig;
 use tokio::net::TcpListener;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
@@ -26,7 +26,7 @@ async fn main() -> anyhow::Result<()> {
         std::env::var("SURGE_PEPPER").unwrap_or_else(|_| "local-demo-pepper-change-me".into());
 
     // Bare names resolve only when a directory is named for them, as with
-    // surge-server's setting of the same name.
+    // pyratite-server's setting of the same name.
     let bare_identifier_directory = std::env::var("SURGE_BARE_IDENTIFIER_DIRECTORY")
         .ok()
         .filter(|value| !value.is_empty())
@@ -34,7 +34,7 @@ async fn main() -> anyhow::Result<()> {
         .transpose()?;
 
     info!(%database_url, %bind, "embedded demo starting");
-    let auth = surge::embedded(EmbeddedConfig {
+    let auth = pyratite::embedded(EmbeddedConfig {
         database_url: SecretString::from(database_url),
         pepper: SecretString::from(pepper),
         session_ttl: Duration::from_secs(72 * 60 * 60),
@@ -44,6 +44,6 @@ async fn main() -> anyhow::Result<()> {
 
     let listener = TcpListener::bind(&bind).await?;
     info!("embedded demo listening at http://{bind}");
-    axum::serve(listener, surge_demo_common::app(auth)).await?;
+    axum::serve(listener, pyratite_demo_common::app(auth)).await?;
     Ok(())
 }

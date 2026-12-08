@@ -2067,6 +2067,149 @@ dependencies = [
 ]
 
 [[package]]
+name = "pyratite"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "axum-extra",
+ "base64",
+ "chrono",
+ "http",
+ "jsonwebtoken",
+ "moka",
+ "pyratite-engine",
+ "reqwest",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "time",
+ "tokio",
+ "tower",
+ "tower-http",
+ "tracing",
+ "url",
+ "uuid",
+]
+
+[[package]]
+name = "pyratite-demo-common"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "axum-extra",
+ "pyratite",
+ "secrecy",
+ "serde",
+ "time",
+ "tracing",
+]
+
+[[package]]
+name = "pyratite-demo-embedded"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "pyratite",
+ "pyratite-demo-common",
+ "secrecy",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "pyratite-demo-served"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "pyratite",
+ "pyratite-demo-common",
+ "secrecy",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
+name = "pyratite-engine"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "async-trait",
+ "base62",
+ "chacha20poly1305",
+ "chrono",
+ "deadpool",
+ "diesel",
+ "diesel-async",
+ "diesel_migrations",
+ "futures-util",
+ "hex",
+ "hkdf",
+ "libsqlite3-sys",
+ "p256 0.14.0",
+ "password-hash",
+ "rand 0.9.4",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "tokio",
+ "totp-rs",
+ "tracing",
+ "unicode-normalization",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
+name = "pyratite-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "axum-extra",
+ "base64",
+ "chrono",
+ "clap",
+ "diesel",
+ "diesel-async",
+ "futures-util",
+ "http",
+ "jsonwebtoken",
+ "pyratite",
+ "pyratite-engine",
+ "rand 0.9.4",
+ "reqwest",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "time",
+ "tokio",
+ "totp-rs",
+ "tower",
+ "tower-http",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "quinn"
 version = "0.11.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2702,149 +2845,6 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
-
-[[package]]
-name = "surge"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "axum",
- "axum-extra",
- "base64",
- "chrono",
- "http",
- "jsonwebtoken",
- "moka",
- "reqwest",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "surge-engine",
- "thiserror",
- "time",
- "tokio",
- "tower",
- "tower-http",
- "tracing",
- "url",
- "uuid",
-]
-
-[[package]]
-name = "surge-demo-common"
-version = "0.1.0"
-dependencies = [
- "axum",
- "axum-extra",
- "secrecy",
- "serde",
- "surge",
- "time",
- "tracing",
-]
-
-[[package]]
-name = "surge-demo-embedded"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "secrecy",
- "surge",
- "surge-demo-common",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
-name = "surge-demo-served"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "secrecy",
- "surge",
- "surge-demo-common",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "url",
-]
-
-[[package]]
-name = "surge-engine"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "argon2",
- "async-trait",
- "base62",
- "chacha20poly1305",
- "chrono",
- "deadpool",
- "diesel",
- "diesel-async",
- "diesel_migrations",
- "futures-util",
- "hex",
- "hkdf",
- "libsqlite3-sys",
- "p256 0.14.0",
- "password-hash",
- "rand 0.9.4",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror",
- "tokio",
- "totp-rs",
- "tracing",
- "unicode-normalization",
- "url",
- "uuid",
- "zeroize",
-]
-
-[[package]]
-name = "surge-server"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "axum",
- "axum-extra",
- "base64",
- "chrono",
- "clap",
- "diesel",
- "diesel-async",
- "futures-util",
- "http",
- "jsonwebtoken",
- "rand 0.9.4",
- "reqwest",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "surge",
- "surge-engine",
- "thiserror",
- "time",
- "tokio",
- "totp-rs",
- "tower",
- "tower-http",
- "tracing",
- "tracing-subscriber",
- "url",
- "uuid",
-]
 
 [[package]]
 name = "syn"

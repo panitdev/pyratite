@@ -1,0 +1,43 @@
+{
+  "name": "@panit/pyratite-client",
+  "version": "0.4.0",
+  "description": "Browser client for the Surge authentication API (login flows, sessions).",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "sideEffects": false,
+  "keywords": [
+    "pyratite",
+    "auth",
+    "authentication",
+    "session",
+    "browser"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/panitdev/pyratite",
+    "directory": "packages/pyratite-client"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "^1",
+    "typescript": "^5"
+  }
+}

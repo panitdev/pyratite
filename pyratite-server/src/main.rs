@@ -1,0 +1,43 @@
+use std::sync::Arc;
+
+use clap::Parser;
+use tracing_subscriber::EnvFilter;
+
+use pyratite::EmbeddedProvider;
+use pyratite_server::{cli, config};
+
+#[derive(Parser)]
+#[command(name = "pyratite-server", about = "Surge authentication server")]
+enum Cli {
+    Serve(cli::ServeArgs),
+    #[command(subcommand)]
+    Directory(cli::DirectoryCommand),
+    #[command(subcommand)]
+    Identity(cli::IdentityCommand),
+    #[command(subcommand)]
+    Svc(cli::SvcCommand),
+    #[command(subcommand)]
+    Oauth(cli::OauthCommand),
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::from_default_env())
+        .init();
+
+    let cli = Cli::parse();
+    let config = config::ServerConfig::from_env()?;
+
+    let embedded = Arc::new(EmbeddedProvider::new(config.embedded_config()).await?);
+    let engine = embedded.engine();
+    let access_ttl = config.oauth_access_ttl();
+
+    match cli {
+        Cli::Serve(args) => cli::serve(args, Arc::clone(&embedded), config).await,
+        Cli::Directory(cmd) => cli::directory(cmd, engine).await,
+        Cli::Identity(cmd) => cli::identity(cmd, engine).await,
+        Cli::Svc(cmd) => cli::svc(cmd, engine).await,
+        Cli::Oauth(cmd) => cli::oauth(cmd, engine, access_ttl).await,
+    }
+}

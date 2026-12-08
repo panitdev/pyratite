@@ -1,21 +1,21 @@
 [package]
-name = "surge-demo-served"
+name = "pyratite-demo-served"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# The storage backend, forwarded to surge-engine. Exactly one must be enabled.
+# The storage backend, forwarded to pyratite-engine. Exactly one must be enabled.
 [features]
 default = ["postgres"]
-postgres = ["surge/postgres", "surge-demo-common/postgres"]
-sqlite = ["surge/sqlite", "surge-demo-common/sqlite"]
+postgres = ["pyratite/postgres", "pyratite-demo-common/postgres"]
+sqlite = ["pyratite/sqlite", "pyratite-demo-common/sqlite"]
 
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
 secrecy.workspace = true
-surge = { path = "../../surge", default-features = false }
-surge-demo-common = { path = "../common", default-features = false }
+pyratite = { path = "../../pyratite", default-features = false }
+pyratite-demo-common = { path = "../common", default-features = false }
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
