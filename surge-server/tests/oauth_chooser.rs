@@ -72,7 +72,7 @@ async fn verify_code(h: &Harness, client: &str, target: &str, expected: &str) {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn openid_only_sign_in_resumes_without_a_resource_indicator() {
     let h = harness_mode(true, |s| s).await;
     let client = h.client(true).await;
@@ -95,7 +95,7 @@ async fn openid_only_sign_in_resumes_without_a_resource_indicator() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn picker_and_normal_hosted_login_resume_once_with_exact_account() {
     let h = harness_mode(true, |s| s).await;
     let client = h.client(true).await;
@@ -223,7 +223,7 @@ async fn picker_and_normal_hosted_login_resume_once_with_exact_account() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn legacy_picker_preserves_legacy_cookie_and_adopts_only_on_successful_add() {
     let h = harness_mode(true, |s| s).await;
     let name = surge_engine::Username::new(&uuid::Uuid::now_v7().simple().to_string()).unwrap();
@@ -303,7 +303,7 @@ async fn legacy_picker_preserves_legacy_cookie_and_adopts_only_on_successful_add
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn explicit_empty_picker_expires_and_third_party_choice_reaches_consent() {
     use diesel::prelude::*;
     use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};

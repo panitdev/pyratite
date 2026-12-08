@@ -8,6 +8,9 @@
 //!   DATABASE_URL=postgres://localhost/surge_canary_test \
 //!     cargo test -p surge-server --test second_factors -- --ignored
 
+#[path = "../../surge-engine/tests/support/test_db.rs"]
+mod test_db;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,9 +29,8 @@ const AUTH_UI_ORIGIN: &str = "https://auth.factors.test";
 const RETURN_ORIGIN: &str = "https://app.factors.test";
 const PASSWORD: &str = "correct horse battery staple";
 
-async fn test_app(policy: FactorPolicy) -> (axum::Router, String) {
-    let database_url =
-        std::env::var("DATABASE_URL").expect("DATABASE_URL must be set to run this test");
+async fn test_app(database_url: &str, policy: FactorPolicy) -> (axum::Router, String) {
+    let database_url = database_url.to_owned();
 
     let embedded = Arc::new(
         EmbeddedProvider::new(EmbeddedConfig {
@@ -224,9 +226,10 @@ fn code_at_offset(totp: &TOTP, step_offset: i64) -> String {
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL against a disposable Postgres"]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn totp_is_required_after_password_once_enrolled() {
-    let (app, token) = test_app(FactorPolicy::Totp).await;
+    let (url, _db) = test_db::shared();
+    let (app, token) = test_app(&url, FactorPolicy::Totp).await;
     let username = format!("totp-{}", rand_suffix());
     register(&app, &token, &username).await;
 
@@ -317,9 +320,10 @@ async fn totp_is_required_after_password_once_enrolled() {
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL against a disposable Postgres"]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn passphrase_logs_in_standalone_and_authorizes_recovery() {
-    let (app, token) = test_app(FactorPolicy::None).await;
+    let (url, _db) = test_db::shared();
+    let (app, token) = test_app(&url, FactorPolicy::None).await;
     let username = format!("pass-{}", rand_suffix());
     register(&app, &token, &username).await;
 

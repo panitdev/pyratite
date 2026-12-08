@@ -10,7 +10,7 @@ use oauth_support::*;
 use serde_json::json;
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn the_discovery_document_describes_this_server() {
     let h = harness().await;
     let body = body_json(h.get("/.well-known/oauth-authorization-server", None).await).await;
@@ -42,7 +42,7 @@ async fn the_discovery_document_describes_this_server() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn jwks_publishes_the_key_that_actually_signed_the_token() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -98,7 +98,7 @@ async fn jwks_publishes_the_key_that_actually_signed_the_token() {
 /// Rotation must not invalidate tokens that are still inside their lifetime,
 /// so the retired key stays published until its grace window closes.
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn rotation_keeps_older_tokens_verifiable_until_the_key_is_retired() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -151,7 +151,7 @@ async fn rotation_keeps_older_tokens_verifiable_until_the_key_is_retired() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn introspection_answers_the_delegated_owner_and_nobody_else() {
     let mut h = harness().await;
     let owner_token = surge_engine::types::ServiceToken::generate();
@@ -226,7 +226,7 @@ async fn introspection_answers_the_delegated_owner_and_nobody_else() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn introspection_requires_the_introspect_grant() {
     let h = harness().await;
     let ungranted = surge_engine::types::ServiceToken::generate();
@@ -252,7 +252,7 @@ async fn introspection_requires_the_introspect_grant() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn userinfo_answers_only_a_token_minted_for_it() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -343,7 +343,7 @@ async fn register_resource(
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn registration_enforces_grants_and_preserves_the_first_owner() {
     let h = harness().await;
     let caller = h

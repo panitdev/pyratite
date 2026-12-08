@@ -16,6 +16,43 @@ use uuid::Uuid;
 use super::{BrowserRouterConfig, PostgresRateLimiter, ProxyConfig, proxy_browser_router};
 use crate::{AuthProvider, EmbeddedConfig, EmbeddedProvider};
 
+/// The database under test: `DATABASE_URL` on PostgreSQL (the test names
+/// everything it creates uniquely), a fresh temporary file on SQLite.
+struct TestDb {
+    url: String,
+    #[cfg(feature = "sqlite")]
+    path: std::path::PathBuf,
+}
+
+impl TestDb {
+    #[cfg(feature = "postgres")]
+    fn new() -> Self {
+        Self {
+            url: std::env::var("DATABASE_URL").expect("DATABASE_URL must be set"),
+        }
+    }
+
+    #[cfg(feature = "sqlite")]
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("surge-test-{}.db", Uuid::now_v7().simple()));
+        Self {
+            url: format!("sqlite://{}", path.display()),
+            path,
+        }
+    }
+}
+
+#[cfg(feature = "sqlite")]
+impl Drop for TestDb {
+    fn drop(&mut self) {
+        for suffix in ["", "-wal", "-shm"] {
+            let mut path = self.path.clone().into_os_string();
+            path.push(suffix);
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 async fn request(
     app: &Router,
     origin: &str,
@@ -36,11 +73,12 @@ async fn request(
 }
 
 #[tokio::test]
-#[ignore = "requires a disposable PostgreSQL DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a disposable PostgreSQL DATABASE_URL")]
 async fn list_grants_apply_directly_and_through_proxy() {
+    let db = TestDb::new();
     let provider = Arc::new(
         EmbeddedProvider::new(EmbeddedConfig {
-            database_url: std::env::var("DATABASE_URL").unwrap().into(),
+            database_url: db.url.clone().into(),
             pepper: "test-pepper".to_owned().into(),
             session_ttl: Duration::from_secs(3600),
             bare_identifier_directory: None,

@@ -8,11 +8,19 @@
 //! halves of that: an unbacked claim is refused, and a backed one is
 //! honoured.
 //!
-//! Real end-to-end tests against a live Postgres, `#[ignore]`d by default so a
-//! plain `cargo test` never touches a database. To run:
+//! Real end-to-end tests. On PostgreSQL they run against `DATABASE_URL` and
+//! are `#[ignore]`d by default so a plain `cargo test` never touches a
+//! database:
 //!
 //!   DATABASE_URL=postgres://localhost/surge_canary_test \
 //!     cargo test -p surge-server --test trusted_proxy -- --ignored
+//!
+//! On SQLite each test uses its own temporary database file:
+//!
+//!   cargo test -p surge-server --no-default-features --features sqlite --test trusted_proxy
+
+#[path = "../../surge-engine/tests/support/test_db.rs"]
+mod test_db;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,11 +44,12 @@ struct Tokens {
     proxy: String,
     /// Valid, but for a service with no `browser_proxy` grant.
     unprivileged: String,
+    /// The SQLite file the app runs on, kept for the test's lifetime.
+    _db: Option<test_db::TestDb>,
 }
 
 async fn test_app() -> (axum::Router, Tokens) {
-    let database_url =
-        std::env::var("DATABASE_URL").expect("DATABASE_URL must be set to run this test");
+    let (database_url, temp_db) = test_db::shared();
 
     let embedded = Arc::new(
         EmbeddedProvider::new(EmbeddedConfig {
@@ -103,6 +112,7 @@ async fn test_app() -> (axum::Router, Tokens) {
         Tokens {
             proxy: proxy.expose_secret().to_string(),
             unprivileged: unprivileged.expose_secret().to_string(),
+            _db: temp_db,
         },
     )
 }
@@ -138,9 +148,9 @@ fn login_request(client_ip: Option<&str>, service_token: Option<&str>) -> Reques
 /// than silently ignore, so a misconfigured proxy fails loudly instead of
 /// quietly rate-limiting all its users as one.
 #[tokio::test]
-#[ignore = "requires DATABASE_URL against a disposable Postgres"]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn client_ip_claim_without_a_token_is_refused() {
-    let (app, _) = test_app().await;
+    let (app, _tokens) = test_app().await;
 
     let resp = app
         .oneshot(login_request(Some("203.0.113.9"), None))
@@ -151,9 +161,9 @@ async fn client_ip_claim_without_a_token_is_refused() {
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL against a disposable Postgres"]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn client_ip_claim_with_an_invalid_token_is_refused() {
-    let (app, _) = test_app().await;
+    let (app, _tokens) = test_app().await;
 
     let resp = app
         .oneshot(login_request(
@@ -169,7 +179,7 @@ async fn client_ip_claim_with_an_invalid_token_is_refused() {
 /// A valid token is not enough — `browser_proxy` is the grant that
 /// authorizes speaking for someone else.
 #[tokio::test]
-#[ignore = "requires DATABASE_URL against a disposable Postgres"]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn client_ip_claim_without_the_browser_proxy_grant_is_refused() {
     let (app, tokens) = test_app().await;
 
@@ -185,7 +195,7 @@ async fn client_ip_claim_without_the_browser_proxy_grant_is_refused() {
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL against a disposable Postgres"]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn browser_proxy_token_authorizes_the_claim() {
     let (app, tokens) = test_app().await;
 
@@ -200,9 +210,9 @@ async fn browser_proxy_token_authorizes_the_claim() {
 /// Ordinary browser traffic carries neither header and must be untouched
 /// by any of this.
 #[tokio::test]
-#[ignore = "requires DATABASE_URL against a disposable Postgres"]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn unproxied_request_passes_through() {
-    let (app, _) = test_app().await;
+    let (app, _tokens) = test_app().await;
 
     let resp = app.oneshot(login_request(None, None)).await.unwrap();
 
@@ -213,21 +223,29 @@ async fn unproxied_request_passes_through() {
 /// shares one peer address, so a rate limit keyed on it would let one
 /// user's failed logins lock out everybody else on that service.
 #[tokio::test]
-#[ignore = "requires DATABASE_URL against a disposable Postgres"]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn rate_limits_are_keyed_on_the_stated_client_not_the_proxy() {
-    // Distinct addresses per run: buckets are keyed on the address
-    // literally and persist for the 15-minute window, so a fixed pair
-    // would poison later runs against the same database.
-    let suffix = rand_suffix() % 250 + 1;
-    let noisy = format!("198.51.100.{suffix}");
-    let bystander = format!("203.0.113.{suffix}");
+    // Addresses no other run or test can have used: buckets are keyed on
+    // the address literally and outlive the test on a shared database, so a
+    // reused address could start this test already limited, or never limit
+    // the bystander it should. IPv6 documentation space (2001:db8::/32)
+    // leaves 96 random bits.
+    let run = uuid::Uuid::new_v4().as_u128() as u64;
+    let suffix = format!("{run:x}");
+    let noisy = format!("2001:db8:1::{:x}:{:x}", run >> 48, run & 0xffff);
+    let bystander = format!("2001:db8:2::{:x}:{:x}", run >> 48, run & 0xffff);
 
     let (app, tokens) = test_app().await;
 
-    // `authenticate` allows 10 per IP per 15 minutes. Each attempt uses a
-    // fresh username so only the per-IP bucket accumulates.
+    // `authenticate` allows 10 per address per 15-minute window, and
+    // `flow_submit` (counted twice per attempt) 20 per 10 minutes. Each
+    // attempt uses a fresh username so only the per-address buckets
+    // accumulate. The windows are fixed, not sliding: a burst that straddles
+    // a window boundary restarts its count once, which a slow (parallel,
+    // debug-build) run hits now and then. So allow two windows' worth of
+    // attempts: 11 to reach the limit, 11 more after one reset.
     let mut noisy_status = StatusCode::OK;
-    for attempt in 0..12 {
+    for attempt in 0..22 {
         noisy_status = failed_login(
             &app,
             &tokens.proxy,

@@ -103,7 +103,7 @@ async fn request(
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn consent_remains_bound_to_the_default_at_authorization() {
     let h = harness().await;
     let work = member(&h, None, registration()).await;
@@ -160,7 +160,7 @@ async fn consent_remains_bound_to_the_default_at_authorization() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn invalidated_members_cannot_finish_consent() {
     let h = harness().await;
     let client = h.client(false).await;
@@ -264,7 +264,7 @@ async fn invalidated_members_cannot_finish_consent() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn adopted_legacy_consent_uses_the_original_session_after_default_switch() {
     let h = harness().await;
     let legacy = h.sign_in().await;
@@ -329,7 +329,7 @@ async fn adopted_legacy_consent_uses_the_original_session_after_default_switch()
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn consent_expiring_while_decision_waits_for_row_lock_is_rejected() {
     use surge_engine::schema::oauth_consent_flow as flow;
     let h = harness().await;

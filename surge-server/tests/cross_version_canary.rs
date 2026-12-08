@@ -16,19 +16,24 @@
 //! helpers already take a version argument. Do not delete them in the
 //! meantime; a dormant axis is not a retired guarantee.
 //!
-//! These are real end-to-end tests against a live Postgres and are
-//! `#[ignore]`d by default so a plain `cargo test` never touches a
-//! database. To run them, point `DATABASE_URL` at a disposable Postgres
+//! These are real end-to-end tests. On PostgreSQL they run against a live
+//! database and are `#[ignore]`d by default so a plain `cargo test` never
+//! touches one. To run them, point `DATABASE_URL` at a disposable Postgres
 //! (never a shared/production instance) and run:
 //!
 //!   DATABASE_URL=postgres://localhost/surge_canary_test \
 //!     cargo test -p surge-server --test cross_version_canary -- --ignored
 //!
+//! On SQLite each test gets its own temporary database file:
+//!
+//!   cargo test -p surge-server --no-default-features --features sqlite --test cross_version_canary
+//!
 //! Each test creates its own randomly-named service/identity so runs don't
 //! collide, but nothing here drops or truncates tables — use a database
 //! you're fine leaving with test rows in it.
-// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
-#![cfg(feature = "postgres")]
+
+#[path = "../../surge-engine/tests/support/test_db.rs"]
+mod test_db;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,8 +54,8 @@ const RETURN_ORIGIN: &str = "https://app.canary.test";
 const OAUTH_ISSUER: &str = "https://canary.test";
 const OAUTH_CLIENT_REDIRECT: &str = "https://app.canary.test/oauth/callback";
 
-async fn test_app() -> (axum::Router, Arc<surge_engine::Engine>, String) {
-    let (app, engine, token, _resource) = test_app_inner().await;
+async fn test_app(database_url: &str, ) -> (axum::Router, Arc<surge_engine::Engine>, String) {
+    let (app, engine, token, _resource) = test_app_inner(database_url, ).await;
     (app, engine, token)
 }
 
@@ -58,9 +63,8 @@ async fn test_app() -> (axum::Router, Arc<surge_engine::Engine>, String) {
 /// *its own* resource: the introspection check is scoped to the resources the
 /// asking service owns, so picking any row out of a shared database would
 /// hand the lane someone else's audience.
-async fn test_app_inner() -> (axum::Router, Arc<surge_engine::Engine>, String, String) {
-    let database_url = std::env::var("DATABASE_URL")
-        .expect("DATABASE_URL must be set to run the cross-version canary");
+async fn test_app_inner(database_url: &str, ) -> (axum::Router, Arc<surge_engine::Engine>, String, String) {
+    let database_url = database_url.to_owned();
 
     let embedded = Arc::new(
         EmbeddedProvider::new(EmbeddedConfig {
@@ -362,9 +366,10 @@ async fn verify_service(
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL against a disposable Postgres"]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn lane1_mint_browser_introspect_browser_across_versions() {
-    let (app, _engine, token) = test_app().await;
+    let (url, _db) = test_db::shared();
+    let (app, _engine, token) = test_app(&url).await;
     let username = format!("lane1-{}", rand_suffix());
     let password = register_identity(&app, &token, &username).await;
 
@@ -380,9 +385,10 @@ async fn lane1_mint_browser_introspect_browser_across_versions() {
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL against a disposable Postgres"]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn lane2_mint_service_introspect_service_across_versions() {
-    let (app, _engine, token) = test_app().await;
+    let (url, _db) = test_db::shared();
+    let (app, _engine, token) = test_app(&url).await;
     let username = format!("lane2-{}", rand_suffix());
     let password = register_identity(&app, &token, &username).await;
 
@@ -398,9 +404,10 @@ async fn lane2_mint_service_introspect_service_across_versions() {
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL against a disposable Postgres"]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn lane3_mint_one_surface_introspect_the_other() {
-    let (app, _engine, token) = test_app().await;
+    let (url, _db) = test_db::shared();
+    let (app, _engine, token) = test_app(&url).await;
 
     // direction A: mint browser-facing, introspect service-facing.
     let username_a = format!("lane3a-{}", rand_suffix());
@@ -435,9 +442,10 @@ async fn lane3_mint_one_surface_introspect_the_other() {
 /// "log this person out everywhere" — not the natural expiry of the session
 /// it happened to be born from.
 #[tokio::test]
-#[ignore = "requires DATABASE_URL against a disposable Postgres"]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn lane4_revoking_every_session_deactivates_the_oauth_grant() {
-    let (app, engine, token, resource_uri) = test_app_inner().await;
+    let (url, _db) = test_db::shared();
+    let (app, engine, token, resource_uri) = test_app_inner(&url).await;
 
     let username = format!("lane4-{}", rand_suffix());
     let password = register_identity(&app, &token, &username).await;
@@ -564,18 +572,19 @@ async fn lane4_revoking_every_session_deactivates_the_oauth_grant() {
 }
 
 #[tokio::test]
-#[ignore = "requires a disposable PostgreSQL DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a disposable PostgreSQL DATABASE_URL")]
 async fn remote_browser_resolution_matches_the_embedded_provider() {
     use diesel::prelude::*;
-    use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
+    use diesel_async::RunQueryDsl;
     use surge::{AuthProvider, RemoteConfig, RemoteProvider};
+    use surge_engine::db::ToDb;
     use surge_engine::schema::{browser_session, browser_session_account as member};
 
-    let (app, engine, service) = test_app().await;
+    let (url, _db) = test_db::shared();
+
+    let (app, engine, service) = test_app(&url).await;
     let browser = engine.create_browser_session().await.unwrap();
-    let mut conn = AsyncPgConnection::establish(&std::env::var("DATABASE_URL").unwrap())
-        .await
-        .unwrap();
+    let mut conn = test_db::async_connect(&url).await;
     let mut accounts = Vec::new();
     for _ in 0..2 {
         let username = surge::Username::new(&uuid::Uuid::now_v7().simple().to_string()).unwrap();
@@ -586,9 +595,9 @@ async fn remote_browser_resolution_matches_the_embedded_provider() {
             .unwrap();
         let account: uuid::Uuid = diesel::insert_into(member::table)
             .values((
-                member::browser_session_id.eq(browser.id),
-                member::identity_id.eq(*identity.id.as_uuid()),
-                member::session_id.eq(*issued.session.id.as_uuid()),
+                member::browser_session_id.eq(browser.id.db()),
+                member::identity_id.eq(identity.id.as_uuid().db()),
+                member::session_id.eq(issued.session.id.as_uuid().db()),
             ))
             .returning(member::account_id)
             .get_result(&mut conn)
@@ -596,8 +605,8 @@ async fn remote_browser_resolution_matches_the_embedded_provider() {
             .unwrap();
         accounts.push((account, issued));
     }
-    diesel::update(browser_session::table.find(browser.id))
-        .set(browser_session::default_account_id.eq(accounts[0].0))
+    diesel::update(browser_session::table.find(browser.id.db()))
+        .set(browser_session::default_account_id.eq(accounts[0].0.db()))
         .execute(&mut conn)
         .await
         .unwrap();

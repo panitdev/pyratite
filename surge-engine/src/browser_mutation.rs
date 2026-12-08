@@ -174,11 +174,15 @@ mod tests {
         login
     }
 
-    #[tokio::test]
-    #[ignore = "requires a disposable PostgreSQL DATABASE_URL"]
+    /// Multi-threaded, and each racing pair spawned as separate tasks, so the
+    /// two sides really run at once (on SQLite they meet at `BEGIN
+    /// IMMEDIATE`, on PostgreSQL at the browser row lock).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[cfg_attr(feature = "postgres", ignore = "requires a PostgreSQL DATABASE_URL that can create databases")]
     async fn account_mutations_serialize_with_flow_completion() {
-        let engine = Engine::new(EngineConfig {
-            database_url: std::env::var("DATABASE_URL").unwrap().into(),
+        let db = crate::test_db::TestDb::new();
+        let engine = std::sync::Arc::new(Engine::new(EngineConfig {
+            database_url: db.url().into(),
             pepper: PepperConfig {
                 current_version: 1,
                 peppers: [(1, "test-pepper".to_owned().into())].into(),
@@ -186,7 +190,7 @@ mod tests {
             session_ttl: std::time::Duration::from_secs(3600),
         })
         .await
-        .unwrap();
+        .unwrap());
         engine.run_migrations().await.unwrap();
         let flow = engine
             .create_browser_login_flow(None, false, None, None)
@@ -276,17 +280,29 @@ mod tests {
             .create_browser_login_flow(None, true, Some(&browser.token), None)
             .await
             .unwrap();
-        let finish = engine.finish_login_flow(
-            &flow.id,
-            &flow.csrf_token,
-            Some(&browser.token),
-            None,
-            true,
-            bound_registration(&engine, &flow.id, &flow.csrf_token).await,
-            "register",
-            None,
-        );
-        let (result, retired) = tokio::join!(finish, engine.logout_browser(&browser.token));
+        let login = bound_registration(&engine, &flow.id, &flow.csrf_token).await;
+        let finish = tokio::spawn({
+            let (engine, token) = (engine.clone(), browser.token.clone());
+            async move {
+                engine
+                    .finish_login_flow(
+                        &flow.id,
+                        &flow.csrf_token,
+                        Some(&token),
+                        None,
+                        true,
+                        login,
+                        "register",
+                        None,
+                    )
+                    .await
+            }
+        });
+        let logout = tokio::spawn({
+            let (engine, token) = (engine.clone(), browser.token.clone());
+            async move { engine.logout_browser(&token).await }
+        });
+        let (result, retired) = (finish.await.unwrap(), logout.await.unwrap());
         retired.unwrap();
         match result {
             Ok(added) => assert!(engine.verify_session(&added.issued.token).await.is_err()),
@@ -307,11 +323,23 @@ mod tests {
             .create_browser_login_flow(None, true, None, Some(&other_device.token))
             .await
             .unwrap();
-        let adoption = engine.finish_login_flow(
-            &flow.id, &flow.csrf_token, None, Some(&other_device.token),
-            true, bound_registration(&engine, &flow.id, &flow.csrf_token).await, "register", None,
-        );
-        let (adopted, logout) = tokio::join!(adoption, engine.logout_legacy_browser(&other_device.token));
+        let login = bound_registration(&engine, &flow.id, &flow.csrf_token).await;
+        let adoption = tokio::spawn({
+            let (engine, token) = (engine.clone(), other_device.token.clone());
+            async move {
+                engine
+                    .finish_login_flow(
+                        &flow.id, &flow.csrf_token, None, Some(&token),
+                        true, login, "register", None,
+                    )
+                    .await
+            }
+        });
+        let logout = tokio::spawn({
+            let (engine, token) = (engine.clone(), other_device.token.clone());
+            async move { engine.logout_legacy_browser(&token).await }
+        });
+        let (adopted, logout) = (adoption.await.unwrap(), logout.await.unwrap());
         match adopted {
             Ok(_) => assert!(matches!(logout, Err(AuthError::InvalidToken))),
             Err(AuthError::InvalidToken) => logout.unwrap(),

@@ -63,7 +63,7 @@ fn resource(uri: &str) -> Value {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn admin_post_defaults_to_a_service_registration() {
     let h = harness().await;
     let admin = h
@@ -119,7 +119,7 @@ async fn admin_post_defaults_to_a_service_registration() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_registrar_is_confined_to_its_own_delegated_resources() {
     let h = harness().await;
     let (registrar_id, registrar) = service(&h, "registrar", &["oauth_resource_register"]).await;
@@ -200,7 +200,7 @@ async fn a_registrar_is_confined_to_its_own_delegated_resources() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn administrators_manage_legacy_registrations_and_others_need_a_grant() {
     let h = harness().await;
     let (_, registrar) = service(&h, "registrar", &["oauth_resource_register"]).await;
@@ -250,7 +250,7 @@ fn client_body(first_party: bool, resources: Value) -> Value {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn registrar_client_registration_is_bounded_to_its_own_resources() {
     let h = harness().await;
     let (registrar_id, registrar) = service(
@@ -415,7 +415,7 @@ async fn registrar_client_registration_is_bounded_to_its_own_resources() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn an_admin_may_name_resources_and_registrar_clients_are_never_swept() {
     let h = harness().await;
     let body = client_body(false, json!([h.resource_uri]));
@@ -471,7 +471,7 @@ async fn an_admin_may_name_resources_and_registrar_clients_are_never_swept() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_registrar_client_cannot_bind_a_registration_it_no_longer_holds() {
     let h = harness().await;
     let (registrar_id, _) = service(&h, "registrar", &["oauth_client_register"]).await;
@@ -562,7 +562,7 @@ async fn a_registrar_client_cannot_bind_a_registration_it_no_longer_holds() {
 /// rule confines a registrar client to exactly the registrations it was bound
 /// to, at authorization and at redemption.
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_registrar_client_is_issued_tokens_only_for_its_bound_resource() {
     let h = harness().await;
     let session = h.sign_in().await;

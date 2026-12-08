@@ -1,6 +1,11 @@
 pub mod credential;
 pub mod db;
 pub mod schema;
+
+/// A disposable database per test, shared with the integration tests.
+#[cfg(test)]
+#[path = "../tests/support/test_db.rs"]
+mod test_db;
 pub mod types;
 
 pub mod audit;

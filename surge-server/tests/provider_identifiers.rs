@@ -198,7 +198,7 @@ async fn exercise_links(provider: &dyn AuthProvider, tag: &str, open: Uuid, mana
 }
 
 #[tokio::test]
-#[ignore = "requires PostgreSQL with CREATE DATABASE"]
+#[cfg_attr(feature = "postgres", ignore = "requires PostgreSQL with CREATE DATABASE")]
 async fn providers_resolve_identifiers_across_directories() {
     let base = std::env::var("DATABASE_URL").unwrap();
     let mut admin = PgConnection::establish(&base).unwrap();

@@ -19,7 +19,7 @@ async fn dcr_harness() -> Harness {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn registration_is_absent_unless_it_is_turned_on() {
     let h = harness().await;
 
@@ -37,7 +37,7 @@ async fn registration_is_absent_unless_it_is_turned_on() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_registered_client_is_untrusted_third_party_and_scope_capped() {
     let h = dcr_harness().await;
 
@@ -82,7 +82,7 @@ async fn a_registered_client_is_untrusted_third_party_and_scope_capped() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn the_response_echoes_registered_client_and_logo_uris() {
     let h = dcr_harness().await;
 
@@ -118,7 +118,7 @@ async fn the_response_echoes_registered_client_and_logo_uris() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn redirect_uris_must_be_https_or_loopback_http() {
     let h = dcr_harness().await;
 
@@ -153,7 +153,7 @@ async fn redirect_uris_must_be_https_or_loopback_http() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn registration_cannot_ask_to_be_first_party_or_trusted() {
     let h = dcr_harness().await;
 
@@ -190,7 +190,7 @@ async fn registration_cannot_ask_to_be_first_party_or_trusted() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_dynamically_registered_client_still_faces_a_consent_screen() {
     let h = dcr_harness().await;
     let session = h.sign_in().await;
@@ -234,7 +234,7 @@ async fn a_dynamically_registered_client_still_faces_a_consent_screen() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn the_sweep_removes_registrations_that_were_never_used() {
     let h = dcr_harness().await;
 

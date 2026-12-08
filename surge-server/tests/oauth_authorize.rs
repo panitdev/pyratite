@@ -10,7 +10,7 @@ use axum::http::StatusCode;
 use oauth_support::*;
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_redirect_uri_that_is_not_registered_is_never_redirected_to() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -34,7 +34,7 @@ async fn a_redirect_uri_that_is_not_registered_is_never_redirected_to() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_repeated_resource_is_refused_without_a_redirect() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -54,7 +54,7 @@ async fn a_repeated_resource_is_refused_without_a_redirect() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn an_unknown_client_is_refused_without_a_redirect() {
     let h = harness().await;
     let pkce = Pkce::generate();
@@ -66,7 +66,7 @@ async fn an_unknown_client_is_refused_without_a_redirect() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn pkce_is_mandatory_and_plain_is_refused() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -110,7 +110,7 @@ async fn pkce_is_mandatory_and_plain_is_refused() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn an_unregistered_audience_is_rejected_and_an_absent_one_is_required() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -145,7 +145,7 @@ async fn an_unregistered_audience_is_rejected_and_an_absent_one_is_required() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_scope_the_resource_does_not_define_is_refused() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -171,7 +171,7 @@ async fn a_scope_the_resource_does_not_define_is_refused() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn no_session_bounces_into_login_and_comes_back() {
     let h = harness().await;
     let client_id = h.client(true).await;
@@ -202,7 +202,7 @@ async fn no_session_bounces_into_login_and_comes_back() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_third_party_client_cannot_reach_a_code_without_consent() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -225,7 +225,7 @@ async fn a_third_party_client_cannot_reach_a_code_without_consent() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn prompt_none_refuses_rather_than_showing_a_screen() {
     let h = harness().await;
     let session = h.sign_in().await;

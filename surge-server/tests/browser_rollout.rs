@@ -107,7 +107,8 @@ async fn rollout(remote: bool) {
         .status(),
         StatusCode::FORBIDDEN
     );
-    let h = harness_mode(true, |s| s).await;
+    // The upgraded deployment, on the same database.
+    let h = harness_at(old.database_url.clone(), true, |s| s).await;
     let (app, server) = if remote {
         let (app, server) = proxy(&h).await;
         (app, Some(server))
@@ -427,12 +428,12 @@ async fn rollout(remote: bool) {
 }
 
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires disposable PostgreSQL via DATABASE_URL")]
 async fn embedded_browser_rollout() {
     rollout(false).await;
 }
 #[tokio::test]
-#[ignore = "requires disposable PostgreSQL via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires disposable PostgreSQL via DATABASE_URL")]
 async fn remote_browser_rollout() {
     rollout(true).await;
 }

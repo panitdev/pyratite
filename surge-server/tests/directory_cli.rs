@@ -40,7 +40,7 @@ fn ok(url: &str, args: &[&str]) -> Value {
 }
 
 #[test]
-#[ignore = "requires Postgres with CREATE DATABASE via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires Postgres with CREATE DATABASE via DATABASE_URL")]
 fn operator_can_configure_cutover_and_grant_roles() {
     let base = std::env::var("DATABASE_URL").unwrap();
     let mut admin = PgConnection::establish(&base).unwrap();

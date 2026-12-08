@@ -1,38 +1,40 @@
+//! Usernames, addresses and identifiers across directories.
+//!
+//! ```sh
 //! DATABASE_URL=postgres://surge_test@127.0.0.1:55444/postgres cargo test -p surge-engine --test directory_usernames -- --ignored
-// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
-#![cfg(feature = "postgres")]
-use diesel::connection::SimpleConnection;
-use diesel::sql_types::{BigInt, Uuid as SqlUuid};
-use diesel::{Connection, PgConnection, RunQueryDsl};
+//! cargo test -p surge-engine --no-default-features --features sqlite --test directory_usernames
+//! ```
+
+#[path = "support/test_db.rs"]
+mod test_db;
+
+use diesel::{ExpressionMethods, QueryDsl, RunQueryDsl};
 use diesel_migrations::MigrationHarness;
+use surge_engine::db::ToDb;
+use surge_engine::schema::address;
 use surge_engine::{
     AuthError, AuthMethod, Engine, EngineConfig, Identity, MIGRATIONS, NamePolicy, Password,
     PepperConfig, Username,
 };
+use test_db::{count, exec};
 use uuid::Uuid;
 
 /// The migration whose rollback refuses once a retired address is reused.
+#[cfg(feature = "postgres")]
 const RETIRED_ADDRESS_REUSE: &str = "00000000000023";
 
 struct Database {
-    admin: PgConnection,
-    conn: PgConnection,
-    name: String,
+    conn: test_db::Conn,
     engine: Engine,
+    // Dropped last, after the engine's pool.
+    _db: test_db::TestDb,
 }
 
 impl Database {
     async fn new() -> Self {
-        let base = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
-        let mut admin = PgConnection::establish(&base).unwrap();
-        let name = format!("surge_names_{}", Uuid::now_v7().simple());
-        admin
-            .batch_execute(&format!("CREATE DATABASE {name}"))
-            .unwrap();
-        let mut url = url::Url::parse(&base).unwrap();
-        url.set_path(&format!("/{name}"));
+        let db = test_db::TestDb::new();
         let engine = Engine::new(EngineConfig {
-            database_url: url.to_string().into(),
+            database_url: db.url().into(),
             pepper: PepperConfig {
                 current_version: 1,
                 peppers: [(1, "test-pepper".to_string().into())].into(),
@@ -42,71 +44,41 @@ impl Database {
         .await
         .unwrap();
         engine.run_migrations().await.unwrap();
-        let conn = PgConnection::establish(url.as_str()).unwrap();
         Self {
-            admin,
-            conn,
-            name,
+            conn: db.conn(),
             engine,
+            _db: db,
         }
     }
 
     fn directory(&mut self, kind: &str, policy: &str) -> Uuid {
         let id = Uuid::now_v7();
-        self.conn.batch_execute(&format!(
+        exec(&mut self.conn, &format!(
             "INSERT INTO surge.directory (id, kind, name_policy) VALUES ('{id}', '{kind}', '{policy}')"
-        )).unwrap();
+        ));
         id
     }
 
     fn retire(&mut self, identity: &Identity) -> Uuid {
         let address = address_id(&mut self.conn, identity.id.into_uuid());
-        self.conn
-            .batch_execute(&format!(
+        exec(&mut self.conn, &format!(
             "UPDATE surge.address SET identity_id = NULL, state = 'retired' WHERE id = '{address}';
              DELETE FROM surge.identity WHERE id = '{}';", identity.id
-        ))
-            .unwrap();
+        ));
         address
     }
 }
 
-impl Drop for Database {
-    fn drop(&mut self) {
-        self.admin
-            .batch_execute(&format!("DROP DATABASE {} WITH (FORCE)", self.name))
-            .unwrap();
-    }
-}
-
-#[derive(diesel::QueryableByName)]
-struct Id {
-    #[diesel(sql_type = SqlUuid)]
-    id: Uuid,
-}
-#[derive(diesel::QueryableByName)]
-struct Count {
-    #[diesel(sql_type = BigInt)]
-    count: i64,
-}
-
-fn address_id(conn: &mut PgConnection, identity_id: Uuid) -> Uuid {
-    diesel::sql_query("SELECT id FROM surge.address WHERE identity_id = $1")
-        .bind::<SqlUuid, _>(identity_id)
-        .get_result::<Id>(conn)
+fn address_id(conn: &mut test_db::Conn, identity_id: Uuid) -> Uuid {
+    address::table
+        .filter(address::identity_id.eq(identity_id.db()))
+        .select(address::id)
+        .get_result(conn)
         .unwrap()
-        .id
-}
-
-fn count(conn: &mut PgConnection, sql: &str) -> i64 {
-    diesel::sql_query(sql)
-        .get_result::<Count>(conn)
-        .unwrap()
-        .count
 }
 
 #[tokio::test]
-#[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a Postgres role that can create databases via DATABASE_URL")]
 async fn directory_uniqueness_reservations_and_lookup() {
     let mut db = Database::new().await;
     let default = db.engine.list_directories().await.unwrap()[0].id;
@@ -161,9 +133,9 @@ async fn directory_uniqueness_reservations_and_lookup() {
         .create_identity(other, &admin, "Not reserved here")
         .await
         .unwrap();
-    db.conn.batch_execute(&format!(
+    exec(&mut db.conn, &format!(
         "INSERT INTO surge.address (directory_id, local_part, state) VALUES ('{other}', 'custom-reservation', 'reserved'), ('{other}', 'role-address', 'active')"
-    )).unwrap();
+    ));
     for name in ["custom-reservation", "role-address"] {
         let name = Username::new(name).unwrap();
         assert!(matches!(
@@ -186,7 +158,7 @@ async fn directory_uniqueness_reservations_and_lookup() {
 }
 
 #[tokio::test]
-#[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a Postgres role that can create databases via DATABASE_URL")]
 async fn policies_are_loaded_from_the_directory_and_dots_are_significant() {
     let mut db = Database::new().await;
     let default = db.engine.list_directories().await.unwrap()[0].id;
@@ -218,11 +190,9 @@ async fn policies_are_loaded_from_the_directory_and_dots_are_significant() {
         .await
         .unwrap();
     assert_ne!(plain_identity.id, dot_identity.id);
-    db.conn
-        .batch_execute(&format!(
+    exec(&mut db.conn, &format!(
             "UPDATE surge.directory SET name_policy = 'slug' WHERE id = '{dotted}'"
-        ))
-        .unwrap();
+        ));
     assert_eq!(
         db.engine
             .get_identity(dot_identity.id)
@@ -248,7 +218,7 @@ async fn policies_are_loaded_from_the_directory_and_dots_are_significant() {
 }
 
 #[tokio::test]
-#[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a Postgres role that can create databases via DATABASE_URL")]
 async fn retired_names_require_explicit_managed_reuse_and_keep_old_ids() {
     let mut db = Database::new().await;
     let default = db.engine.list_directories().await.unwrap()[0].id;
@@ -316,7 +286,7 @@ async fn retired_names_require_explicit_managed_reuse_and_keep_old_ids() {
         );
     }
     let reserved = Username::new("reserved-name").unwrap();
-    db.conn.batch_execute(&format!("INSERT INTO surge.address (directory_id, local_part, state) VALUES ('{managed}', 'reserved-name', 'reserved')")).unwrap();
+    exec(&mut db.conn, &format!("INSERT INTO surge.address (directory_id, local_part, state) VALUES ('{managed}', 'reserved-name', 'reserved')"));
     assert!(matches!(
         db.engine
             .reuse_retired_username(managed, &reserved, "Blocked")
@@ -324,13 +294,17 @@ async fn retired_names_require_explicit_managed_reuse_and_keep_old_ids() {
         Err(AuthError::UsernameTaken)
     ));
     // Undo every later migration so that 23's rollback is the one tested.
-    while db.conn.applied_migrations().unwrap()[0].to_string() != RETIRED_ADDRESS_REUSE {
-        db.conn.revert_last_migration(MIGRATIONS).unwrap();
+    // SQLite has a single baseline migration, so no migration 23 to test.
+    #[cfg(feature = "postgres")]
+    {
+        while db.conn.applied_migrations().unwrap()[0].to_string() != RETIRED_ADDRESS_REUSE {
+            db.conn.revert_last_migration(MIGRATIONS).unwrap();
+        }
+        assert!(
+            db.conn.revert_last_migration(MIGRATIONS).is_err(),
+            "rollback must preserve reused historical rows"
+        );
     }
-    assert!(
-        db.conn.revert_last_migration(MIGRATIONS).is_err(),
-        "rollback must preserve reused historical rows"
-    );
     assert_eq!(
         count(
             &mut db.conn,
@@ -341,7 +315,7 @@ async fn retired_names_require_explicit_managed_reuse_and_keep_old_ids() {
 }
 
 #[tokio::test]
-#[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a Postgres role that can create databases via DATABASE_URL")]
 async fn creation_is_atomic_and_concurrent_duplicates_have_one_winner() {
     let mut db = Database::new().await;
     let directory = db.engine.list_directories().await.unwrap()[0].id;
@@ -358,7 +332,12 @@ async fn creation_is_atomic_and_concurrent_duplicates_have_one_winner() {
         count(&mut db.conn, "SELECT count(*) FROM surge.identity"),
         1
     );
-    db.conn.batch_execute("ALTER TABLE surge.address ADD CONSTRAINT test_failure CHECK (local_part <> 'test-failure')").unwrap();
+    // Make the address insert fail after the identity insert succeeded.
+    #[cfg(feature = "postgres")]
+    exec(&mut db.conn, "ALTER TABLE surge.address ADD CONSTRAINT test_failure CHECK (local_part <> 'test-failure')");
+    #[cfg(feature = "sqlite")]
+    exec(&mut db.conn, "CREATE TRIGGER test_failure BEFORE INSERT ON address
+        WHEN NEW.local_part = 'test-failure' BEGIN SELECT RAISE(ABORT, 'test failure'); END");
     assert!(
         db.engine
             .create_identity(directory, &Username::new("test-failure").unwrap(), "Fails")
@@ -376,15 +355,16 @@ async fn creation_is_atomic_and_concurrent_duplicates_have_one_winner() {
             .await,
         Err(AuthError::NotFound)
     ));
-    db.conn
-        .batch_execute("ALTER TABLE surge.address DROP CONSTRAINT test_failure")
-        .unwrap();
+    #[cfg(feature = "postgres")]
+    exec(&mut db.conn, "ALTER TABLE surge.address DROP CONSTRAINT test_failure");
+    #[cfg(feature = "sqlite")]
+    exec(&mut db.conn, "DROP TRIGGER test_failure");
     db.conn.revert_last_migration(MIGRATIONS).unwrap();
     db.conn.run_pending_migrations(MIGRATIONS).unwrap();
 }
 
 #[tokio::test]
-#[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a Postgres role that can create databases via DATABASE_URL")]
 async fn existing_password_login_and_sessions_use_the_address() {
     let db = Database::new().await;
     let directory = db.engine.list_directories().await.unwrap()[0].id;
@@ -425,7 +405,7 @@ async fn existing_password_login_and_sessions_use_the_address() {
 }
 
 #[tokio::test]
-#[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a Postgres role that can create databases via DATABASE_URL")]
 async fn identifiers_route_only_verified_domains_and_explicit_bare_directories() {
     let mut db = Database::new().await;
     let open = db.engine.list_directories().await.unwrap()[0].id;
@@ -537,11 +517,9 @@ async fn identifiers_route_only_verified_domains_and_explicit_bare_directories()
             .unwrap()
             .is_some()
     );
-    db.conn
-        .batch_execute(&format!(
+    exec(&mut db.conn, &format!(
             "UPDATE surge.domain SET verified_at = NULL WHERE directory_id = '{pending}'"
-        ))
-        .unwrap();
+        ));
     assert_eq!(
         db.engine
             .resolve_identifier("alice@pending.test", None)
@@ -553,7 +531,7 @@ async fn identifiers_route_only_verified_domains_and_explicit_bare_directories()
 }
 
 #[tokio::test]
-#[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a Postgres role that can create databases via DATABASE_URL")]
 async fn identifier_resolution_preserves_dots_and_ignores_unheld_and_retired_addresses() {
     let mut db = Database::new().await;
     let default = db.engine.list_directories().await.unwrap()[0].id;
@@ -595,10 +573,10 @@ async fn identifier_resolution_preserves_dots_and_ignores_unheld_and_retired_add
             id
         );
     }
-    db.conn.batch_execute(&format!(
+    exec(&mut db.conn, &format!(
         "INSERT INTO surge.address (directory_id, local_part, state) VALUES
         ('{managed}', 'reserved', 'reserved'), ('{managed}', 'role', 'active'), ('{managed}', 'retired', 'retired')"
-    )).unwrap();
+    ));
     for raw in [
         "reserved@company.test",
         "role@company.test",
@@ -633,11 +611,9 @@ async fn identifier_resolution_preserves_dots_and_ignores_unheld_and_retired_add
         address_id(&mut db.conn, successor.id.into_uuid())
     );
     // Existing names continue resolving if the creation policy later changes.
-    db.conn
-        .batch_execute(&format!(
+    exec(&mut db.conn, &format!(
             "UPDATE surge.directory SET name_policy = 'slug' WHERE id = '{managed}'"
-        ))
-        .unwrap();
+        ));
     assert_eq!(
         db.engine
             .resolve_identifier("jane.doe@company.test", None)

@@ -260,7 +260,7 @@ async fn dcr_harness() -> Harness {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn encoded_paths_and_queries_route_to_the_canonical_uri() {
     let h = harness().await;
     let (_, token) = registrar(&h, "routing").await;
@@ -392,7 +392,7 @@ async fn encoded_paths_and_queries_route_to_the_canonical_uri() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_registrar_manages_only_its_own_registrations() {
     let h = harness().await;
     let (_, mine) = registrar(&h, "mine").await;
@@ -476,7 +476,7 @@ async fn a_registrar_manages_only_its_own_registrations() {
 // -- PATCH invalidation ----------------------------------------------------
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn scope_removal_trims_consents_and_ends_affected_families() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -591,7 +591,7 @@ async fn scope_removal_trims_consents_and_ends_affected_families() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn scope_removal_makes_introspection_inactive() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -618,7 +618,7 @@ async fn scope_removal_makes_introspection_inactive() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn description_only_edits_preserve_every_grant() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -676,7 +676,7 @@ async fn description_only_edits_preserve_every_grant() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn removing_a_cimd_client_ends_its_grants_and_restoring_it_needs_fresh_consent() {
     let docs = CimdDocs::new();
     let h = harness_cimd(&docs).await;
@@ -760,7 +760,7 @@ async fn removing_a_cimd_client_ends_its_grants_and_restoring_it_needs_fresh_con
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn closing_open_cimd_uses_the_new_list_and_preserves_other_grants() {
     let docs = CimdDocs::new();
     let h = harness_cimd(&docs).await;
@@ -920,7 +920,7 @@ async fn closing_open_cimd_uses_the_new_list_and_preserves_other_grants() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn disabling_dcr_ends_dynamic_client_grants_flows_and_codes() {
     let h = dcr_harness().await;
     let session = h.sign_in().await;
@@ -1030,7 +1030,7 @@ fn registrar_client_body(resource: &str) -> Value {
 /// listing the registrar; delisting it ends their grants there, and listing
 /// it again restores nothing.
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn an_owner_admits_and_then_drops_a_registrars_clients() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -1234,7 +1234,7 @@ async fn an_owner_admits_and_then_drops_a_registrars_clients() {
 // -- DELETE ----------------------------------------------------------------
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn deletion_ends_every_grant_and_reserves_the_uri() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -1376,7 +1376,7 @@ async fn deletion_ends_every_grant_and_reserves_the_uri() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn updates_are_audited_and_the_cli_deletes_through_the_same_logic() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -1478,7 +1478,7 @@ async fn updates_are_audited_and_the_cli_deletes_through_the_same_logic() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn an_administrator_deletes_a_legacy_service_registration() {
     let h = harness().await;
     let owner = h
@@ -1530,7 +1530,7 @@ async fn hold_policy_lock(reg: Uuid) -> AsyncPgConnection {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn issuance_waits_for_a_policy_change_and_is_judged_by_it() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -1584,7 +1584,7 @@ async fn issuance_waits_for_a_policy_change_and_is_judged_by_it() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn cimd_authorization_and_token_writes_recheck_after_a_resource_closes() {
     let docs = CimdDocs::new();
     let h = harness_cimd(&docs).await;
@@ -1655,7 +1655,7 @@ async fn cimd_authorization_and_token_writes_recheck_after_a_resource_closes() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_policy_change_waits_for_issuance_in_flight_and_then_ends_it() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -1708,7 +1708,7 @@ async fn a_policy_change_waits_for_issuance_in_flight_and_then_ends_it() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn racing_refreshes_against_policy_changes_never_leave_a_violating_grant() {
     let h = std::sync::Arc::new(harness().await);
     let session = h.sign_in().await;
@@ -1757,7 +1757,7 @@ async fn racing_refreshes_against_policy_changes_never_leave_a_violating_grant()
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn racing_deletion_against_refresh_leaves_no_live_grant() {
     // Deletion needs no extra locking against issuance to be safe: a refresh
     // token written for a registration that is being deleted is refused by
@@ -1798,7 +1798,7 @@ async fn racing_deletion_against_refresh_leaves_no_live_grant() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_saved_consent_removed_before_the_code_is_minted_is_not_relied_on() {
     let h = std::sync::Arc::new(harness().await);
     let session = h.sign_in().await;
@@ -1846,7 +1846,7 @@ async fn a_saved_consent_removed_before_the_code_is_minted_is_not_relied_on() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn the_reservation_window_never_shrinks_below_the_recorded_lifetime() {
     let h = harness().await;
     let (_, token) = registrar(&h, "hw").await;
@@ -1898,7 +1898,7 @@ async fn the_reservation_window_never_shrinks_below_the_recorded_lifetime() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn description_keys_must_name_scopes_and_a_noop_dcr_flag_is_accepted() {
     let h = harness().await;
     let resp = patch(
@@ -1920,7 +1920,7 @@ async fn description_keys_must_name_scopes_and_a_noop_dcr_flag_is_accepted() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn the_engine_refuses_a_delete_for_a_registrar_that_is_not_the_creator() {
     let h = harness().await;
     let (creator, token) = registrar(&h, "creator").await;

@@ -24,7 +24,7 @@ async fn exchange(h: &Harness, client_id: &str, code: &str, pkce: &Pkce) -> (Sta
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_code_becomes_an_audience_restricted_access_token() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -54,7 +54,7 @@ async fn a_code_becomes_an_audience_restricted_access_token() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn openid_only_sign_in_without_resource_issues_a_userinfo_token() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -111,7 +111,7 @@ async fn openid_only_sign_in_without_resource_issues_a_userinfo_token() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_code_is_redeemable_exactly_once() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -130,7 +130,7 @@ async fn a_code_is_redeemable_exactly_once() {
 /// The single-use property is settled in the database, so it has to hold when
 /// two exchanges race rather than merely when they are sequential.
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn concurrent_redemptions_of_one_code_produce_exactly_one_token() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -149,7 +149,7 @@ async fn concurrent_redemptions_of_one_code_produce_exactly_one_token() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn the_redirect_uri_must_match_the_one_the_code_was_issued_for() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -185,7 +185,7 @@ async fn the_redirect_uri_must_match_the_one_the_code_was_issued_for() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_code_stolen_by_another_client_is_worthless() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -201,7 +201,7 @@ async fn a_code_stolen_by_another_client_is_worthless() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_wrong_pkce_verifier_is_refused() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -216,7 +216,7 @@ async fn a_wrong_pkce_verifier_is_refused() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn refresh_rotates_and_reuse_kills_the_whole_family() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -274,7 +274,7 @@ async fn refresh_rotates_and_reuse_kills_the_whole_family() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_refresh_may_narrow_scope_but_never_widen_it() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -337,7 +337,7 @@ async fn a_refresh_may_narrow_scope_but_never_widen_it() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_refresh_may_name_only_the_audience_it_was_issued_for() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -386,7 +386,7 @@ async fn a_refresh_may_name_only_the_audience_it_was_issued_for() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_repeated_parameter_is_an_oauth_error() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -418,7 +418,7 @@ async fn a_repeated_parameter_is_an_oauth_error() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn unsupported_grant_types_are_refused_by_name() {
     let h = harness().await;
     let client_id = h.client(true).await;
@@ -457,7 +457,7 @@ fn basic(client_id: &str, secret: &str) -> String {
 /// RFC 6749 §5.1: token responses, and the other endpoints that carry tokens
 /// or token data, MUST be uncacheable — success and error alike.
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn token_bearing_responses_are_never_cacheable() {
     let h = harness().await;
     let session = h.sign_in().await;
@@ -518,7 +518,7 @@ async fn token_bearing_responses_are_never_cacheable() {
 /// RFC 6749 §5.2: a client that authenticated with HTTP Basic and failed MUST
 /// get a 401 carrying a `WWW-Authenticate` challenge in that scheme.
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn failed_basic_client_auth_is_challenged_in_kind() {
     let h = harness().await;
     let (client_id, _secret) = h

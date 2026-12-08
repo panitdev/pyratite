@@ -53,7 +53,7 @@ async fn fresh_database() -> (Database, url::Url, Arc<EmbeddedProvider>) {
 }
 
 #[tokio::test]
-#[ignore = "requires Postgres with CREATE DATABASE via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires Postgres with CREATE DATABASE via DATABASE_URL")]
 async fn ownership_operator_verification_and_read_grant() {
     let (_db, url, embedded) = fresh_database().await;
     let engine = embedded.engine();
@@ -222,7 +222,7 @@ async fn ownership_operator_verification_and_read_grant() {
 }
 
 #[tokio::test]
-#[ignore = "requires Postgres with CREATE DATABASE via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires Postgres with CREATE DATABASE via DATABASE_URL")]
 async fn list_directory_domains_under_read_grant() {
     let (_db, url, embedded) = fresh_database().await;
     let engine = embedded.engine();

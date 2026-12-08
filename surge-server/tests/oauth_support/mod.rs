@@ -1,15 +1,25 @@
 //! Shared harness for the OAuth authorization-server tests.
 //!
-//! Like the rest of `surge-server/tests`, these run against a real Postgres
-//! and are `#[ignore]`d by default:
+//! On PostgreSQL these run against `DATABASE_URL` and are `#[ignore]`d by
+//! default:
 //!
 //! ```sh
 //! DATABASE_URL=postgres://localhost/surge_oauth_test \
 //!   cargo test -p surge-server --test oauth_token -- --ignored
 //! ```
 //!
+//! On SQLite each harness gets its own temporary database file and needs no
+//! environment variable, so nothing is ignored:
+//!
+//! ```sh
+//! cargo test -p surge-server --no-default-features --features sqlite --test oauth_token
+//! ```
+//!
 //! Each run creates its own randomly-named service, identity, client and
-//! resource, so runs do not collide; nothing here drops or truncates tables.
+//! resource, so runs sharing one PostgreSQL database do not collide; nothing
+//! here drops or truncates tables. A test that changes state every harness
+//! sees (global settings, the UserInfo audience) must not depend on its
+//! starting value.
 //!
 //! **Pepper note.** OAuth signing keys are encrypted under the pepper and are
 //! per-*deployment*, not per-test — so two test binaries sharing one
@@ -31,6 +41,9 @@ use surge_engine::oauth::{NewOauthClient, RegistrationSource};
 use surge_server::config::{OauthAsSettings, ServerConfig};
 use tower::ServiceExt;
 
+#[path = "../../../surge-engine/tests/support/test_db.rs"]
+pub mod test_db;
+
 /// Shared with `cross_version_canary.rs` — see the pepper note above.
 pub const TEST_PEPPER: &str = "surge-oauth-test-pepper";
 pub const ISSUER: &str = "https://as.oauth.test";
@@ -44,6 +57,10 @@ pub struct Harness {
     pub resource_uri: String,
     pub registration_id: uuid::Uuid,
     pub suffix: u32,
+    /// The database the engine runs on.
+    pub database_url: String,
+    /// The SQLite file this harness owns, removed when it drops.
+    pub temp_db: Option<test_db::TestDb>,
 }
 
 pub async fn harness() -> Harness {
@@ -60,10 +77,10 @@ pub async fn harness_mode(
     multi_account: bool,
     tune: impl FnOnce(OauthAsSettings) -> OauthAsSettings,
 ) -> Harness {
-    let database_url = std::env::var("DATABASE_URL")
-        .expect("DATABASE_URL must be set to run the OAuth authorization-server tests");
-
-    harness_at(database_url, multi_account, tune).await
+    let (database_url, temp_db) = test_db::shared();
+    let mut harness = harness_at(database_url, multi_account, tune).await;
+    harness.temp_db = temp_db;
+    harness
 }
 
 /// An explicit disposable database, for tests that add directories.
@@ -74,7 +91,7 @@ pub async fn harness_at(
 ) -> Harness {
     let embedded = Arc::new(
         EmbeddedProvider::new(EmbeddedConfig {
-            database_url: SecretString::from(database_url),
+            database_url: SecretString::from(database_url.clone()),
             pepper: SecretString::from(TEST_PEPPER.to_string()),
             session_ttl: Duration::from_secs(3600),
             bare_identifier_directory: None,
@@ -169,10 +186,18 @@ pub async fn harness_at(
         resource_uri,
         registration_id,
         suffix,
+        database_url,
+        temp_db: None,
     }
 }
 
 impl Harness {
+    /// A direct connection to the harness's database, for fixtures the API
+    /// cannot set up.
+    pub async fn db(&self) -> test_db::AsyncConn {
+        test_db::async_connect(&self.database_url).await
+    }
+
     /// Registers an identity and logs it in, returning the raw
     /// `surge_session` cookie value.
     pub async fn sign_in(&self) -> String {

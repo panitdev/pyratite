@@ -196,7 +196,7 @@ async fn redeem(h: &Harness, id: &str, code: &str, pkce: &Pkce) -> (StatusCode, 
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn metadata_advertises_cimd_support() {
     let h = harness().await;
     let resp = h.get("/.well-known/oauth-authorization-server", None).await;
@@ -207,7 +207,7 @@ async fn metadata_advertises_cimd_support() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn an_unlisted_open_client_gets_consent_with_its_publisher_hostname() {
     let docs = CimdDocs::new();
     let h = harness_cimd(&docs).await;
@@ -255,7 +255,7 @@ async fn an_unlisted_open_client_gets_consent_with_its_publisher_hostname() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn only_an_exactly_allowed_url_is_fetched() {
     let docs = CimdDocs::new();
     let h = harness_cimd(&docs).await;
@@ -283,7 +283,7 @@ async fn only_an_exactly_allowed_url_is_fetched() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn delegated_resources_require_an_exact_entry_too() {
     let docs = CimdDocs::new();
     let h = harness_cimd(&docs).await;
@@ -349,7 +349,7 @@ async fn delegated_resources_require_an_exact_entry_too() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn open_resources_share_the_outbound_fetch_budget() {
     let docs = CimdDocs::new();
     let h = harness_cimd(&docs).await;
@@ -411,7 +411,7 @@ async fn open_resources_share_the_outbound_fetch_budget() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn documents_that_do_not_validate_are_refused_and_leave_no_row() {
     let docs = CimdDocs::new();
     let h = harness_cimd(&docs).await;
@@ -474,7 +474,7 @@ async fn documents_that_do_not_validate_are_refused_and_leave_no_row() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn the_redirect_uri_must_be_one_the_document_declares_and_pkce_is_required() {
     let docs = CimdDocs::new();
     let h = harness_cimd(&docs).await;
@@ -512,7 +512,7 @@ async fn the_redirect_uri_must_be_one_the_document_declares_and_pkce_is_required
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_row_is_written_only_after_the_session_and_scope_checks_pass() {
     let docs = CimdDocs::new();
     let h = harness_cimd(&docs).await;
@@ -559,7 +559,7 @@ async fn a_row_is_written_only_after_the_session_and_scope_checks_pass() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn concurrent_requests_converge_on_one_row() {
     let docs = CimdDocs::new();
     let h = harness_cimd(&docs).await;
@@ -583,7 +583,7 @@ async fn concurrent_requests_converge_on_one_row() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn redemption_and_refresh_use_the_stored_binding_without_fetching() {
     let docs = CimdDocs::new();
     let h = harness_cimd(&docs).await;
@@ -633,7 +633,7 @@ async fn redemption_and_refresh_use_the_stored_binding_without_fetching() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_revoked_row_stays_a_tombstone() {
     let docs = CimdDocs::new();
     let h = harness_cimd(&docs).await;
@@ -713,7 +713,7 @@ async fn backdate(id: &str) {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn the_sweep_removes_stale_unused_rows_and_keeps_everything_referenced() {
     let docs = CimdDocs::new();
     let h = harness_cimd(&docs).await;
@@ -769,7 +769,7 @@ async fn the_sweep_removes_stale_unused_rows_and_keeps_everything_referenced() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn the_database_refuses_a_first_party_or_confidential_cimd_row() {
     let h = harness().await;
     let id = cimd_url(&h, "constraint");

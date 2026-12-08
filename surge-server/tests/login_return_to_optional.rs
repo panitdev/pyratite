@@ -12,6 +12,9 @@
 //!   DATABASE_URL=postgres://localhost/surge_canary_test \
 //!     cargo test -p surge-server --test login_return_to_optional -- --ignored
 
+#[path = "../../surge-engine/tests/support/test_db.rs"]
+mod test_db;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,17 +30,17 @@ use surge_server::config::ServerConfig;
 const AUTH_UI_ORIGIN: &str = "https://auth.canary.test";
 const RETURN_ORIGIN: &str = "https://app.canary.test";
 
-async fn test_app(multi_account: bool) -> (axum::Router, String) {
-    let (app, service, _) = test_app_with_engine(multi_account, true).await;
+async fn test_app(database_url: &str, multi_account: bool) -> (axum::Router, String) {
+    let (app, service, _) = test_app_with_engine(database_url, multi_account, true).await;
     (app, service)
 }
 
 async fn test_app_with_engine(
+    database_url: &str,
     multi_account: bool,
     inline: bool,
 ) -> (axum::Router, String, Arc<surge_engine::Engine>) {
-    let database_url =
-        std::env::var("DATABASE_URL").expect("DATABASE_URL must be set to run this test");
+    let database_url = database_url.to_owned();
 
     let embedded = Arc::new(
         EmbeddedProvider::new(EmbeddedConfig {
@@ -150,9 +153,10 @@ async fn register_identity(app: &axum::Router, token: &str, username: &str) -> S
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL against a disposable Postgres"]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn inline_login_without_return_to_succeeds_and_completes_with_null() {
-    let (app, token) = test_app(false).await;
+    let (url, _db) = test_db::shared();
+    let (app, token) = test_app(&url, false).await;
     let username = format!("noreturn-{}", rand_suffix());
     let password = register_identity(&app, &token, &username).await;
 
@@ -208,9 +212,10 @@ async fn inline_login_without_return_to_succeeds_and_completes_with_null() {
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL against a disposable Postgres"]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn non_inline_login_without_return_to_is_rejected() {
-    let (app, _token) = test_app(false).await;
+    let (url, _db) = test_db::shared();
+    let (app, _token) = test_app(&url, false).await;
 
     let resp = app
         .clone()
@@ -232,9 +237,10 @@ async fn non_inline_login_without_return_to_is_rejected() {
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL against a disposable Postgres"]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn browser_sign_in_add_and_reauthenticate_preserve_default() {
-    let (app, service) = test_app(true).await;
+    let (url, _db) = test_db::shared();
+    let (app, service) = test_app(&url, true).await;
     let mut cookie = String::new();
     let mut accounts = Vec::new();
     let work = format!("work-{}", rand_suffix());
@@ -312,10 +318,11 @@ async fn browser_sign_in_add_and_reauthenticate_preserve_default() {
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL against a disposable Postgres"]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn concurrent_legacy_add_adopts_original_session_once() {
-    let (old_app, service) = test_app(false).await;
-    let (app, _) = test_app(true).await;
+    let (url, _db) = test_db::shared();
+    let (old_app, service) = test_app(&url, false).await;
+    let (app, _) = test_app(&url, true).await;
     let work = format!("work-{}", rand_suffix());
     let personal = format!("personal-{}", rand_suffix());
     let password = register_identity(&old_app, &service, &work).await;
@@ -456,9 +463,10 @@ async fn concurrent_legacy_add_adopts_original_session_once() {
 }
 
 #[tokio::test]
-#[ignore = "requires DATABASE_URL against a disposable Postgres"]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn redirect_login_hands_membership_only_to_live_picker_origins() {
-    let (app, service, engine) = test_app_with_engine(true, false).await;
+    let (url, _db) = test_db::shared();
+    let (app, service, engine) = test_app_with_engine(&url, true, false).await;
     let different_port = url::form_urlencoded::Serializer::new(String::new())
         .append_pair(
             "return_to",

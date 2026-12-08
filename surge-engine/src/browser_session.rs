@@ -172,10 +172,11 @@ mod tests {
     use std::time::Duration;
 
     #[tokio::test]
-    #[ignore = "requires a disposable PostgreSQL DATABASE_URL"]
+    #[cfg_attr(feature = "postgres", ignore = "requires a PostgreSQL DATABASE_URL that can create databases")]
     async fn resolves_selected_and_default_members_independently() {
+        let db = crate::test_db::TestDb::new();
         let engine = Engine::new(EngineConfig {
-            database_url: std::env::var("DATABASE_URL").unwrap().into(),
+            database_url: db.url().into(),
             pepper: PepperConfig {
                 current_version: 1,
                 peppers: [(1, "test-pepper".to_owned().into())].into(),

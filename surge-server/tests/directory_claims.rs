@@ -39,7 +39,7 @@ fn assert_access(body: &Value, expected: &Value) {
 }
 
 #[tokio::test]
-#[ignore = "requires a disposable Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a disposable Postgres via DATABASE_URL")]
 async fn directory_and_address_claims_agree_on_every_surface() {
     let database = Database::new();
     let h = harness_at(database.url.clone(), false, |settings| settings).await;

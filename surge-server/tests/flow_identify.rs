@@ -194,7 +194,7 @@ impl Harness {
 }
 
 #[tokio::test]
-#[ignore = "requires PostgreSQL with CREATE DATABASE"]
+#[cfg_attr(feature = "postgres", ignore = "requires PostgreSQL with CREATE DATABASE")]
 async fn identify_conceals_account_and_domain_existence() {
     let h = Harness::new().await;
     for identifier in [
@@ -279,7 +279,7 @@ async fn identify_conceals_account_and_domain_existence() {
 }
 
 #[tokio::test]
-#[ignore = "requires PostgreSQL with CREATE DATABASE"]
+#[cfg_attr(feature = "postgres", ignore = "requires PostgreSQL with CREATE DATABASE")]
 async fn credentials_and_signup_use_only_the_immutable_binding() {
     let mut h = Harness::new().await;
     for step in ["password", "passphrase", "recover", "register"] {
@@ -483,7 +483,7 @@ async fn credentials_and_signup_use_only_the_immutable_binding() {
 }
 
 #[tokio::test]
-#[ignore = "requires Postgres with CREATE DATABASE via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires Postgres with CREATE DATABASE via DATABASE_URL")]
 async fn registration_metadata_tracks_directory_policy_without_restart() {
     let h = Harness::new().await;
     let flow = h.flow().await;
@@ -517,7 +517,7 @@ async fn registration_metadata_tracks_directory_policy_without_restart() {
 }
 
 #[tokio::test]
-#[ignore = "requires PostgreSQL with CREATE DATABASE"]
+#[cfg_attr(feature = "postgres", ignore = "requires PostgreSQL with CREATE DATABASE")]
 async fn get_flow_returns_the_stored_return_to() {
     let h = Harness::new().await;
     let hosted = h
@@ -551,7 +551,7 @@ async fn get_flow_returns_the_stored_return_to() {
 }
 
 #[tokio::test]
-#[ignore = "requires PostgreSQL with CREATE DATABASE"]
+#[cfg_attr(feature = "postgres", ignore = "requires PostgreSQL with CREATE DATABASE")]
 async fn bare_identify_displays_the_directory_primary_domain() {
     let h = Harness::new().await;
     // Known and unknown bare names get the same body apart from the name.
@@ -634,7 +634,7 @@ async fn get_registration(app: &Router) -> Value {
 }
 
 #[tokio::test]
-#[ignore = "requires PostgreSQL with CREATE DATABASE"]
+#[cfg_attr(feature = "postgres", ignore = "requires PostgreSQL with CREATE DATABASE")]
 async fn registration_reports_the_signup_directory_and_its_domain() {
     let h = Harness::new().await;
     // The open directory signs up into its verified primary domain.

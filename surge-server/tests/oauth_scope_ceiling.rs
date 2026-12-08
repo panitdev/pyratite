@@ -179,7 +179,7 @@ fn scope_set(v: &Value) -> Vec<String> {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn anonymous_registration_never_reveals_delegated_scopes_that_did_not_opt_in() {
     let h = dcr_harness().await;
     let hidden = format!("dlg:hidden-{}", h.suffix);
@@ -209,7 +209,7 @@ async fn anonymous_registration_never_reveals_delegated_scopes_that_did_not_opt_
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn registration_records_whether_a_scope_ceiling_was_requested() {
     let h = dcr_harness().await;
 
@@ -239,7 +239,7 @@ async fn registration_records_whether_a_scope_ceiling_was_requested() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn adding_write_never_widens_an_explicit_read_client_and_refresh_cannot_widen() {
     let h = dcr_harness().await;
     let session = h.sign_in().await;
@@ -303,7 +303,7 @@ async fn adding_write_never_widens_an_explicit_read_client_and_refresh_cannot_wi
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn an_omitted_ceiling_client_gets_scopes_the_resource_gains_later() {
     let h = dcr_harness().await;
     let session = h.sign_in().await;
@@ -327,7 +327,7 @@ async fn an_omitted_ceiling_client_gets_scopes_the_resource_gains_later() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_legacy_scope_list_is_an_explicit_ceiling() {
     // Clients created without stating provenance (every admin client, and
     // every row that predates the column) are explicit.
@@ -369,7 +369,7 @@ async fn a_legacy_scope_list_is_an_explicit_ceiling() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn disabling_opt_in_cuts_off_registered_dynamic_clients_end_to_end() {
     let h = dcr_harness().await;
     let session = h.sign_in().await;
@@ -410,7 +410,7 @@ async fn disabling_opt_in_cuts_off_registered_dynamic_clients_end_to_end() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn the_global_switch_closes_registration_and_its_advertisement() {
     let h = harness().await;
     let delegated = delegated_resource(&h, "switch", &["mcp:read"], true).await;
@@ -421,7 +421,7 @@ async fn the_global_switch_closes_registration_and_its_advertisement() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn the_global_switch_is_a_kill_switch_for_existing_dynamic_clients() {
     let h = dcr_harness().await;
     let session = h.sign_in().await;
@@ -478,7 +478,7 @@ async fn the_global_switch_is_a_kill_switch_for_existing_dynamic_clients() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn the_register_handler_checks_the_switch_itself() {
     // Mounted (the config is on), but the engine's switch is off: the
     // handler must refuse on its own, not rely on the route being absent.
@@ -490,7 +490,7 @@ async fn the_register_handler_checks_the_switch_itself() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn identity_only_or_blank_scope_requests_count_as_omitted() {
     let h = dcr_harness().await;
     for scope in ["openid offline_access", "   ", ""] {
@@ -516,7 +516,7 @@ async fn identity_only_or_blank_scope_requests_count_as_omitted() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn only_self_registered_clients_may_omit_a_ceiling() {
     let h = harness().await;
     // The engine refuses it for any other source...

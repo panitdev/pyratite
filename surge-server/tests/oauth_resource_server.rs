@@ -24,10 +24,16 @@ use surge_server::config::{OauthAsSettings, ServerConfig};
 use tower::ServiceExt;
 
 /// Stands the AS up on a real loopback port and returns (issuer, app, engine,
-/// resource_uri, suffix).
-async fn listening_as() -> (String, Arc<surge_engine::Engine>, axum::Router, String, u32) {
-    let database_url = std::env::var("DATABASE_URL")
-        .expect("DATABASE_URL must be set to run the OAuth authorization-server tests");
+/// resource_uri, suffix, the SQLite file to keep alive).
+async fn listening_as() -> (
+    String,
+    Arc<surge_engine::Engine>,
+    axum::Router,
+    String,
+    u32,
+    Option<test_db::TestDb>,
+) {
+    let (database_url, temp_db) = test_db::shared();
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -112,7 +118,7 @@ async fn listening_as() -> (String, Arc<surge_engine::Engine>, axum::Router, Str
         axum::serve(listener, served).await.unwrap();
     });
 
-    (issuer, engine, app, resource_uri, suffix)
+    (issuer, engine, app, resource_uri, suffix, temp_db)
 }
 
 /// Mints an access token through the full authorize + token round trip.
@@ -134,6 +140,8 @@ async fn mint_access_token(
             .unwrap()
             .registration_id,
         suffix,
+        database_url: String::new(),
+        temp_db: None,
     };
 
     let username = format!("oauth-user-{suffix}");
@@ -204,9 +212,9 @@ fn resource_app(server: &Arc<ResourceServer>) -> Router {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_resource_server_verifies_a_real_token_offline() {
-    let (issuer, engine, app, resource_uri, suffix) = listening_as().await;
+    let (issuer, engine, app, resource_uri, suffix, _db) = listening_as().await;
     let access = mint_access_token(&app, &engine, &resource_uri, suffix, "mcp:read").await;
 
     let server = ResourceServer::new(ResourceServerConfig {
@@ -278,9 +286,9 @@ async fn a_resource_server_verifies_a_real_token_offline() {
 /// validate at another. Without this, every resource server that trusts this
 /// issuer is a confused deputy for every other one.
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_token_for_another_audience_does_not_validate_here() {
-    let (issuer, engine, app, resource_uri, suffix) = listening_as().await;
+    let (issuer, engine, app, resource_uri, suffix, _db) = listening_as().await;
     let access = mint_access_token(&app, &engine, &resource_uri, suffix, "mcp:read").await;
 
     let other = ResourceServer::new(ResourceServerConfig {
@@ -313,9 +321,9 @@ async fn a_token_for_another_audience_does_not_validate_here() {
 }
 
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_token_without_the_required_scope_is_forbidden_not_unauthorized() {
-    let (issuer, engine, app, resource_uri, suffix) = listening_as().await;
+    let (issuer, engine, app, resource_uri, suffix, _db) = listening_as().await;
     // Minted with mcp:read only; the guarded route below wants mcp:write.
     let access = mint_access_token(&app, &engine, &resource_uri, suffix, "mcp:read").await;
 
@@ -362,9 +370,9 @@ async fn a_token_without_the_required_scope_is_forbidden_not_unauthorized() {
 /// declare `at+jwt` (an ID token, say), or that claims to have been issued in
 /// the future, is not a bearer credential -- even with the right audience.
 #[tokio::test]
-#[ignore = "requires a live Postgres via DATABASE_URL"]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_resource_server_refuses_a_jwt_that_is_not_a_current_access_token() {
-    let (issuer, engine, _app, resource_uri, _suffix) = listening_as().await;
+    let (issuer, engine, _app, resource_uri, _suffix, _db) = listening_as().await;
     let server = ResourceServer::new(ResourceServerConfig {
         issuer: issuer.clone(),
         resource_uri: resource_uri.clone(),

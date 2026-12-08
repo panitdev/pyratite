@@ -49,7 +49,7 @@ async fn request(app: &Router, token: &str, uri: &str, body: Option<Value>) -> (
 }
 
 #[tokio::test]
-#[ignore = "requires PostgreSQL with CREATE DATABASE"]
+#[cfg_attr(feature = "postgres", ignore = "requires PostgreSQL with CREATE DATABASE")]
 async fn service_identifiers_are_scoped_and_legacy_username_requests_fail() {
     let base = std::env::var("DATABASE_URL").unwrap();
     let mut admin = PgConnection::establish(&base).unwrap();
