@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
-const api = new URL(process.env.SURGE_URL).origin;
-const hosted = new URL(process.env.SURGE_AUTH_UI_ORIGIN).origin;
+const api = new URL(process.env.PYRATITE_URL).origin;
+const hosted = new URL(process.env.PYRATITE_AUTH_UI_ORIGIN).origin;
 const callback = new URL(process.env.OAUTH_REDIRECT_URI);
 assert.notEqual(callback.hostname, new URL(api).hostname, "Use an independent callback host");
 const clientId = process.env.OAUTH_CLIENT_ID;
@@ -13,7 +13,7 @@ const resource = process.env.OAUTH_RESOURCE;
 assert(clientId && resource);
 const password = randomBytes(24).toString("hex");
 const start = new URL("/v1/login", api);
-start.searchParams.set("return_to", hosted + "/services#surge_account");
+start.searchParams.set("return_to", hosted + "/services#pyratite_account");
 
 async function register(prefix) {
   const username = prefix + randomBytes(6).toString("hex");
@@ -46,7 +46,7 @@ try {
     const accountId = new URL(page.url()).pathname.split("/")[2];
     const identityId = await page.evaluate(async ({ api, accountId }) => {
       const response = await fetch(api + "/v1/whoami", {
-        credentials: "include", headers: { "X-Surge-Account": accountId },
+        credentials: "include", headers: { "X-Pyratite-Account": accountId },
       });
       return (await response.json()).identity.id;
     }, { api, accountId });

@@ -25,7 +25,7 @@ use crate::Engine;
 const TOTP_DIGITS: usize = 6;
 const TOTP_SKEW: u8 = 1;
 const TOTP_STEP_SECS: u64 = 30;
-const TOTP_ISSUER: &str = "Surge";
+const TOTP_ISSUER: &str = "Pyratite";
 
 const PASSPHRASE_WORDS: usize = 6;
 /// EFF large wordlist (7776 words, Diceware-compatible), one word per line.
@@ -164,7 +164,7 @@ impl Engine {
             })?;
 
         let secret = self.decrypt_secret(&row.secret_encrypted)?;
-        let totp = Self::totp_for(secret, String::from("surge"));
+        let totp = Self::totp_for(secret, String::from("pyratite"));
         let now = Utc::now();
         let step = Self::matching_step(&totp, code, now).ok_or(AuthError::InvalidCredentials)?;
 
@@ -215,7 +215,7 @@ impl Engine {
             })?;
 
         let secret = self.decrypt_secret(&row.secret_encrypted)?;
-        let totp = Self::totp_for(secret, String::from("surge"));
+        let totp = Self::totp_for(secret, String::from("pyratite"));
         let now = Utc::now();
         let step = Self::matching_step(&totp, code, now).ok_or(AuthError::InvalidCredentials)?;
 
@@ -520,7 +520,7 @@ mod tests {
         let secret = Secret::Encoded("JBSWY3DPEHPK3PXP".to_string())
             .to_bytes()
             .unwrap();
-        let totp = Engine::totp_for(secret, "surge".into());
+        let totp = Engine::totp_for(secret, "pyratite".into());
         let now = Utc::now();
         let step = Engine::current_step(now);
         let code = totp.generate(step * TOTP_STEP_SECS);

@@ -23,11 +23,11 @@ async fn main() -> anyhow::Result<()> {
     let database_url =
         std::env::var("DATABASE_URL").unwrap_or_else(|_| DEFAULT_DATABASE_URL.into());
     let pepper =
-        std::env::var("SURGE_PEPPER").unwrap_or_else(|_| "local-demo-pepper-change-me".into());
+        std::env::var("PYRATITE_PEPPER").unwrap_or_else(|_| "local-demo-pepper-change-me".into());
 
     // Bare names resolve only when a directory is named for them, as with
     // pyratite-server's setting of the same name.
-    let bare_identifier_directory = std::env::var("SURGE_BARE_IDENTIFIER_DIRECTORY")
+    let bare_identifier_directory = std::env::var("PYRATITE_BARE_IDENTIFIER_DIRECTORY")
         .ok()
         .filter(|value| !value.is_empty())
         .map(|value| value.parse::<uuid::Uuid>())

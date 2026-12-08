@@ -10,7 +10,7 @@ try {
     ["state=unknown&error=access_denied", false],
   ]) {
     const page = await browser.newPage();
-    await page.addInitScript(() => sessionStorage.setItem("surge-demo-oauth",
+    await page.addInitScript(() => sessionStorage.setItem("pyratite-demo-oauth",
       JSON.stringify({ state: "known", verifier: "test", accountId: "original" })));
     await page.route("**/oauth2/token", route => route.fulfill({ status: 400 }));
     await page.goto(origin + "/oauth/callback?" + query);
@@ -18,7 +18,7 @@ try {
     const link = page.getByRole("link", { name: "Return to account" });
     assert.equal(await link.count(), Number(matched));
     if (matched) assert.equal(await link.getAttribute("href"), "/u/original/");
-    assert.equal(await page.evaluate(() => !!sessionStorage.getItem("surge-demo-oauth")), !matched);
+    assert.equal(await page.evaluate(() => !!sessionStorage.getItem("pyratite-demo-oauth")), !matched);
     await page.close();
   }
 } finally {

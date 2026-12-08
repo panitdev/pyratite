@@ -57,7 +57,7 @@ async fn whoami(
     jar: CookieJar,
 ) -> impl IntoResponse {
     let token = jar
-        .get("surge_session")
+        .get("pyratite_session")
         .and_then(|c| SessionToken::from_raw(c.value()));
 
     match provider.verify_session(token).await {

@@ -538,7 +538,7 @@ pub(crate) async fn resolve_authorization_session(
     }
     let jar = CookieJar::from_headers(headers);
     let token = jar
-        .get("surge_session")
+        .get("pyratite_session")
         .and_then(|cookie| SessionToken::from_raw(cookie.value()))
         .ok_or(AuthError::InvalidToken)?;
     let session = state.provider.verify_browser_cookie(token.clone()).await?;

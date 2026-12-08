@@ -14,7 +14,7 @@ pub struct ServerConfig {
     pub session_ttl_hours: u64,
     /// Defaults to the seeded directory; an empty value disables bare names.
     pub bare_identifier_directory: Option<uuid::Uuid>,
-    /// Soft, server-wide factor-enrollment recommendation (`SURGE_FACTOR_POLICY`).
+    /// Soft, server-wide factor-enrollment recommendation (`PYRATITE_FACTOR_POLICY`).
     /// Never blocks login/registration; surfaced to the frontend so it can
     /// prompt for enrollment.
     pub factor_policy: FactorPolicy,
@@ -31,7 +31,7 @@ pub struct ServerConfig {
     pub allow_served_inline: bool,
     pub multi_account: bool,
     /// Opt-in native OAuth 2.1 / OIDC authorization server
-    /// (internal/oauth-as.md). Enabled by setting `SURGE_OAUTH_ISSUER`.
+    /// (internal/oauth-as.md). Enabled by setting `PYRATITE_OAUTH_ISSUER`.
     pub oauth_as: Option<OauthAsSettings>,
 }
 
@@ -70,18 +70,18 @@ impl ServerConfig {
     pub fn from_env() -> anyhow::Result<Self> {
         let database_url = SecretString::from(database_url(std::env::var("DATABASE_URL").ok())?);
         let pepper = SecretString::from(
-            std::env::var("SURGE_PEPPER").unwrap_or_else(|_| "dev-pepper-change-me".to_string()),
+            std::env::var("PYRATITE_PEPPER").unwrap_or_else(|_| "dev-pepper-change-me".to_string()),
         );
-        let bind_addr = std::env::var("SURGE_BIND").unwrap_or_else(|_| "0.0.0.0:3000".to_string());
+        let bind_addr = std::env::var("PYRATITE_BIND").unwrap_or_else(|_| "0.0.0.0:3000".to_string());
         let cookie_domain =
-            std::env::var("SURGE_COOKIE_DOMAIN").unwrap_or_else(|_| ".panit.dev".to_string());
-        let auth_ui_origin = std::env::var("SURGE_AUTH_UI_ORIGIN")
+            std::env::var("PYRATITE_COOKIE_DOMAIN").unwrap_or_else(|_| ".panit.dev".to_string());
+        let auth_ui_origin = std::env::var("PYRATITE_AUTH_UI_ORIGIN")
             .unwrap_or_else(|_| "https://auth.panit.dev".to_string());
-        let session_ttl_hours: u64 = std::env::var("SURGE_SESSION_TTL_HOURS")
+        let session_ttl_hours: u64 = std::env::var("PYRATITE_SESSION_TTL_HOURS")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(72);
-        let factor_policy = match std::env::var("SURGE_FACTOR_POLICY")
+        let factor_policy = match std::env::var("PYRATITE_FACTOR_POLICY")
             .unwrap_or_else(|_| "none".to_string())
             .as_str()
         {
@@ -90,7 +90,7 @@ impl ServerConfig {
             "both" => FactorPolicy::Both,
             _ => FactorPolicy::None,
         };
-        let session_cors_origins = std::env::var("SURGE_SESSION_CORS_ORIGINS")
+        let session_cors_origins = std::env::var("PYRATITE_SESSION_CORS_ORIGINS")
             .ok()
             .map(|v| {
                 v.split(',')
@@ -99,33 +99,33 @@ impl ServerConfig {
                     .collect()
             })
             .unwrap_or_default();
-        let allow_served_inline = std::env::var("SURGE_ALLOW_SERVED_INLINE")
+        let allow_served_inline = std::env::var("PYRATITE_ALLOW_SERVED_INLINE")
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
 
-        let oauth_as = match std::env::var("SURGE_OAUTH_ISSUER").ok() {
+        let oauth_as = match std::env::var("PYRATITE_OAUTH_ISSUER").ok() {
             Some(issuer) => {
                 let issuer = validate_issuer(&issuer, &bind_addr)?;
                 Some(OauthAsSettings {
                     issuer,
                     access_ttl: Duration::from_secs(env_u64(
-                        "SURGE_OAUTH_ACCESS_TTL_SECS",
+                        "PYRATITE_OAUTH_ACCESS_TTL_SECS",
                         DEFAULT_ACCESS_TTL_SECS,
                     )),
                     refresh_ttl: Duration::from_secs(
-                        env_u64("SURGE_OAUTH_REFRESH_TTL_DAYS", 30) * 86_400,
+                        env_u64("PYRATITE_OAUTH_REFRESH_TTL_DAYS", 30) * 86_400,
                     ),
                     key_rotation: Duration::from_secs(
-                        env_u64("SURGE_OAUTH_KEY_ROTATION_DAYS", 90) * 86_400,
+                        env_u64("PYRATITE_OAUTH_KEY_ROTATION_DAYS", 90) * 86_400,
                     ),
                     allow_dynamic_registration: env_flag(
-                        "SURGE_OAUTH_ALLOW_DYNAMIC_REGISTRATION",
+                        "PYRATITE_OAUTH_ALLOW_DYNAMIC_REGISTRATION",
                         false,
                     ),
-                    require_resource: env_flag("SURGE_OAUTH_REQUIRE_RESOURCE", true),
-                    default_resource: std::env::var("SURGE_OAUTH_DEFAULT_RESOURCE").ok(),
-                    dcr_ttl: Duration::from_secs(env_u64("SURGE_OAUTH_DCR_TTL_DAYS", 30) * 86_400),
-                    enable_oidc: env_flag("SURGE_OAUTH_ENABLE_OIDC", true),
+                    require_resource: env_flag("PYRATITE_OAUTH_REQUIRE_RESOURCE", true),
+                    default_resource: std::env::var("PYRATITE_OAUTH_DEFAULT_RESOURCE").ok(),
+                    dcr_ttl: Duration::from_secs(env_u64("PYRATITE_OAUTH_DCR_TTL_DAYS", 30) * 86_400),
+                    enable_oidc: env_flag("PYRATITE_OAUTH_ENABLE_OIDC", true),
                     cimd_fetcher: None,
                 })
             }
@@ -138,17 +138,17 @@ impl ServerConfig {
             bind_addr,
             cookie_domain,
             auth_ui_origin,
-            browser_public_origin: std::env::var("SURGE_BROWSER_PUBLIC_ORIGIN").ok(),
+            browser_public_origin: std::env::var("PYRATITE_BROWSER_PUBLIC_ORIGIN").ok(),
             session_ttl_hours,
             bare_identifier_directory: parse_bare_identifier_directory(
-                std::env::var("SURGE_BARE_IDENTIFIER_DIRECTORY")
+                std::env::var("PYRATITE_BARE_IDENTIFIER_DIRECTORY")
                     .ok()
                     .as_deref(),
             )?,
             factor_policy,
             session_cors_origins,
             allow_served_inline,
-            multi_account: std::env::var("SURGE_MULTI_ACCOUNT")
+            multi_account: std::env::var("PYRATITE_MULTI_ACCOUNT")
                 .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true")),
             oauth_as,
         })
@@ -225,7 +225,7 @@ fn is_loopback(bind_addr: &str) -> bool {
     )
 }
 
-/// Validate `SURGE_OAUTH_ISSUER` and return its canonical (slash-less) form.
+/// Validate `PYRATITE_OAUTH_ISSUER` and return its canonical (slash-less) form.
 ///
 /// The issuer must be a bare origin. RFC 8414 §3.1 puts a path-ful issuer's
 /// metadata at `/.well-known/oauth-authorization-server/<path>` and its
@@ -235,23 +235,23 @@ fn is_loopback(bind_addr: &str) -> bool {
 /// rather than half-supported. RFC 8414 §2 forbids a query or fragment.
 fn validate_issuer(issuer: &str, bind_addr: &str) -> anyhow::Result<String> {
     let parsed = url::Url::parse(issuer)
-        .map_err(|e| anyhow::anyhow!("SURGE_OAUTH_ISSUER is not a valid URL: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("PYRATITE_OAUTH_ISSUER is not a valid URL: {e}"))?;
     if parsed.scheme() != "https" && !is_loopback(bind_addr) {
         anyhow::bail!(
-            "SURGE_OAUTH_ISSUER ({issuer}) is not https and this server is not bound \
+            "PYRATITE_OAUTH_ISSUER ({issuer}) is not https and this server is not bound \
              to loopback; an issuer reachable over plaintext makes every token it \
              signs interceptable in transit"
         );
     }
     if parsed.path() != "/" || parsed.query().is_some() || parsed.fragment().is_some() {
         anyhow::bail!(
-            "SURGE_OAUTH_ISSUER ({issuer}) must be a bare origin such as \
+            "PYRATITE_OAUTH_ISSUER ({issuer}) must be a bare origin such as \
              https://auth.example.com, with no path, query or fragment; the OAuth \
              endpoints and metadata are served at the origin root"
         );
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
-        anyhow::bail!("SURGE_OAUTH_ISSUER ({issuer}) must not contain credentials");
+        anyhow::bail!("PYRATITE_OAUTH_ISSUER ({issuer}) must not contain credentials");
     }
     Ok(issuer.trim_end_matches('/').to_string())
 }
@@ -316,7 +316,7 @@ fn parse_bare_identifier_directory(value: Option<&str>) -> anyhow::Result<Option
         Some("") => Ok(None),
         Some(value) => value.parse().map(Some).map_err(|e| {
             anyhow::anyhow!(
-                "SURGE_BARE_IDENTIFIER_DIRECTORY must be a directory UUID or empty: {e}"
+                "PYRATITE_BARE_IDENTIFIER_DIRECTORY must be a directory UUID or empty: {e}"
             )
         }),
     }

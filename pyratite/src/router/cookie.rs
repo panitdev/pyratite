@@ -1,7 +1,7 @@
 use axum_extra::extract::cookie::{Cookie, SameSite};
 
 pub(crate) fn session_cookie(token: &str, domain: &str, max_age_secs: i64) -> Cookie<'static> {
-    Cookie::build(("surge_session", token.to_string()))
+    Cookie::build(("pyratite_session", token.to_string()))
         .domain(domain.to_string())
         .path("/")
         .max_age(time::Duration::seconds(max_age_secs))
@@ -12,7 +12,7 @@ pub(crate) fn session_cookie(token: &str, domain: &str, max_age_secs: i64) -> Co
 }
 
 pub(crate) fn removal_cookie(domain: &str) -> Cookie<'static> {
-    Cookie::build(("surge_session", ""))
+    Cookie::build(("pyratite_session", ""))
         .domain(domain.to_string())
         .path("/")
         .max_age(time::Duration::ZERO)

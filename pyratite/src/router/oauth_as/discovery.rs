@@ -66,7 +66,7 @@ pub(crate) async fn metadata(State(state): State<Arc<AsState>>) -> Response {
         // document it publishes; whether a resource admits it is that
         // resource's allowlist.
         "client_id_metadata_document_supported": true,
-        "service_documentation": "https://github.com/panit/surge",
+        "service_documentation": "https://github.com/panitdev/pyratite",
     });
 
     if state.config.enable_oidc {

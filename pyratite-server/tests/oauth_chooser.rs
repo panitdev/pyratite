@@ -16,7 +16,7 @@ async fn send(h: &Harness, path: &str, cookie: &str, body: Option<Value>, csrf: 
         .header("cookie", cookie)
         .header("origin", AUTH_UI_ORIGIN);
     if csrf {
-        req = req.header("x-surge-csrf", "1");
+        req = req.header("x-pyratite-csrf", "1");
     }
     let body = match body {
         Some(body) => {
@@ -40,7 +40,7 @@ fn browser_cookie(response: &Response) -> String {
         .get_all("set-cookie")
         .iter()
         .map(|h| h.to_str().unwrap().split(';').next().unwrap())
-        .find(|s| s.starts_with("surge_browser="))
+        .find(|s| s.starts_with("pyratite_browser="))
         .unwrap()
         .to_owned()
 }
@@ -154,7 +154,7 @@ async fn picker_and_normal_hosted_login_resume_once_with_exact_account() {
         StatusCode::UNAUTHORIZED
     );
     let other = h.engine.create_chooser_browser().await.unwrap();
-    let foreign = format!("surge_browser={}", other.token.expose_secret());
+    let foreign = format!("pyratite_browser={}", other.token.expose_secret());
     assert_eq!(
         send(&h, &path, &foreign, another.clone(), true)
             .await
@@ -186,7 +186,7 @@ async fn picker_and_normal_hosted_login_resume_once_with_exact_account() {
     .await;
     // Removing the default leaves one live member and requires an interactive choice.
     let token =
-        BrowserSessionToken::from_raw(cookie.strip_prefix("surge_browser=").unwrap()).unwrap();
+        BrowserSessionToken::from_raw(cookie.strip_prefix("pyratite_browser=").unwrap()).unwrap();
     h.engine
         .remove_browser_account(
             &token,
@@ -231,7 +231,7 @@ async fn legacy_picker_preserves_legacy_cookie_and_adopts_only_on_successful_add
         .mint_session(identity.id, pyratite_engine::AuthMethod::Password)
         .await
         .unwrap();
-    let cookie = format!("surge_session={}", legacy.token.expose_secret());
+    let cookie = format!("pyratite_session={}", legacy.token.expose_secret());
     let client = h.client(true).await;
     let uri = format!(
         "{}&prompt=select_account",

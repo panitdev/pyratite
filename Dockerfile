@@ -48,7 +48,7 @@ COPY --from=builder-sqlite /usr/local/bin/surge-server /usr/local/bin/surge-serv
 USER surge
 
 # The database file and its -wal and -shm companions live together in /data.
-ENV SURGE_BIND=0.0.0.0:3000 \
+ENV PYRATITE_BIND=0.0.0.0:3000 \
     DATABASE_URL=sqlite:///data/surge.db
 
 VOLUME ["/data"]
@@ -71,7 +71,7 @@ COPY --from=builder /usr/local/bin/surge-server /usr/local/bin/surge-server
 
 USER surge
 
-ENV SURGE_BIND=0.0.0.0:3000
+ENV PYRATITE_BIND=0.0.0.0:3000
 
 EXPOSE 3000
 

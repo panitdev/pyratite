@@ -13,7 +13,7 @@ export type RegistrationMode = "open" | "invite" | "closed";
  */
 export type AuthenticatedVia = "password";
 
-/** Server-wide soft factor-enrollment policy (`SURGE_FACTOR_POLICY`). */
+/** Server-wide soft factor-enrollment policy (`PYRATITE_FACTOR_POLICY`). */
 export type FactorPolicyName = "none" | "totp" | "passphrase" | "both";
 
 /**

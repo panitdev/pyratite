@@ -279,7 +279,7 @@ async fn list_grants_apply_directly_and_through_proxy() {
                     .header(header::ORIGIN, &granted)
                     .header(
                         header::COOKIE,
-                        format!("surge_browser={}", browser.token.expose_secret()),
+                        format!("pyratite_browser={}", browser.token.expose_secret()),
                     )
                     .body(Body::empty())
                     .unwrap(),

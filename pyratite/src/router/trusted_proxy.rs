@@ -7,8 +7,8 @@
 //! 10/15min per IP — a handful of failed logins would lock everyone out).
 //!
 //! The proxy therefore states the end user's address in
-//! `X-Surge-Client-Ip`, and proves it may do so with a service token in
-//! `X-Surge-Service-Token` carrying the `browser_proxy` grant. A claim
+//! `X-Pyratite-Client-Ip`, and proves it may do so with a service token in
+//! `X-Pyratite-Service-Token` carrying the `browser_proxy` grant. A claim
 //! without a valid token is rejected outright rather than ignored, so a
 //! browser cannot spoof its way out of a rate-limit bucket.
 
@@ -27,9 +27,9 @@ use pyratite_engine::Engine;
 use tracing::warn;
 
 /// States the end user's IP address on a proxied browser request.
-pub(crate) const CLIENT_IP_HEADER: &str = "x-surge-client-ip";
+pub(crate) const CLIENT_IP_HEADER: &str = "x-pyratite-client-ip";
 /// Proves the sender may make that statement.
-pub(crate) const SERVICE_TOKEN_HEADER: &str = "x-surge-service-token";
+pub(crate) const SERVICE_TOKEN_HEADER: &str = "x-pyratite-service-token";
 
 /// Grant a service token needs to front the browser perimeter.
 pub(crate) const BROWSER_PROXY_GRANT: &str = "browser_proxy";

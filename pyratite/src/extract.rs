@@ -54,8 +54,8 @@ where
     }
 }
 
-pub(crate) const ACCOUNT_HEADER: &str = "x-surge-account";
-pub(crate) const BROWSER_COOKIE: &str = "surge_browser";
+pub(crate) const ACCOUNT_HEADER: &str = "x-pyratite-account";
+pub(crate) const BROWSER_COOKIE: &str = "pyratite_browser";
 
 #[derive(Clone)]
 pub(crate) struct ResolvedSession {
@@ -145,7 +145,7 @@ pub(crate) async fn resolve_request(
         return Err(AuthError::InvalidToken);
     }
 
-    let (session, cookie_authenticated) = if let Some(cookie) = jar.get("surge_session") {
+    let (session, cookie_authenticated) = if let Some(cookie) = jar.get("pyratite_session") {
         match SessionToken::from_raw(cookie.value()) {
             Some(token) => (provider.verify_browser_cookie(token).await?, true),
             None if allow_bearer => (provider.verify_session(None).await?, false),
@@ -169,7 +169,7 @@ pub(crate) async fn resolve_request(
 }
 
 /// Cheap anti-CSRF gate for cookie-authenticated, state-changing endpoints:
-/// requires `X-Surge-CSRF: 1`. A cross-origin form post or plain `<img>`/
+/// requires `X-Pyratite-CSRF: 1`. A cross-origin form post or plain `<img>`/
 /// navigation can't set a custom header, so this alone blocks classic CSRF
 /// without needing a token round-trip. Combine with CORS, not instead of it.
 pub async fn require_header_csrf(
@@ -178,13 +178,13 @@ pub async fn require_header_csrf(
 ) -> Result<Response, AuthRejection> {
     let ok = req
         .headers()
-        .get("x-surge-csrf")
+        .get("x-pyratite-csrf")
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v == "1");
 
     if !ok {
         return Err(AuthRejection::Unauthorized(
-            "missing X-Surge-CSRF header".into(),
+            "missing X-Pyratite-CSRF header".into(),
         ));
     }
     Ok(next.run(req).await)
@@ -199,7 +199,7 @@ mod tests {
         let provider = TestProvider::new(TestConfig::default()).unwrap();
         let mut headers = http::HeaderMap::new();
         let legacy = SessionToken::generate();
-        let cookie = format!("surge_session={}", legacy.expose_secret());
+        let cookie = format!("pyratite_session={}", legacy.expose_secret());
         headers.insert(http::header::COOKIE, cookie.parse().unwrap());
         assert!(resolve_request(&provider, &headers, false).await.is_ok());
         for browser in ["invalid", "", "%ff"] {
@@ -227,11 +227,11 @@ mod tests {
     #[tokio::test]
     async fn malformed_browser_fields_override_legacy_credentials() {
         let provider = TestProvider::new(TestConfig::default()).unwrap();
-        for bad in [b"surge_browser".as_slice(), b"surge_browser=\xff"] {
+        for bad in [b"pyratite_browser".as_slice(), b"pyratite_browser=\xff"] {
             let mut headers = http::HeaderMap::new();
             headers.append(
                 http::header::COOKIE,
-                format!("surge_session={}", SessionToken::generate().expose_secret())
+                format!("pyratite_session={}", SessionToken::generate().expose_secret())
                     .parse()
                     .unwrap(),
             );
@@ -247,7 +247,7 @@ mod tests {
         let mut headers = http::HeaderMap::new();
         headers.insert(
             http::header::COOKIE,
-            "surge_session=malformed".parse().unwrap(),
+            "pyratite_session=malformed".parse().unwrap(),
         );
         assert!(resolve_request(&provider, &headers, true).await.is_ok());
         assert!(resolve_request(&provider, &headers, false).await.is_err());
@@ -280,7 +280,7 @@ mod tests {
         let (mut parts, _) = http::Request::builder()
             .header(
                 http::header::COOKIE,
-                format!("surge_session={}", token.expose_secret()),
+                format!("pyratite_session={}", token.expose_secret()),
             )
             .body(())
             .unwrap()

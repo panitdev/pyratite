@@ -12,7 +12,7 @@ use crate::config::ServerConfig;
 
 #[derive(Args)]
 pub struct ServeArgs {
-    #[arg(long, env = "SURGE_BIND")]
+    #[arg(long, env = "PYRATITE_BIND")]
     bind: Option<String>,
 }
 

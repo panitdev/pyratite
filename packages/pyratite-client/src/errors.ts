@@ -54,7 +54,7 @@ export class PyratiteError extends Error {
 
 /**
  * Builds a PyratiteError from a non-2xx response, tolerating non-JSON bodies
- * (e.g. the plain-text 401 from a missing `X-Surge-CSRF` header).
+ * (e.g. the plain-text 401 from a missing `X-Pyratite-CSRF` header).
  */
 export async function errorFromResponse(response: Response): Promise<PyratiteError> {
   let body: unknown;

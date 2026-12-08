@@ -30,9 +30,9 @@ async fn call(
         .header("origin", AUTH_UI_ORIGIN)
         .header("accept", "application/json")
         .header("cookie", cookie)
-        .header("x-surge-csrf", "1");
+        .header("x-pyratite-csrf", "1");
     if let Some(pin) = pin {
-        req = req.header("x-surge-account", pin);
+        req = req.header("x-pyratite-account", pin);
     }
     let body = match body {
         Some(value) => {
@@ -91,7 +91,7 @@ async fn proxy(h: &Harness) -> (Router, tokio::task::JoinHandle<()>) {
 
 async fn rollout(remote: bool) {
     let old = harness_mode(false, |s| s).await;
-    let legacy = format!("surge_session={}", old.sign_in().await);
+    let legacy = format!("pyratite_session={}", old.sign_in().await);
     let old_work =
         body_json(call(&old.app, Method::GET, "/v1/whoami", &legacy, None, None).await).await;
     assert_eq!(
@@ -167,11 +167,11 @@ async fn rollout(remote: bool) {
     assert!(
         cookies
             .iter()
-            .any(|c| c.starts_with("surge_session=") && c.contains("Max-Age=0"))
+            .any(|c| c.starts_with("pyratite_session=") && c.contains("Max-Age=0"))
     );
     let cookie = cookies
         .iter()
-        .find(|c| c.starts_with("surge_browser="))
+        .find(|c| c.starts_with("pyratite_browser="))
         .unwrap()
         .split(';')
         .next()
@@ -191,7 +191,7 @@ async fn rollout(remote: bool) {
         .mint_session(old.identity_id().await, pyratite::AuthMethod::Password)
         .await
         .unwrap();
-    let separate = format!("surge_session={}", separate.token.expose_secret());
+    let separate = format!("pyratite_session={}", separate.token.expose_secret());
     for credential in [separate.as_str(), separate.as_str(), ""] {
         assert_eq!(
             call(&app, Method::POST, "/v1/logout", credential, None, None)
@@ -201,7 +201,7 @@ async fn rollout(remote: bool) {
         );
     }
     let default = call(&app, Method::GET, "/v1/whoami", &cookie, None, None).await;
-    let work = default.headers()["x-surge-account"]
+    let work = default.headers()["x-pyratite-account"]
         .to_str()
         .unwrap()
         .to_owned();

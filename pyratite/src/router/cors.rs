@@ -1,7 +1,7 @@
 use http::header::HeaderName;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
-static CSRF_HEADER: HeaderName = HeaderName::from_static("x-surge-csrf");
+static CSRF_HEADER: HeaderName = HeaderName::from_static("x-pyratite-csrf");
 
 fn base() -> CorsLayer {
     CorsLayer::new()

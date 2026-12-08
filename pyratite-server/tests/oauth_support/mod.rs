@@ -45,7 +45,7 @@ use tower::ServiceExt;
 pub mod test_db;
 
 /// Shared with `cross_version_canary.rs` — see the pepper note above.
-pub const TEST_PEPPER: &str = "surge-oauth-test-pepper";
+pub const TEST_PEPPER: &str = "pyratite-oauth-test-pepper";
 pub const ISSUER: &str = "https://as.oauth.test";
 pub const AUTH_UI_ORIGIN: &str = "https://auth.oauth.test";
 pub const CLIENT_REDIRECT: &str = "https://client.oauth.test/callback";
@@ -199,7 +199,7 @@ impl Harness {
     }
 
     /// Registers an identity and logs it in, returning the raw
-    /// `surge_session` cookie value.
+    /// `pyratite_session` cookie value.
     pub async fn sign_in(&self) -> String {
         let username = format!("oauth-user-{}", self.suffix);
         let password = "correct horse battery staple";
@@ -293,7 +293,7 @@ impl Harness {
             .split(';')
             .next()
             .unwrap()
-            .trim_start_matches("surge_session=")
+            .trim_start_matches("pyratite_session=")
             .to_string()
     }
 
@@ -347,7 +347,7 @@ impl Harness {
     pub async fn get(&self, uri: &str, session: Option<&str>) -> axum::response::Response {
         let mut builder = Request::builder().method("GET").uri(uri);
         if let Some(session) = session {
-            builder = builder.header("cookie", format!("surge_session={session}"));
+            builder = builder.header("cookie", format!("pyratite_session={session}"));
         }
         self.app
             .clone()
@@ -413,8 +413,8 @@ impl Harness {
                 Request::builder()
                     .method("DELETE")
                     .uri(uri)
-                    .header("cookie", format!("surge_session={session}"))
-                    .header("x-surge-csrf", "1")
+                    .header("cookie", format!("pyratite_session={session}"))
+                    .header("x-pyratite-csrf", "1")
                     .header("origin", AUTH_UI_ORIGIN)
                     .body(Body::empty())
                     .unwrap(),
@@ -467,7 +467,7 @@ impl Harness {
             .header("content-type", "application/json")
             .header("origin", AUTH_UI_ORIGIN);
         if let Some(session) = session {
-            builder = builder.header("cookie", format!("surge_session={session}"));
+            builder = builder.header("cookie", format!("pyratite_session={session}"));
         }
         self.app
             .clone()

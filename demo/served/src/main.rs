@@ -14,9 +14,9 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let bind = std::env::var("DEMO_BIND").unwrap_or_else(|_| "127.0.0.1:3200".into());
-    let base_url = std::env::var("SURGE_URL").unwrap_or_else(|_| "http://127.0.0.1:3000".into());
-    let service_token = std::env::var("SURGE_SERVICE_TOKEN")
-        .map_err(|_| anyhow::anyhow!("SURGE_SERVICE_TOKEN is required"))?;
+    let base_url = std::env::var("PYRATITE_URL").unwrap_or_else(|_| "http://127.0.0.1:3000".into());
+    let service_token = std::env::var("PYRATITE_SERVICE_TOKEN")
+        .map_err(|_| anyhow::anyhow!("PYRATITE_SERVICE_TOKEN is required"))?;
 
     let auth = pyratite::remote(RemoteConfig {
         base_url: Url::parse(&base_url)?,

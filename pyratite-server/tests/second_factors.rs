@@ -96,7 +96,7 @@ async fn body_json(resp: Response<Body>) -> Value {
     serde_json::from_slice(&bytes).unwrap_or(Value::Null)
 }
 
-/// Extract the `surge_session=...` pair from a response's Set-Cookie headers.
+/// Extract the `pyratite_session=...` pair from a response's Set-Cookie headers.
 fn session_cookie(resp: &Response<Body>) -> Option<String> {
     resp.headers()
         .get_all("set-cookie")
@@ -104,7 +104,7 @@ fn session_cookie(resp: &Response<Body>) -> Option<String> {
         .filter_map(|v| v.to_str().ok())
         .find_map(|c| {
             let pair = c.split(';').next()?;
-            if pair.starts_with("surge_session=") && !pair.ends_with('=') {
+            if pair.starts_with("pyratite_session=") && !pair.ends_with('=') {
                 Some(pair.to_string())
             } else {
                 None
@@ -201,7 +201,7 @@ async fn post_authed(app: &axum::Router, uri: &str, cookie: &str, body: Value) -
                 .header("content-type", "application/json")
                 .header("origin", AUTH_UI_ORIGIN)
                 .header("cookie", cookie)
-                .header("x-surge-csrf", "1")
+                .header("x-pyratite-csrf", "1")
                 .body(Body::from(body.to_string()))
                 .unwrap(),
         )

@@ -205,7 +205,7 @@ impl HttpDocumentFetcher {
             .timeout(TOTAL_TIMEOUT)
             // Every fetch resolves and validates afresh.
             .pool_max_idle_per_host(0)
-            .user_agent("surge-cimd/1")
+            .user_agent("pyratite-cimd/1")
             .build()?;
         Ok(Self { client, policy })
     }

@@ -14,7 +14,7 @@ pub struct EmbeddedConfig {
     pub pepper: SecretString,
     pub session_ttl: Duration,
     /// The directory a bare identifier (no `@domain`) resolves in, like
-    /// pyratite-server's `SURGE_BARE_IDENTIFIER_DIRECTORY`. `None` disables bare
+    /// pyratite-server's `PYRATITE_BARE_IDENTIFIER_DIRECTORY`. `None` disables bare
     /// identifiers: only `local@domain` on a verified domain resolves.
     pub bare_identifier_directory: Option<uuid::Uuid>,
 }

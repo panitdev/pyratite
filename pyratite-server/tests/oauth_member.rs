@@ -83,7 +83,7 @@ async fn request(
 ) -> Response {
     let mut req = Request::builder()
         .uri(uri)
-        .header("cookie", format!("surge_browser={}", token.expose_secret()));
+        .header("cookie", format!("pyratite_browser={}", token.expose_secret()));
     let body = match decision {
         Some(json) => {
             req = req

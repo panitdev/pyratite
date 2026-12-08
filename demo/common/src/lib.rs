@@ -12,7 +12,7 @@ use serde::Deserialize;
 use pyratite::{AuthError, AuthProvider, Password, RegisterRequest, Session, SessionToken};
 use tracing::warn;
 
-const COOKIE_NAME: &str = "surge_session";
+const COOKIE_NAME: &str = "pyratite_session";
 
 #[derive(Clone)]
 pub struct AppState {

@@ -36,7 +36,7 @@
 /// so it stays a pure function of its arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EligibilityPolicy {
-    /// The global DCR switch (`SURGE_OAUTH_ALLOW_DYNAMIC_REGISTRATION`). It is
+    /// The global DCR switch (`PYRATITE_OAUTH_ALLOW_DYNAMIC_REGISTRATION`). It is
     /// a kill switch: when `false`, a dynamically registered client may use
     /// nothing, so its grants end at their next refresh.
     pub dynamic_clients_enabled: bool,

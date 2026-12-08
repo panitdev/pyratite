@@ -30,7 +30,7 @@ use crate::*;
 
 fn legacy_cookie(headers: &HeaderMap) -> Option<SessionToken> {
     CookieJar::from_headers(headers)
-        .get("surge_session")
+        .get("pyratite_session")
         .and_then(|cookie| SessionToken::from_raw(cookie.value()))
 }
 
@@ -687,7 +687,7 @@ async fn finish_login(
         let callback = body["return_to"]
             .as_str()
             .and_then(|value| url::Url::parse(value).ok())
-            .filter(|url| url.fragment() == Some("surge_account"));
+            .filter(|url| url.fragment() == Some("pyratite_account"));
         if let Some(mut url) = callback {
             // Check after credential verification and membership attachment.
             // A registry error withholds the selector while still delivering
@@ -700,7 +700,7 @@ async fn finish_login(
                     false
                 });
             if allowed {
-                url.set_fragment(Some(&format!("surge_account={account}")));
+                url.set_fragment(Some(&format!("pyratite_account={account}")));
                 body["return_to"] = json!(url.as_str());
                 body["account_id"] = json!(account);
             }
@@ -1234,7 +1234,7 @@ async fn authorize_account_list(
     );
     headers.insert(
         ACCESS_CONTROL_ALLOW_HEADERS,
-        HeaderValue::from_static("content-type, x-surge-csrf"),
+        HeaderValue::from_static("content-type, x-pyratite-csrf"),
     );
     headers.append(
         VARY,

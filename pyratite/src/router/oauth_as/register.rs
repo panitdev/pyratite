@@ -14,7 +14,7 @@
 //! - redirect URIs `https`, or `http` on loopback for native clients;
 //! - an optional `resources` list binds the client to registered audiences,
 //!   each checked against the shared eligibility rule;
-//! - unused registrations swept after `SURGE_OAUTH_DCR_TTL_DAYS`.
+//! - unused registrations swept after `PYRATITE_OAUTH_DCR_TTL_DAYS`.
 //!
 //! There is no registration access token and no RFC 7592 configuration
 //! endpoint: a dynamic client that wants different metadata registers again.

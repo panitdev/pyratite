@@ -7,7 +7,7 @@ use pyratite::EmbeddedProvider;
 use pyratite_server::{cli, config};
 
 #[derive(Parser)]
-#[command(name = "pyratite-server", about = "Surge authentication server")]
+#[command(name = "pyratite-server", about = "Pyratite authentication server")]
 enum Cli {
     Serve(cli::ServeArgs),
     #[command(subcommand)]

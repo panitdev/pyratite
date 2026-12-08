@@ -106,7 +106,7 @@ describe("OAuth consent", () => {
     expect(request.init?.credentials).toBe("include");
     const headers = new Headers(request.init?.headers);
     expect(headers.get("Content-Type")).toBe("application/json");
-    expect(headers.has("X-Surge-Account")).toBe(false);
+    expect(headers.has("X-Pyratite-Account")).toBe(false);
     expect(request.init?.body).toBe(JSON.stringify(decision));
   });
 });
@@ -342,14 +342,14 @@ describe("factor management (authenticated)", () => {
 
   test("enrollTotp sends step_up and the CSRF header, returns provisioning material", async () => {
     const { client, requests } = mockClient(
-      json({ otpauth_uri: "otpauth://totp/Surge:alice?secret=ABC", secret: "ABC" }),
+      json({ otpauth_uri: "otpauth://totp/Pyratite:alice?secret=ABC", secret: "ABC" }),
     );
     const res = await client.enrollTotp("current-password");
     expect(res.otpauth_uri).toContain("otpauth://");
     const req = requests[0]!;
     expect(req.url).toBe("https://auth.example.com/v1/factors/totp/enroll");
     expect(req.init?.method).toBe("POST");
-    expect(new Headers(req.init?.headers).get("X-Surge-CSRF")).toBe("1");
+    expect(new Headers(req.init?.headers).get("X-Pyratite-CSRF")).toBe("1");
     expect(JSON.parse(req.init?.body as string)).toEqual({ step_up: "current-password" });
   });
 
@@ -379,7 +379,7 @@ describe("factor management (authenticated)", () => {
     const req = requests[0]!;
     expect(req.url).toBe("https://auth.example.com/v1/factors/totp");
     expect(req.init?.method).toBe("DELETE");
-    expect(new Headers(req.init?.headers).get("X-Surge-CSRF")).toBe("1");
+    expect(new Headers(req.init?.headers).get("X-Pyratite-CSRF")).toBe("1");
   });
 
   test("changePassword posts step_up and new_password, accepts 204", async () => {
@@ -462,13 +462,13 @@ describe("whoami", () => {
 });
 
 describe("logout", () => {
-  test("POSTs with the X-Surge-CSRF header and accepts 204", async () => {
+  test("POSTs with the X-Pyratite-CSRF header and accepts 204", async () => {
     const { client, requests } = mockClient(new Response(null, { status: 204 }));
     await client.logout();
     const req = requests[0]!;
     expect(req.url).toBe("https://auth.example.com/v1/logout");
     expect(req.init?.method).toBe("POST");
-    expect(new Headers(req.init?.headers).get("X-Surge-CSRF")).toBe("1");
+    expect(new Headers(req.init?.headers).get("X-Pyratite-CSRF")).toBe("1");
     expect(req.init?.credentials).toBe("include");
   });
 
@@ -489,14 +489,14 @@ describe("browser accounts", () => {
         accountId,
         fetch: (async (url, init) => {
           const headers = new Headers(init?.headers);
-          expect(headers.get("X-Surge-Account")).toBe(accountId ?? null);
+          expect(headers.get("X-Pyratite-Account")).toBe(accountId ?? null);
           if (String(url).endsWith("/whoami")) {
             const response = json(session);
-            if (accountId) response.headers.set("X-Surge-Account", accountId);
+            if (accountId) response.headers.set("X-Pyratite-Account", accountId);
             return response;
           }
           if (String(url).endsWith("/factors")) return json({ policy });
-          expect(headers.get("X-Surge-CSRF")).toBe("1");
+          expect(headers.get("X-Pyratite-CSRF")).toBe("1");
           return new Response(null, { status: 204 });
         }) as typeof fetch,
       });
@@ -521,7 +521,7 @@ describe("browser accounts", () => {
     ]);
     expect(JSON.parse(requests[1]!.init!.body as string)).toEqual({ account_id: "work" });
     for (const { init } of requests.slice(1)) {
-      expect(new Headers(init?.headers).get("X-Surge-CSRF")).toBe("1");
+      expect(new Headers(init?.headers).get("X-Pyratite-CSRF")).toBe("1");
       expect(init?.credentials).toBe("include");
     }
   });

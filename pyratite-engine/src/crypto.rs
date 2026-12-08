@@ -22,12 +22,12 @@ const XNONCE_LEN: usize = 24;
 /// Domain separator for TOTP seeds. **On-disk format**: every stored TOTP
 /// secret was encrypted under a key derived from this exact string, so
 /// changing it makes every enrolled authenticator undecryptable.
-pub(crate) const TOTP_ENC_DOMAIN: &str = "surge-totp-enc";
+pub(crate) const TOTP_ENC_DOMAIN: &str = "pyratite-totp-enc";
 
 /// Domain separator for OAuth signing keys. Distinct from the TOTP one, so a
 /// key derived for one purpose can never decrypt material stored for the
 /// other even under the same pepper version.
-pub(crate) const OAUTH_KEY_ENC_DOMAIN: &str = "surge-oauth-key-enc";
+pub(crate) const OAUTH_KEY_ENC_DOMAIN: &str = "pyratite-oauth-key-enc";
 
 impl Engine {
     /// HKDF-SHA256 over the pepper of the given version, separated by
@@ -170,8 +170,8 @@ mod tests {
     /// should make someone justify.
     #[test]
     fn domain_separators_are_pinned() {
-        assert_eq!(TOTP_ENC_DOMAIN, "surge-totp-enc");
-        assert_eq!(OAUTH_KEY_ENC_DOMAIN, "surge-oauth-key-enc");
+        assert_eq!(TOTP_ENC_DOMAIN, "pyratite-totp-enc");
+        assert_eq!(OAUTH_KEY_ENC_DOMAIN, "pyratite-oauth-key-enc");
     }
 
     #[test]

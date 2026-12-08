@@ -32,14 +32,14 @@ const FORWARDED_REQUEST_HEADERS: &[&str] = &[
     "content-type",
     "accept",
     "origin",
-    "x-surge-csrf",
+    "x-pyratite-csrf",
     crate::extract::ACCOUNT_HEADER,
 ];
 
 /// Only Surge's own cookies cross the boundary — the embedding
 /// application's session, analytics, and consent cookies are none of
 /// upstream's business, and the browser sends the whole jar regardless.
-const FORWARDED_COOKIES: &[&str] = &["surge_session", crate::extract::BROWSER_COOKIE];
+const FORWARDED_COOKIES: &[&str] = &["pyratite_session", crate::extract::BROWSER_COOKIE];
 
 /// Response headers dropped on the way back: hop-by-hop metadata that
 /// described the upstream connection, not this one. `content-length` is
@@ -186,7 +186,7 @@ async fn proxy_handler(
         }
     }
 
-    // Proves to upstream that the `X-Surge-Client-Ip` below is a
+    // Proves to upstream that the `X-Pyratite-Client-Ip` below is a
     // statement it may trust. Note that neither header is forwarded from
     // the incoming request — a browser cannot smuggle either one through.
     upstream_req = upstream_req.header(SERVICE_TOKEN_HEADER, config.service_token.expose_secret());
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn rewrite_domain_present() {
-        let input = "surge_session=abc123; Domain=auth.example.com; Path=/; HttpOnly";
+        let input = "pyratite_session=abc123; Domain=auth.example.com; Path=/; HttpOnly";
         let result = rewrite_cookie_domain(input, "app.example.com");
         assert!(result.contains("Domain=app.example.com"));
         assert!(!result.contains("auth.example.com"));
@@ -339,15 +339,15 @@ mod tests {
 
     #[test]
     fn host_only_cookie_stays_host_only() {
-        let input = "surge_session=abc123; Path=/; HttpOnly";
+        let input = "pyratite_session=abc123; Path=/; HttpOnly";
         let result = rewrite_cookie_domain(input, "app.example.com");
         assert_eq!(result, input);
     }
 
     #[test]
     fn cookie_jar_narrowed_to_pyratite_cookies() {
-        let jar = "app_session=secret; surge_session=abc123; _ga=GA1.2.3";
-        assert_eq!(pyratite_cookies(jar).as_deref(), Some("surge_session=abc123"));
+        let jar = "app_session=secret; pyratite_session=abc123; _ga=GA1.2.3";
+        assert_eq!(pyratite_cookies(jar).as_deref(), Some("pyratite_session=abc123"));
     }
 
     #[test]
@@ -445,7 +445,7 @@ mod tests {
                     .uri("/v1/whoami")
                     .header("origin", "https://app.example.com")
                     .header(crate::extract::ACCOUNT_HEADER, "selected")
-                    .header("cookie", "surge_browser=browser; surge_private=local")
+                    .header("cookie", "pyratite_browser=browser; pyratite_private=local")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -465,7 +465,7 @@ mod tests {
         assert_eq!(received.headers[crate::extract::ACCOUNT_HEADER], "selected");
         assert_eq!(
             received.headers[http::header::COOKIE],
-            "surge_browser=browser"
+            "pyratite_browser=browser"
         );
     }
 
@@ -510,7 +510,7 @@ mod tests {
                     .uri("/v1/whoami")
                     .header(CLIENT_IP_HEADER, "9.9.9.9")
                     .header(SERVICE_TOKEN_HEADER, "aeg_svc_forged")
-                    .header(axum::http::header::COOKIE, "app_sess=x; surge_session=abc")
+                    .header(axum::http::header::COOKIE, "app_sess=x; pyratite_session=abc")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -527,7 +527,7 @@ mod tests {
         assert!(captured.headers.get(CLIENT_IP_HEADER).is_none());
         assert_eq!(
             captured.headers.get(axum::http::header::COOKIE).unwrap(),
-            "surge_session=abc"
+            "pyratite_session=abc"
         );
     }
 

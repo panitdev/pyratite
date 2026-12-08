@@ -198,7 +198,7 @@ impl Engine {
     /// return Ok(None). The Option is for trusted authentication code only.
     ///
     /// `bare_directory` is deployment policy (the server's
-    /// SURGE_BARE_IDENTIFIER_DIRECTORY). None disables bare names, even on a
+    /// PYRATITE_BARE_IDENTIFIER_DIRECTORY). None disables bare names, even on a
     /// single-directory installation. Embedded callers pass their policy
     /// explicitly; the engine never reads process-global environment variables.
     pub async fn resolve_identifier(

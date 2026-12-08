@@ -43,8 +43,8 @@ export interface PyratiteClientOptions {
  * Browser client for the Surge authentication API (v1).
  *
  * Every request is sent with `credentials: "include"` so the browser attaches
- * and stores the `surge_session` cookie. For cross-origin use, the frontend's
- * origin must be listed in the server's `SURGE_SESSION_CORS_ORIGINS`
+ * and stores the `pyratite_session` cookie. For cross-origin use, the frontend's
+ * origin must be listed in the server's `PYRATITE_SESSION_CORS_ORIGINS`
  * (session endpoints) and inline flow init requires `allow_inline` on the
  * server.
  */
@@ -338,7 +338,7 @@ export class PyratiteClient {
     if (!response.ok) throw await errorFromResponse(response);
     return {
       session: (await response.json()) as Session,
-      accountId: response.headers.get("X-Surge-Account"),
+      accountId: response.headers.get("X-Pyratite-Account"),
     };
   }
 
@@ -391,7 +391,7 @@ export class PyratiteClient {
 
   private accountHeaders(): Headers {
     const headers = new Headers();
-    if (this.accountId !== undefined) headers.set("X-Surge-Account", this.accountId);
+    if (this.accountId !== undefined) headers.set("X-Pyratite-Account", this.accountId);
     return headers;
   }
 
@@ -405,7 +405,7 @@ export class PyratiteClient {
     body?: unknown,
     headers = new Headers(),
   ): Promise<Response> {
-    if (method !== "GET") headers.set("X-Surge-CSRF", "1");
+    if (method !== "GET") headers.set("X-Pyratite-CSRF", "1");
     if (body !== undefined) headers.set("Content-Type", "application/json");
     const response = await this.fetch(`${this.baseUrl}${path}`, {
       method,

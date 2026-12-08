@@ -288,7 +288,7 @@ async fn browser_sign_in_add_and_reauthenticate_preserve_default() {
         if !adding {
             let header = response.headers()["set-cookie"].to_str().unwrap();
             for attribute in [
-                "surge_browser=",
+                "pyratite_browser=",
                 "HttpOnly",
                 "Secure",
                 "SameSite=Lax",
@@ -314,7 +314,7 @@ async fn browser_sign_in_add_and_reauthenticate_preserve_default() {
         .unwrap();
     let response = app.oneshot(whoami).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers()["x-surge-account"], accounts[0]);
+    assert_eq!(response.headers()["x-pyratite-account"], accounts[0]);
 }
 
 #[tokio::test]
@@ -430,9 +430,9 @@ async fn concurrent_legacy_add_adopts_original_session_once() {
             .iter()
             .map(|v| v.to_str().unwrap())
     };
-    assert!(cookies().any(|c| c.starts_with("surge_session=") && c.contains("Max-Age=0")));
+    assert!(cookies().any(|c| c.starts_with("pyratite_session=") && c.contains("Max-Age=0")));
     let browser = cookies()
-        .find(|c| c.starts_with("surge_browser="))
+        .find(|c| c.starts_with("pyratite_browser="))
         .unwrap()
         .split(';')
         .next()
@@ -445,10 +445,10 @@ async fn concurrent_legacy_add_adopts_original_session_once() {
     let mut selected = whoami(&browser);
     selected
         .headers_mut()
-        .insert("x-surge-account", account.parse().unwrap());
+        .insert("x-pyratite-account", account.parse().unwrap());
     let response = app.clone().oneshot(selected).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers()["x-surge-account"], account);
+    assert_eq!(response.headers()["x-pyratite-account"], account);
     assert_eq!(body_json(response).await["identity"]["username"], personal);
     let response = app.clone().oneshot(whoami(&browser)).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
@@ -470,7 +470,7 @@ async fn redirect_login_hands_membership_only_to_live_picker_origins() {
     let different_port = url::form_urlencoded::Serializer::new(String::new())
         .append_pair(
             "return_to",
-            "https://app.canary.test:8443/services#surge_account",
+            "https://app.canary.test:8443/services#pyratite_account",
         )
         .finish();
     let start = Request::get(format!("/v1/login?{different_port}"))
@@ -491,10 +491,10 @@ async fn redirect_login_hands_membership_only_to_live_picker_origins() {
     let mut default_id = String::new();
     let grant_name = format!("picker-{suffix}");
     for (index, (origin, fragment, authorized)) in [
-        (AUTH_UI_ORIGIN, "surge_account", true),
-        (AUTH_UI_ORIGIN, "surge_account", true),
-        (RETURN_ORIGIN, "surge_account", true),
-        (RETURN_ORIGIN, "surge_account", false),
+        (AUTH_UI_ORIGIN, "pyratite_account", true),
+        (AUTH_UI_ORIGIN, "pyratite_account", true),
+        (RETURN_ORIGIN, "pyratite_account", true),
+        (RETURN_ORIGIN, "pyratite_account", false),
         (RETURN_ORIGIN, "ordinary", false),
     ]
     .into_iter()
@@ -580,7 +580,7 @@ async fn redirect_login_hands_membership_only_to_live_picker_origins() {
             }
         } else {
             assert_eq!(body["return_to"], callback);
-            if fragment == "surge_account" {
+            if fragment == "pyratite_account" {
                 assert!(body.get("account_id").is_none());
             }
         }
@@ -590,5 +590,5 @@ async fn redirect_login_hands_membership_only_to_live_picker_origins() {
         .body(Body::empty())
         .unwrap();
     let response = app.oneshot(whoami).await.unwrap();
-    assert_eq!(response.headers()["x-surge-account"], default_id);
+    assert_eq!(response.headers()["x-pyratite-account"], default_id);
 }

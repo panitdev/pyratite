@@ -141,7 +141,7 @@ async fn directory_and_address_claims_agree_on_every_surface() {
                 Request::get("/v1/whoami")
                     .header(
                         "cookie",
-                        format!("surge_browser={}", browser.token.expose_secret()),
+                        format!("pyratite_browser={}", browser.token.expose_secret()),
                     )
                     .body(Body::empty())
                     .unwrap(),

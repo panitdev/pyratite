@@ -21,7 +21,7 @@ fn chooser_credential(headers: &HeaderMap) -> Result<Option<ChooserCredential>, 
         return Ok(Some(ChooserCredential::Browser(token)));
     }
     CookieJar::from_headers(headers)
-        .get("surge_session")
+        .get("pyratite_session")
         .map(|c| {
             SessionToken::from_raw(c.value())
                 .map(ChooserCredential::Legacy)

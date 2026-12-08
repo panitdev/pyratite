@@ -16,9 +16,9 @@ fn run(url: &str, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_pyratite-server"))
         .env("DATABASE_URL", url)
         // Removed settings must not reject startup or override directory policy.
-        .env("SURGE_REGISTRATION", "obsolete-invalid-value")
-        .env_remove("SURGE_OAUTH_ISSUER")
-        .env_remove("SURGE_BARE_IDENTIFIER_DIRECTORY")
+        .env("PYRATITE_REGISTRATION", "obsolete-invalid-value")
+        .env_remove("PYRATITE_OAUTH_ISSUER")
+        .env_remove("PYRATITE_BARE_IDENTIFIER_DIRECTORY")
         .args(args)
         .output()
         .unwrap()

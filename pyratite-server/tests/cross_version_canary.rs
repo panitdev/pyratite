@@ -72,7 +72,7 @@ async fn test_app_inner(database_url: &str, ) -> (axum::Router, Arc<pyratite_eng
             // Shared with the OAuth suites on purpose: signing keys are encrypted
             // under the pepper and are per-deployment, so two test binaries
             // pointed at one DATABASE_URL must agree on it.
-            pepper: SecretString::from("surge-oauth-test-pepper".to_string()),
+            pepper: SecretString::from("pyratite-oauth-test-pepper".to_string()),
             session_ttl: Duration::from_secs(3600),
             bare_identifier_directory: None,
         })
@@ -200,7 +200,7 @@ async fn register_identity(app: &axum::Router, token: &str, username: &str) -> S
 
 /// Mints a session through the browser-facing surface at `version`
 /// ("v1"/"v2") via the full login-flow round trip, returning the raw
-/// `surge_session` cookie value.
+/// `pyratite_session` cookie value.
 async fn mint_browser(app: &axum::Router, version: &str, username: &str, password: &str) -> String {
     let return_to = format!("{RETURN_ORIGIN}/");
     let resp = app
@@ -267,7 +267,7 @@ async fn mint_browser(app: &axum::Router, version: &str, username: &str, passwor
         .to_str()
         .unwrap()
         .to_string();
-    extract_cookie_value(&set_cookie, "surge_session")
+    extract_cookie_value(&set_cookie, "pyratite_session")
 }
 
 fn percent_encode(s: &str) -> String {
@@ -301,7 +301,7 @@ async fn whoami_browser(
             Request::builder()
                 .method("GET")
                 .uri(format!("/{version}/whoami"))
-                .header("cookie", format!("surge_session={raw_token}"))
+                .header("cookie", format!("pyratite_session={raw_token}"))
                 .header("origin", AUTH_UI_ORIGIN)
                 .body(Body::empty())
                 .unwrap(),
@@ -487,7 +487,7 @@ async fn lane4_revoking_every_session_deactivates_the_oauth_grant() {
             Request::builder()
                 .method("GET")
                 .uri(&authorize)
-                .header("cookie", format!("surge_session={session}"))
+                .header("cookie", format!("pyratite_session={session}"))
                 .body(Body::empty())
                 .unwrap(),
         )

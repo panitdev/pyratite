@@ -1,11 +1,11 @@
 // Run against a disposable open-registration deployment. APP_API_URL is
-// either an embedded browser API or a remote proxy. SURGE_URL is the issuer.
+// either an embedded browser API or a remote proxy. PYRATITE_URL is the issuer.
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || "playwright");
 const app = new URL(process.env.APP_API_URL).origin;
-const issuer = new URL(process.env.SURGE_URL).origin;
-const hosted = new URL(process.env.SURGE_AUTH_UI_ORIGIN).origin;
+const issuer = new URL(process.env.PYRATITE_URL).origin;
+const hosted = new URL(process.env.PYRATITE_AUTH_UI_ORIGIN).origin;
 const callback = process.env.OAUTH_REDIRECT_URI;
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 const context = await browser.newContext();
@@ -15,14 +15,14 @@ const password = randomBytes(24).toString("hex");
 async function request(page, base, path, method = "GET", body, pin) {
   return page.evaluate(async ({ base, path, method, body, pin }) => {
     const headers = { Accept: "application/json" };
-    if (method !== "GET") headers["X-Surge-CSRF"] = "1";
-    if (pin) headers["X-Surge-Account"] = pin;
+    if (method !== "GET") headers["X-Pyratite-CSRF"] = "1";
+    if (pin) headers["X-Pyratite-Account"] = pin;
     if (body) headers["Content-Type"] = "application/json";
     const response = await fetch(new URL(path, base), {
       method, headers, credentials: "include", body: JSON.stringify(body),
     });
     return { status: response.status, data: await response.json().catch(() => null),
-      account: response.headers.get("X-Surge-Account") };
+      account: response.headers.get("X-Pyratite-Account") };
   }, { base, path, method, body, pin });
 }
 async function register(page, adding) {

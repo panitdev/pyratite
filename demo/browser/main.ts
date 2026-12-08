@@ -2,7 +2,7 @@ import { PyratiteClient } from "../../packages/pyratite-client/src/index";
 
 const { origin: baseUrl, clientId, resource, scope } = await (await fetch("/config")).json();
 // Surge fills the opt-in callback fragment with the completed membership.
-const returned = new URLSearchParams(location.hash.slice(1)).get("surge_account");
+const returned = new URLSearchParams(location.hash.slice(1)).get("pyratite_account");
 if (returned && location.pathname === "/") {
   history.replaceState(null, "", `/u/${encodeURIComponent(returned)}/`);
 }
@@ -15,7 +15,7 @@ const run = (action: () => Promise<void>) => action().catch((err: Error) => {
 });
 
 const callback = location.origin + "/oauth/callback";
-const transactionKey = "surge-demo-oauth";
+const transactionKey = "pyratite-demo-oauth";
 const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
   .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 async function authorize() {
@@ -107,7 +107,7 @@ async function showAccounts() {
   login.textContent = adding ? "Add account" : "Sign in";
   login.disabled = false;
   login.onclick = () => {
-    const callback = new URL("/#surge_account", location.origin);
+    const callback = new URL("/#pyratite_account", location.origin);
     location.assign(client.loginUrl(callback.href, adding ? { intent: "add_account" } : undefined));
   };
   element("logout").onclick = () => void run(async () => { await client.logout(); location.assign("/"); });

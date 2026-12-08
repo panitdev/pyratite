@@ -129,7 +129,7 @@ async fn an_unregistered_audience_is_rejected_and_an_absent_one_is_required() {
         Some("invalid_target")
     );
 
-    // SURGE_OAUTH_REQUIRE_RESOURCE defaults on: a token with no stated
+    // PYRATITE_OAUTH_REQUIRE_RESOURCE defaults on: a token with no stated
     // audience is one that would validate anywhere.
     let resp = h
         .get(

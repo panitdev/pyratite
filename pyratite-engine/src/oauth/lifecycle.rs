@@ -653,7 +653,7 @@ impl Engine {
                         field(
                             "access_ttl",
                             "no access-token lifetime is recorded for this deployment; start the \
-                             server once with SURGE_OAUTH_ISSUER set (or run this with the same \
+                             server once with PYRATITE_OAUTH_ISSUER set (or run this with the same \
                              environment) so a safe reservation window is known",
                         )
                     })?;

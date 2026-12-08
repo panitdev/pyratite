@@ -3,7 +3,7 @@
 //!
 //! A `RemoteProvider` reverse-proxies browser traffic here, so every
 //! request arrives from the service's address rather than the end user's.
-//! The proxy states the real address in `X-Surge-Client-Ip` and proves it
+//! The proxy states the real address in `X-Pyratite-Client-Ip` and proves it
 //! may with a `browser_proxy` service token. These tests pin the two
 //! halves of that: an unbacked claim is refused, and a backed one is
 //! honoured.
@@ -36,8 +36,8 @@ use pyratite_server::config::ServerConfig;
 const AUTH_UI_ORIGIN: &str = "https://auth.proxy.test";
 const RETURN_ORIGIN: &str = "https://app.proxy.test";
 
-const CLIENT_IP_HEADER: &str = "x-surge-client-ip";
-const SERVICE_TOKEN_HEADER: &str = "x-surge-service-token";
+const CLIENT_IP_HEADER: &str = "x-pyratite-client-ip";
+const SERVICE_TOKEN_HEADER: &str = "x-pyratite-service-token";
 
 struct Tokens {
     /// Carries `browser_proxy`.

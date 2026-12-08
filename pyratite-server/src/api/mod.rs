@@ -45,7 +45,7 @@ fn check_startup_coherence(
             .any(|o| o == &config.auth_ui_origin)
     {
         anyhow::bail!(
-            "SURGE_SESSION_CORS_ORIGINS is set but does not include auth_ui_origin ({}); \
+            "PYRATITE_SESSION_CORS_ORIGINS is set but does not include auth_ui_origin ({}); \
              the auth UI would be excluded from the credentialed session-management zone it needs",
             config.auth_ui_origin
         );
@@ -53,12 +53,12 @@ fn check_startup_coherence(
 
     if config.allow_served_inline {
         warn!(
-            "SURGE_ALLOW_SERVED_INLINE=1: served+inline is acknowledged (architecture.md §6). \
+            "PYRATITE_ALLOW_SERVED_INLINE=1: served+inline is acknowledged (architecture.md §6). \
              Credential entry is proxied through the consuming service's origin — central sees \
              that service's IP, not the browser's. Thread a trusted X-Forwarded-For into the \
              rate limiter, or accept coarsened per-client limiting. Password transit through the \
              service origin is incremental risk, not categorical: every service already holds \
-             surge_service_token and can mint or introspect sessions."
+             pyratite_service_token and can mint or introspect sessions."
         );
     }
 
@@ -67,7 +67,7 @@ fn check_startup_coherence(
         // which validates the issuer against the registered return origins.
         if !return_origins.iter().any(|o| o == &oauth.issuer) {
             anyhow::bail!(
-                "SURGE_OAUTH_ISSUER ({}) is not among registered return_origins; the \
+                "PYRATITE_OAUTH_ISSUER ({}) is not among registered return_origins; the \
                  authorization endpoint re-enters GET /v1/login with a return_to pointing at \
                  itself, which would be rejected, silently breaking every authorization. \
                  Register it with `pyratite-server svc create --origin`.",
@@ -85,7 +85,7 @@ fn check_startup_coherence(
 
         if config.allow_dynamic_registration_warning() {
             warn!(
-                "SURGE_OAUTH_ALLOW_DYNAMIC_REGISTRATION=1: /oauth2/register is open and \
+                "PYRATITE_OAUTH_ALLOW_DYNAMIC_REGISTRATION=1: /oauth2/register is open and \
                  unauthenticated by specification. It is rate-limited per IP and its clients are \
                  always untrusted, third-party, and consent-gated — but this is the largest \
                  abuse surface the server exposes."
