@@ -43,7 +43,7 @@ fn normalize_type(ty: &str) -> String {
 
 /// Drops the PostgreSQL schema qualifier.
 fn unqualified(name: &str) -> &str {
-    name.strip_prefix("surge.").unwrap_or(name)
+    name.strip_prefix("pyratite.").unwrap_or(name)
 }
 
 /// The body of each `macro!{ ... }` invocation in `source`, in order.
@@ -84,7 +84,7 @@ fn parse_table(body: &str) -> Table {
             let ty = ty.trim_end_matches(',');
             columns.push((name.trim().to_owned(), normalize_type(ty)));
         } else if let Some(open) = line.find('(') {
-            // `surge.directory (id) {`
+            // `pyratite.directory (id) {`
             let close = line.find(')').expect("primary key list");
             header = Some((
                 unqualified(line[..open].trim()).to_owned(),
@@ -112,7 +112,7 @@ fn parse(file: &str) -> Schema {
         .lines()
         .map(str::trim)
         .filter(|line| line.starts_with("diesel::joinable!"))
-        .map(|line| line.replace("surge.", ""))
+        .map(|line| line.replace("pyratite.", ""))
         .collect();
     let together = invocations(&source, "diesel::allow_tables_to_appear_in_same_query")
         .into_iter()

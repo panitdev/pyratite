@@ -1,4 +1,4 @@
-//! DATABASE_URL=postgres://surge_test@127.0.0.1:55449/postgres cargo test -p pyratite-server --test service_identifiers -- --ignored
+//! DATABASE_URL=postgres://pyratite_test@127.0.0.1:55449/postgres cargo test -p pyratite-server --test service_identifiers -- --ignored
 //! cargo test -p pyratite-server --no-default-features --features sqlite --test service_identifiers
 
 #[path = "../../pyratite-engine/tests/support/test_db.rs"]
@@ -59,7 +59,7 @@ async fn service_identifiers_are_scoped_and_legacy_username_requests_fail() {
     let managed = Uuid::now_v7();
     let pending = Uuid::now_v7();
     let mut conn = db.conn();
-    test_db::exec(&mut conn, &format!("INSERT INTO surge.directory (id, kind, name_policy) VALUES ('{managed}', 'managed', 'dotted'), ('{pending}', 'managed', 'slug')"));
+    test_db::exec(&mut conn, &format!("INSERT INTO pyratite.directory (id, kind, name_policy) VALUES ('{managed}', 'managed', 'dotted'), ('{pending}', 'managed', 'slug')"));
     for (id, domain, verified) in [
         (open, "open.test", true),
         (managed, "bücher.test", true),

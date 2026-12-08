@@ -1,7 +1,7 @@
 //! The operator CLI's directory commands, run as the real binary.
 //!
 //! ```sh
-//! DATABASE_URL=postgres://surge_test@127.0.0.1:55444/postgres cargo test -p pyratite-server --test directory_cli -- --ignored
+//! DATABASE_URL=postgres://pyratite_test@127.0.0.1:55444/postgres cargo test -p pyratite-server --test directory_cli -- --ignored
 //! cargo test -p pyratite-server --no-default-features --features sqlite --test directory_cli
 //! ```
 
@@ -122,7 +122,7 @@ fn operator_can_configure_cutover_and_grant_roles() {
     let identity = Uuid::now_v7().to_string();
     let mut conn = db.conn();
     // The role composite FK permits only members of the target directory.
-    test_db::exec(&mut conn, &format!("INSERT INTO surge.identity (id, directory_id, display_name, created_at, updated_at) VALUES ('{identity}', '{seed}', 'Operator', now(), now())"));
+    test_db::exec(&mut conn, &format!("INSERT INTO pyratite.identity (id, directory_id, display_name, created_at, updated_at) VALUES ('{identity}', '{seed}', 'Operator', now(), now())"));
     for _ in 0..2 {
         ok(
             url,
@@ -138,13 +138,13 @@ fn operator_can_configure_cutover_and_grant_roles() {
         .success()
     );
     assert_eq!(
-        test_db::count(&mut conn, "SELECT count(*) FROM surge.directory_role"),
+        test_db::count(&mut conn, "SELECT count(*) FROM pyratite.directory_role"),
         1
     );
     assert!(
         test_db::count(
             &mut conn,
-            "SELECT count(*) FROM surge.audit_log WHERE action = 'grant_directory_role'"
+            "SELECT count(*) FROM pyratite.audit_log WHERE action = 'grant_directory_role'"
         ) >= 2
     );
     assert!(!run(url, &["directory", "update", &seed]).status.success());

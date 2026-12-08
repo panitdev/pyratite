@@ -88,7 +88,7 @@ fn registration(conn: &mut PgConnection, uri: &str) -> Registration {
     diesel::sql_query(format!(
         "SELECT id, registration_source, service_id, registrar_service_id, \
                 cardinality(allowed_cimd_client_ids)::BIGINT AS cimd, dcr_enabled, cimd_open \
-           FROM surge.oauth_resource WHERE resource_uri = '{uri}'"
+           FROM pyratite.oauth_resource WHERE resource_uri = '{uri}'"
     ))
     .get_result(conn)
     .unwrap()
@@ -127,22 +127,22 @@ fn migrate_to(conn: &mut PgConnection, last: &str) {
 fn seed_legacy(conn: &mut PgConnection) {
     conn.batch_execute(&format!(
         r#"
-        INSERT INTO surge.service (id, name, token_hash, created_at) VALUES
+        INSERT INTO pyratite.service (id, name, token_hash, created_at) VALUES
             ('{CREATOR}', 'creator', sha256('creator'::bytea), now()),
             ('{OWNER}', 'owner', sha256('owner'::bytea), now());
-        INSERT INTO surge.identity (id, username, display_name, created_at, updated_at)
+        INSERT INTO pyratite.identity (id, username, display_name, created_at, updated_at)
             VALUES ('{IDENTITY}', 'migration-user', 'Migration User', now(), now());
-        INSERT INTO surge.oauth_client (client_id, client_name, redirect_uris, scopes)
+        INSERT INTO pyratite.oauth_client (client_id, client_name, redirect_uris, scopes)
             VALUES ('{CLIENT}', 'Legacy', ARRAY['https://client.migration.test/cb'], ARRAY['mcp:read']);
 
         -- Registered by CREATOR for OWNER two days ago.
-        INSERT INTO surge.oauth_resource (resource_uri, service_id, scopes, created_at)
+        INSERT INTO pyratite.oauth_resource (resource_uri, service_id, scopes, created_at)
             VALUES ('{KEPT}', '{OWNER}', ARRAY['mcp:read'], now() - interval '2 days');
         -- Re-registered an hour ago; whoever held it before is not recorded.
-        INSERT INTO surge.oauth_resource (resource_uri, service_id, scopes, created_at)
+        INSERT INTO pyratite.oauth_resource (resource_uri, service_id, scopes, created_at)
             VALUES ('{REUSED}', '{CREATOR}', ARRAY['mcp:read'], now() - interval '1 hour');
 
-        INSERT INTO surge.oauth_consent (client_id, identity_id, resource_uri, scopes)
+        INSERT INTO pyratite.oauth_consent (client_id, identity_id, resource_uri, scopes)
             VALUES ('{CLIENT}', '{IDENTITY}', '{KEPT}', ARRAY['mcp:read']);
         "#
     ))
@@ -154,7 +154,7 @@ fn seed_legacy(conn: &mut PgConnection) {
         ("flow-orphan", GONE, "now() - interval '1 minute'"),
     ] {
         diesel::sql_query(format!(
-            "INSERT INTO surge.oauth_consent_flow (id, client_id, identity_id, session_id, \
+            "INSERT INTO pyratite.oauth_consent_flow (id, client_id, identity_id, session_id, \
                  resource_uri, scopes, redirect_uri, code_challenge, code_challenge_method, \
                  csrf_token, expires_at, created_at) \
              VALUES ('{id}', '{CLIENT}', '{IDENTITY}', '{SESSION}', '{uri}', ARRAY['mcp:read'], \
@@ -171,7 +171,7 @@ fn seed_legacy(conn: &mut PgConnection) {
         ("code-orphan", GONE, "now() - interval '10 seconds'"),
     ] {
         diesel::sql_query(format!(
-            "INSERT INTO surge.oauth_authorization_code (code_hash, client_id, identity_id, \
+            "INSERT INTO pyratite.oauth_authorization_code (code_hash, client_id, identity_id, \
                  session_id, resource_uri, redirect_uri, scopes, code_challenge, \
                  code_challenge_method, nonce, issued_at, expires_at) \
              VALUES (sha256('{label}'::bytea), '{CLIENT}', '{IDENTITY}', '{SESSION}', '{uri}', \
@@ -192,7 +192,7 @@ fn seed_legacy(conn: &mut PgConnection) {
         ("orphan", ORPHAN_FAMILY, GONE, "now() - interval '1 minute'", "NULL"),
     ] {
         diesel::sql_query(format!(
-            "INSERT INTO surge.oauth_refresh_token (token_hash, client_id, identity_id, \
+            "INSERT INTO pyratite.oauth_refresh_token (token_hash, client_id, identity_id, \
                  session_id, resource_uri, scopes, family_id, issued_at, expires_at, consumed_at) \
              VALUES (sha256('{label}'::bytea), '{CLIENT}', '{IDENTITY}', '{SESSION}', '{uri}', \
                  ARRAY['mcp:read'], '{family}', {issued}, now() + interval '30 days', {consumed})"
@@ -202,7 +202,7 @@ fn seed_legacy(conn: &mut PgConnection) {
     }
 
     diesel::sql_query(format!(
-        "INSERT INTO surge.browser_session (id, token_hash) VALUES ('{BROWSER}', sha256('b'::bytea))"
+        "INSERT INTO pyratite.browser_session (id, token_hash) VALUES ('{BROWSER}', sha256('b'::bytea))"
     ))
     .execute(conn)
     .unwrap();
@@ -212,7 +212,7 @@ fn seed_legacy(conn: &mut PgConnection) {
         ("request-orphan", GONE, "now() + interval '9 minutes'"),
     ] {
         diesel::sql_query(format!(
-            "INSERT INTO surge.oauth_authorization_request (id, browser_id, request, expires_at) \
+            "INSERT INTO pyratite.oauth_authorization_request (id, browser_id, request, expires_at) \
              VALUES ('{id}', '{BROWSER}', jsonb_build_object('resource', '{uri}'), {expires})"
         ))
         .execute(conn)
@@ -230,7 +230,7 @@ fn scratch_url(base: &str, name: &str) -> String {
 #[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
 async fn legacy_resources_become_registrations_with_bound_grants() {
     let base = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
-    let name = format!("surge_registration_migration_{}", Uuid::now_v7().simple());
+    let name = format!("pyratite_registration_migration_{}", Uuid::now_v7().simple());
     let mut admin = PgConnection::establish(&base).unwrap();
     diesel::sql_query(format!("CREATE DATABASE {name}"))
         .execute(&mut admin)
@@ -272,7 +272,7 @@ async fn exercise(url: String) {
         count(
             &mut conn,
             &format!(
-                "SELECT count(*) AS n FROM surge.oauth_client \
+                "SELECT count(*) AS n FROM pyratite.oauth_client \
                   WHERE client_id = '{CLIENT}' AND NOT audience_restricted"
             )
         ),
@@ -283,22 +283,22 @@ async fn exercise(url: String) {
     // Grants that can be attributed are bound; the rest are gone.
     let consents = bound(
         &mut conn,
-        "SELECT resource_uri AS label, registration_id FROM surge.oauth_consent",
+        "SELECT resource_uri AS label, registration_id FROM pyratite.oauth_consent",
     );
     assert_eq!(consents, HashMap::from([(KEPT.to_string(), kept.id)]));
     let flows = bound(
         &mut conn,
-        "SELECT id AS label, registration_id FROM surge.oauth_consent_flow",
+        "SELECT id AS label, registration_id FROM pyratite.oauth_consent_flow",
     );
     assert_eq!(flows, HashMap::from([("flow-kept".to_string(), kept.id)]));
     let codes = bound(
         &mut conn,
-        "SELECT nonce AS label, registration_id FROM surge.oauth_authorization_code",
+        "SELECT nonce AS label, registration_id FROM pyratite.oauth_authorization_code",
     );
     assert_eq!(codes, HashMap::from([("code-kept".to_string(), kept.id)]));
     let families = bound(
         &mut conn,
-        "SELECT family_id::TEXT AS label, registration_id FROM surge.oauth_refresh_token",
+        "SELECT family_id::TEXT AS label, registration_id FROM pyratite.oauth_refresh_token",
     );
     assert_eq!(
         families,
@@ -309,13 +309,13 @@ async fn exercise(url: String) {
     );
     let requests = bound(
         &mut conn,
-        "SELECT id AS label, registration_id FROM surge.oauth_authorization_request",
+        "SELECT id AS label, registration_id FROM pyratite.oauth_authorization_request",
     );
     assert_eq!(requests, HashMap::from([("request-kept".to_string(), kept.id)]));
 
     assert!(
         diesel::sql_query(format!(
-            "UPDATE surge.oauth_resource SET resource_uri = '{GONE}' WHERE id = '{}'",
+            "UPDATE pyratite.oauth_resource SET resource_uri = '{GONE}' WHERE id = '{}'",
             kept.id
         ))
         .execute(&mut conn)
@@ -399,7 +399,7 @@ async fn exercise(url: String) {
         )
         .await
         .unwrap();
-    diesel::sql_query("UPDATE surge.oauth_resource_reservation SET reserved_until = now() - interval '1 second'")
+    diesel::sql_query("UPDATE pyratite.oauth_resource_reservation SET reserved_until = now() - interval '1 second'")
         .execute(&mut conn)
         .unwrap();
     let replacement = engine
@@ -429,7 +429,7 @@ async fn exercise(url: String) {
         "oauth_authorization_request",
     ] {
         let sql = format!(
-            "SELECT count(*) AS n FROM surge.{table} WHERE registration_id = '{}'",
+            "SELECT count(*) AS n FROM pyratite.{table} WHERE registration_id = '{}'",
             kept.id
         );
         assert_eq!(count(&mut conn, &sql), 0, "{table} outlived its registration");
@@ -478,7 +478,7 @@ async fn exercise(url: String) {
         count(
             &mut conn,
             "SELECT count(*) AS n FROM information_schema.columns \
-              WHERE table_schema = 'surge' AND column_name = 'registration_id'"
+              WHERE table_schema = 'pyratite' AND column_name = 'registration_id'"
         ),
         0
     );

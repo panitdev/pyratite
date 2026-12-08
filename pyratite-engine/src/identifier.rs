@@ -32,13 +32,13 @@ struct TargetRow {
 #[cfg(feature = "postgres")]
 const RESOLVE: &str = "
 WITH target_directory AS (
-    SELECT id FROM surge.directory WHERE id = $1 AND $2::text IS NULL
+    SELECT id FROM pyratite.directory WHERE id = $1 AND $2::text IS NULL
     UNION ALL
-    SELECT directory_id FROM surge.domain
+    SELECT directory_id FROM pyratite.domain
         WHERE name = $2 AND verified_at IS NOT NULL
 )
 SELECT a.directory_id, a.local_part::text, a.identity_id
-FROM surge.address a JOIN target_directory d ON d.id = a.directory_id
+FROM pyratite.address a JOIN target_directory d ON d.id = a.directory_id
 WHERE a.local_part = $3 AND a.state = 'active' AND a.identity_id IS NOT NULL
 LIMIT 1";
 // Text columns that are citext on PostgreSQL are COLLATE NOCASE here.
@@ -59,13 +59,13 @@ LIMIT 1";
 // $6 is the current time.
 #[cfg(feature = "postgres")]
 const IDENTIFY: &str = "WITH target AS (
-                SELECT id, primary_domain::text AS primary_domain FROM surge.directory
+                SELECT id, primary_domain::text AS primary_domain FROM pyratite.directory
                     WHERE id = $1 AND $2::text IS NULL
-                UNION ALL SELECT directory_id, NULL::text FROM surge.domain
+                UNION ALL SELECT directory_id, NULL::text FROM pyratite.domain
                     WHERE name = $2 AND verified_at IS NOT NULL
             ), binding AS (SELECT t.id AS directory_id, t.primary_domain
                 FROM (SELECT 1) one LEFT JOIN (SELECT * FROM target LIMIT 1) t ON true)
-            UPDATE surge.login_flow f SET directory_id = b.directory_id, username = $3
+            UPDATE pyratite.login_flow f SET directory_id = b.directory_id, username = $3
             FROM binding b WHERE f.id = $4 AND f.csrf_token = $5
                 AND f.state = 'created' AND f.expires_at > $6 AND f.attempts < 5
                 AND (f.username IS NULL OR (f.username = $3
@@ -92,8 +92,8 @@ const IDENTIFY: &str = "WITH target AS (
                   WHERE d.id = login_flow.directory_id AND ?2 IS NULL) AS primary_domain";
 
 #[cfg(feature = "postgres")]
-const REGISTRATION_DIRECTORY: &str = "SELECT id FROM surge.directory WHERE id = $1 AND $2::text IS NULL
-             UNION ALL SELECT directory_id AS id FROM surge.domain
+const REGISTRATION_DIRECTORY: &str = "SELECT id FROM pyratite.directory WHERE id = $1 AND $2::text IS NULL
+             UNION ALL SELECT directory_id AS id FROM pyratite.domain
                  WHERE name = $2 AND verified_at IS NOT NULL LIMIT 1";
 #[cfg(feature = "sqlite")]
 const REGISTRATION_DIRECTORY: &str = "SELECT id FROM directory WHERE id = ?1 AND ?2 IS NULL

@@ -1,7 +1,7 @@
 //! Usernames, addresses and identifiers across directories.
 //!
 //! ```sh
-//! DATABASE_URL=postgres://surge_test@127.0.0.1:55444/postgres cargo test -p pyratite-engine --test directory_usernames -- --ignored
+//! DATABASE_URL=postgres://pyratite_test@127.0.0.1:55444/postgres cargo test -p pyratite-engine --test directory_usernames -- --ignored
 //! cargo test -p pyratite-engine --no-default-features --features sqlite --test directory_usernames
 //! ```
 
@@ -54,7 +54,7 @@ impl Database {
     fn directory(&mut self, kind: &str, policy: &str) -> Uuid {
         let id = Uuid::now_v7();
         exec(&mut self.conn, &format!(
-            "INSERT INTO surge.directory (id, kind, name_policy) VALUES ('{id}', '{kind}', '{policy}')"
+            "INSERT INTO pyratite.directory (id, kind, name_policy) VALUES ('{id}', '{kind}', '{policy}')"
         ));
         id
     }
@@ -62,8 +62,8 @@ impl Database {
     fn retire(&mut self, identity: &Identity) -> Uuid {
         let address = address_id(&mut self.conn, identity.id.into_uuid());
         exec(&mut self.conn, &format!(
-            "UPDATE surge.address SET identity_id = NULL, state = 'retired' WHERE id = '{address}';
-             DELETE FROM surge.identity WHERE id = '{}';", identity.id
+            "UPDATE pyratite.address SET identity_id = NULL, state = 'retired' WHERE id = '{address}';
+             DELETE FROM pyratite.identity WHERE id = '{}';", identity.id
         ));
         address
     }
@@ -134,7 +134,7 @@ async fn directory_uniqueness_reservations_and_lookup() {
         .await
         .unwrap();
     exec(&mut db.conn, &format!(
-        "INSERT INTO surge.address (directory_id, local_part, state) VALUES ('{other}', 'custom-reservation', 'reserved'), ('{other}', 'role-address', 'active')"
+        "INSERT INTO pyratite.address (directory_id, local_part, state) VALUES ('{other}', 'custom-reservation', 'reserved'), ('{other}', 'role-address', 'active')"
     ));
     for name in ["custom-reservation", "role-address"] {
         let name = Username::new(name).unwrap();
@@ -191,7 +191,7 @@ async fn policies_are_loaded_from_the_directory_and_dots_are_significant() {
         .unwrap();
     assert_ne!(plain_identity.id, dot_identity.id);
     exec(&mut db.conn, &format!(
-            "UPDATE surge.directory SET name_policy = 'slug' WHERE id = '{dotted}'"
+            "UPDATE pyratite.directory SET name_policy = 'slug' WHERE id = '{dotted}'"
         ));
     assert_eq!(
         db.engine
@@ -279,14 +279,14 @@ async fn retired_names_require_explicit_managed_reuse_and_keep_old_ids() {
             count(
                 &mut db.conn,
                 &format!(
-                    "SELECT count(*) FROM surge.address WHERE id = '{old_address}' AND state = 'retired' AND identity_id IS NULL"
+                    "SELECT count(*) FROM pyratite.address WHERE id = '{old_address}' AND state = 'retired' AND identity_id IS NULL"
                 )
             ),
             1
         );
     }
     let reserved = Username::new("reserved-name").unwrap();
-    exec(&mut db.conn, &format!("INSERT INTO surge.address (directory_id, local_part, state) VALUES ('{managed}', 'reserved-name', 'reserved')"));
+    exec(&mut db.conn, &format!("INSERT INTO pyratite.address (directory_id, local_part, state) VALUES ('{managed}', 'reserved-name', 'reserved')"));
     assert!(matches!(
         db.engine
             .reuse_retired_username(managed, &reserved, "Blocked")
@@ -308,7 +308,7 @@ async fn retired_names_require_explicit_managed_reuse_and_keep_old_ids() {
     assert_eq!(
         count(
             &mut db.conn,
-            "SELECT count(*) FROM surge.address WHERE state = 'retired'"
+            "SELECT count(*) FROM pyratite.address WHERE state = 'retired'"
         ),
         3
     );
@@ -329,12 +329,12 @@ async fn creation_is_atomic_and_concurrent_duplicates_have_one_winner() {
         (Ok(_), Err(AuthError::UsernameTaken)) | (Err(AuthError::UsernameTaken), Ok(_))
     ));
     assert_eq!(
-        count(&mut db.conn, "SELECT count(*) FROM surge.identity"),
+        count(&mut db.conn, "SELECT count(*) FROM pyratite.identity"),
         1
     );
     // Make the address insert fail after the identity insert succeeded.
     #[cfg(feature = "postgres")]
-    exec(&mut db.conn, "ALTER TABLE surge.address ADD CONSTRAINT test_failure CHECK (local_part <> 'test-failure')");
+    exec(&mut db.conn, "ALTER TABLE pyratite.address ADD CONSTRAINT test_failure CHECK (local_part <> 'test-failure')");
     #[cfg(feature = "sqlite")]
     exec(&mut db.conn, "CREATE TRIGGER test_failure BEFORE INSERT ON address
         WHEN NEW.local_part = 'test-failure' BEGIN SELECT RAISE(ABORT, 'test failure'); END");
@@ -345,7 +345,7 @@ async fn creation_is_atomic_and_concurrent_duplicates_have_one_winner() {
             .is_err()
     );
     assert_eq!(
-        count(&mut db.conn, "SELECT count(*) FROM surge.identity"),
+        count(&mut db.conn, "SELECT count(*) FROM pyratite.identity"),
         1,
         "address failure must roll back the identity"
     );
@@ -356,7 +356,7 @@ async fn creation_is_atomic_and_concurrent_duplicates_have_one_winner() {
         Err(AuthError::NotFound)
     ));
     #[cfg(feature = "postgres")]
-    exec(&mut db.conn, "ALTER TABLE surge.address DROP CONSTRAINT test_failure");
+    exec(&mut db.conn, "ALTER TABLE pyratite.address DROP CONSTRAINT test_failure");
     #[cfg(feature = "sqlite")]
     exec(&mut db.conn, "DROP TRIGGER test_failure");
     db.conn.revert_last_migration(MIGRATIONS).unwrap();
@@ -518,7 +518,7 @@ async fn identifiers_route_only_verified_domains_and_explicit_bare_directories()
             .is_some()
     );
     exec(&mut db.conn, &format!(
-            "UPDATE surge.domain SET verified_at = NULL WHERE directory_id = '{pending}'"
+            "UPDATE pyratite.domain SET verified_at = NULL WHERE directory_id = '{pending}'"
         ));
     assert_eq!(
         db.engine
@@ -574,7 +574,7 @@ async fn identifier_resolution_preserves_dots_and_ignores_unheld_and_retired_add
         );
     }
     exec(&mut db.conn, &format!(
-        "INSERT INTO surge.address (directory_id, local_part, state) VALUES
+        "INSERT INTO pyratite.address (directory_id, local_part, state) VALUES
         ('{managed}', 'reserved', 'reserved'), ('{managed}', 'role', 'active'), ('{managed}', 'retired', 'retired')"
     ));
     for raw in [
@@ -612,7 +612,7 @@ async fn identifier_resolution_preserves_dots_and_ignores_unheld_and_retired_add
     );
     // Existing names continue resolving if the creation policy later changes.
     exec(&mut db.conn, &format!(
-            "UPDATE surge.directory SET name_policy = 'slug' WHERE id = '{managed}'"
+            "UPDATE pyratite.directory SET name_policy = 'slug' WHERE id = '{managed}'"
         ));
     assert_eq!(
         db.engine

@@ -34,7 +34,7 @@ impl TestDb {
 
     #[cfg(feature = "sqlite")]
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("surge-test-{}.db", Uuid::now_v7().simple()));
+        let path = std::env::temp_dir().join(format!("pyratite-test-{}.db", Uuid::now_v7().simple()));
         Self {
             url: format!("sqlite://{}", path.display()),
             path,

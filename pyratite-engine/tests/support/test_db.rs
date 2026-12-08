@@ -58,7 +58,7 @@ impl TestDb {
     pub fn new() -> Self {
         let admin_url = std::env::var("DATABASE_URL")
             .expect("DATABASE_URL must name a PostgreSQL role that can create databases");
-        let name = format!("surge_test_{}", uuid::Uuid::now_v7().simple());
+        let name = format!("pyratite_test_{}", uuid::Uuid::now_v7().simple());
         diesel::PgConnection::establish(&admin_url)
             .unwrap()
             .batch_execute(&format!("CREATE DATABASE {name}"))
@@ -74,7 +74,7 @@ impl TestDb {
 
     #[cfg(feature = "sqlite")]
     pub fn new() -> Self {
-        let file = format!("surge-test-{}.db", uuid::Uuid::now_v7().simple());
+        let file = format!("pyratite-test-{}.db", uuid::Uuid::now_v7().simple());
         let path = std::env::temp_dir().join(file);
         Self {
             url: format!("sqlite://{}", path.display()),
@@ -173,7 +173,7 @@ pub async fn async_connect(url: &str) -> AsyncConn {
 }
 
 /// Raw SQL written for PostgreSQL, adapted to this build's backend. On
-/// SQLite: the `surge.` schema prefix is dropped (SQLite has no schemas),
+/// SQLite: the `pyratite.` schema prefix is dropped (SQLite has no schemas),
 /// quoted UUID literals (`'0190...-...'`) become 16-byte blob literals, and
 /// `now()` becomes the current time in the engine's text format. Anything
 /// else must already be portable. On PostgreSQL the SQL is unchanged.
@@ -191,8 +191,8 @@ pub fn portable(sql: &str) -> String {
         while i < sql.len() {
             let rest = &sql[i..];
             let boundary = i == 0 || matches!(bytes[i - 1], b' ' | b'\n' | b'\t' | b'(' | b',');
-            if boundary && rest.starts_with("surge.") {
-                i += "surge.".len();
+            if boundary && rest.starts_with("pyratite.") {
+                i += "pyratite.".len();
                 continue;
             }
             if rest.len() >= 38 && rest.as_bytes()[0] == b'\'' && rest.as_bytes()[37] == b'\'' {

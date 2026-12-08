@@ -32,7 +32,7 @@ struct Source {
 
 fn source(conn: &mut PgConnection) -> String {
     diesel::sql_query(format!(
-        "SELECT registration_source FROM surge.oauth_client WHERE client_id = '{CLIENT}'"
+        "SELECT registration_source FROM pyratite.oauth_client WHERE client_id = '{CLIENT}'"
     ))
     .get_result::<Source>(conn)
     .unwrap()
@@ -41,7 +41,7 @@ fn source(conn: &mut PgConnection) -> String {
 
 fn insert_client(conn: &mut PgConnection, id: &str, source: &str, first_party: bool) -> bool {
     conn.batch_execute(&format!(
-        "INSERT INTO surge.oauth_client (client_id, client_name, redirect_uris, scopes, \
+        "INSERT INTO pyratite.oauth_client (client_id, client_name, redirect_uris, scopes, \
              registration_source, registrar_service_id, first_party, scope_ceiling_explicit) \
          VALUES ('{id}', 'Client', ARRAY['https://client.migration.test/cb'], ARRAY['mcp:read'], \
              '{source}', '{REGISTRAR}', {first_party}, true)"
@@ -71,7 +71,7 @@ fn scratch_url(base: &str, name: &str) -> String {
 #[ignore = "requires a Postgres role that can create databases via DATABASE_URL"]
 fn registrar_clients_are_renamed_and_constrained() {
     let base = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
-    let name = format!("surge_registrar_migration_{}", Uuid::now_v7().simple());
+    let name = format!("pyratite_registrar_migration_{}", Uuid::now_v7().simple());
     let mut admin = PgConnection::establish(&base).unwrap();
     diesel::sql_query(format!("CREATE DATABASE {name}"))
         .execute(&mut admin)
@@ -103,7 +103,7 @@ fn exercise(url: &str) {
     assert!(!insert_client(&mut conn, "aeg_cid_first", "registrar", true));
     assert!(conn
         .batch_execute(
-            "INSERT INTO surge.oauth_client (client_id, client_name, redirect_uris, scopes, \
+            "INSERT INTO pyratite.oauth_client (client_id, client_name, redirect_uris, scopes, \
                  registration_source, scope_ceiling_explicit) \
              VALUES ('aeg_cid_orphan', 'Client', ARRAY['https://client.migration.test/cb'], \
                  ARRAY['mcp:read'], 'registrar', true)"

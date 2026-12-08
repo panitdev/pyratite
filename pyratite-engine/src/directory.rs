@@ -27,11 +27,11 @@ pub struct Directory {
 // `name_policy` as an enum, so reads cast both to text; SQLite stores text.
 #[cfg(feature = "postgres")]
 mod sql {
-    pub const INSERT: &str = "INSERT INTO surge.directory (id, kind, signup_policy, name_policy) VALUES ($1, $2, $3, $4::surge.name_policy) RETURNING id, kind, primary_domain::text, signup_policy, name_policy::text";
-    pub const UPDATE: &str = "UPDATE surge.directory SET kind = COALESCE($2, kind), signup_policy = COALESCE($3, signup_policy) WHERE id = $1 RETURNING id, kind, primary_domain::text, signup_policy, name_policy::text";
-    pub const GET: &str = "SELECT id, kind, primary_domain::text, signup_policy, name_policy::text FROM surge.directory WHERE id = $1";
-    pub const LIST: &str = "SELECT id, kind, primary_domain::text, signup_policy, name_policy::text FROM surge.directory ORDER BY id";
-    pub const GRANT_ROLE: &str = "INSERT INTO surge.directory_role (identity_id, directory_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING";
+    pub const INSERT: &str = "INSERT INTO pyratite.directory (id, kind, signup_policy, name_policy) VALUES ($1, $2, $3, $4::pyratite.name_policy) RETURNING id, kind, primary_domain::text, signup_policy, name_policy::text";
+    pub const UPDATE: &str = "UPDATE pyratite.directory SET kind = COALESCE($2, kind), signup_policy = COALESCE($3, signup_policy) WHERE id = $1 RETURNING id, kind, primary_domain::text, signup_policy, name_policy::text";
+    pub const GET: &str = "SELECT id, kind, primary_domain::text, signup_policy, name_policy::text FROM pyratite.directory WHERE id = $1";
+    pub const LIST: &str = "SELECT id, kind, primary_domain::text, signup_policy, name_policy::text FROM pyratite.directory ORDER BY id";
+    pub const GRANT_ROLE: &str = "INSERT INTO pyratite.directory_role (identity_id, directory_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING";
 }
 #[cfg(feature = "sqlite")]
 mod sql {

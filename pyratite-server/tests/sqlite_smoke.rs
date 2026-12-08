@@ -20,7 +20,7 @@ struct TempDb(std::path::PathBuf);
 
 impl TempDb {
     fn new() -> Self {
-        let name = format!("surge-sqlite-smoke-{}.db", uuid::Uuid::new_v4().simple());
+        let name = format!("pyratite-sqlite-smoke-{}.db", uuid::Uuid::new_v4().simple());
         Self(std::env::temp_dir().join(name))
     }
 

@@ -9,9 +9,9 @@ use tracing_subscriber::EnvFilter;
 /// A local PostgreSQL database, or a SQLite file in the working directory
 /// when built with `--no-default-features --features sqlite`.
 #[cfg(feature = "postgres")]
-const DEFAULT_DATABASE_URL: &str = "postgres://localhost/surge_demo_embedded";
+const DEFAULT_DATABASE_URL: &str = "postgres://localhost/pyratite_demo_embedded";
 #[cfg(feature = "sqlite")]
-const DEFAULT_DATABASE_URL: &str = "sqlite://./surge-demo-embedded.db";
+const DEFAULT_DATABASE_URL: &str = "sqlite://./pyratite-demo-embedded.db";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

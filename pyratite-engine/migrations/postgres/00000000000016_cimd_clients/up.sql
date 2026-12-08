@@ -10,8 +10,8 @@
 --
 -- The invariants below are the ones the rest of the design relies on, stated
 -- where a future code path cannot forget them.
-ALTER TABLE surge.oauth_client DROP CONSTRAINT oauth_client_registration_source;
-ALTER TABLE surge.oauth_client
+ALTER TABLE pyratite.oauth_client DROP CONSTRAINT oauth_client_registration_source;
+ALTER TABLE pyratite.oauth_client
     ADD CONSTRAINT oauth_client_registration_source
         CHECK (registration_source IN ('admin', 'dynamic', 'platform', 'cimd')),
     -- A self-declared client can never skip consent.

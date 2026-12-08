@@ -7,10 +7,10 @@
 -- authenticate. An unverified row is a pending claim (an address someone
 -- typed into account settings), and carries no authority until whoever
 -- established proof of control sets the timestamp.
-CREATE TABLE surge.identity_link (
+CREATE TABLE pyratite.identity_link (
     provider    TEXT        NOT NULL,
     subject     TEXT        NOT NULL,
-    identity_id UUID        NOT NULL REFERENCES surge.identity(id) ON DELETE CASCADE,
+    identity_id UUID        NOT NULL REFERENCES pyratite.identity(id) ON DELETE CASCADE,
     verified_at TIMESTAMPTZ,
     linked_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (provider, subject)
@@ -18,4 +18,4 @@ CREATE TABLE surge.identity_link (
 
 -- Listing an identity's links ("which accounts are connected?") is a
 -- per-identity query; the primary key only serves the reverse direction.
-CREATE INDEX idx_identity_link_identity_id ON surge.identity_link (identity_id);
+CREATE INDEX idx_identity_link_identity_id ON pyratite.identity_link (identity_id);

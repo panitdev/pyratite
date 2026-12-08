@@ -12,7 +12,7 @@
 //! are `#[ignore]`d by default so a plain `cargo test` never touches a
 //! database:
 //!
-//!   DATABASE_URL=postgres://localhost/surge_canary_test \
+//!   DATABASE_URL=postgres://localhost/pyratite_canary_test \
 //!     cargo test -p pyratite-server --test trusted_proxy -- --ignored
 //!
 //! On SQLite each test uses its own temporary database file:

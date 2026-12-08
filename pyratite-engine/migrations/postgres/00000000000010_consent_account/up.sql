@@ -1,1 +1,1 @@
-ALTER TABLE surge.oauth_consent_flow ADD COLUMN account_id UUID;
+ALTER TABLE pyratite.oauth_consent_flow ADD COLUMN account_id UUID;

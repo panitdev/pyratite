@@ -4,7 +4,7 @@
 //! default:
 //!
 //! ```sh
-//! DATABASE_URL=postgres://localhost/surge_oauth_test \
+//! DATABASE_URL=postgres://localhost/pyratite_oauth_test \
 //!   cargo test -p pyratite-server --test oauth_token -- --ignored
 //! ```
 //!

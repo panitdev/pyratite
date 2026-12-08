@@ -1,8 +1,8 @@
-CREATE SCHEMA IF NOT EXISTS surge;
+CREATE SCHEMA IF NOT EXISTS pyratite;
 
 CREATE EXTENSION IF NOT EXISTS citext;
 
-CREATE TABLE surge.identity (
+CREATE TABLE pyratite.identity (
     id UUID PRIMARY KEY,
     username CITEXT UNIQUE NOT NULL,
     display_name TEXT NOT NULL,
@@ -12,26 +12,26 @@ CREATE TABLE surge.identity (
     updated_at TIMESTAMPTZ NOT NULL
 );
 
-CREATE TABLE surge.credential_password (
-    identity_id UUID PRIMARY KEY REFERENCES surge.identity(id) ON DELETE CASCADE,
+CREATE TABLE pyratite.credential_password (
+    identity_id UUID PRIMARY KEY REFERENCES pyratite.identity(id) ON DELETE CASCADE,
     hash TEXT NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL
 );
 
-CREATE TABLE surge.session (
+CREATE TABLE pyratite.session (
     id UUID PRIMARY KEY,
     token_hash BYTEA UNIQUE NOT NULL,
-    identity_id UUID NOT NULL REFERENCES surge.identity(id) ON DELETE CASCADE,
+    identity_id UUID NOT NULL REFERENCES pyratite.identity(id) ON DELETE CASCADE,
     authenticated_via JSONB NOT NULL,
     issued_at TIMESTAMPTZ NOT NULL,
     expires_at TIMESTAMPTZ NOT NULL,
     revoked_at TIMESTAMPTZ
 );
 
-CREATE INDEX idx_session_identity ON surge.session(identity_id);
-CREATE INDEX idx_session_expires ON surge.session(expires_at) WHERE revoked_at IS NULL;
+CREATE INDEX idx_session_identity ON pyratite.session(identity_id);
+CREATE INDEX idx_session_expires ON pyratite.session(expires_at) WHERE revoked_at IS NULL;
 
-CREATE TABLE surge.login_flow (
+CREATE TABLE pyratite.login_flow (
     id TEXT PRIMARY KEY,
     return_to TEXT,
     csrf_token TEXT NOT NULL,
@@ -42,14 +42,14 @@ CREATE TABLE surge.login_flow (
     created_at TIMESTAMPTZ NOT NULL
 );
 
-CREATE TABLE surge.invite_code (
+CREATE TABLE pyratite.invite_code (
     code_hash BYTEA PRIMARY KEY,
     created_at TIMESTAMPTZ NOT NULL,
-    used_by UUID REFERENCES surge.identity(id),
+    used_by UUID REFERENCES pyratite.identity(id),
     used_at TIMESTAMPTZ
 );
 
-CREATE TABLE surge.service (
+CREATE TABLE pyratite.service (
     id UUID PRIMARY KEY,
     name TEXT NOT NULL,
     token_hash BYTEA UNIQUE NOT NULL,
@@ -59,7 +59,7 @@ CREATE TABLE surge.service (
     revoked_at TIMESTAMPTZ
 );
 
-CREATE TABLE surge.audit_log (
+CREATE TABLE pyratite.audit_log (
     id BIGSERIAL PRIMARY KEY,
     at TIMESTAMPTZ NOT NULL,
     actor JSONB NOT NULL,
@@ -68,12 +68,12 @@ CREATE TABLE surge.audit_log (
     detail JSONB
 );
 
-CREATE INDEX idx_audit_log_at ON surge.audit_log(at);
-CREATE INDEX idx_audit_log_action ON surge.audit_log(action);
+CREATE INDEX idx_audit_log_at ON pyratite.audit_log(at);
+CREATE INDEX idx_audit_log_action ON pyratite.audit_log(action);
 
 -- Neutral windowed-counter store. Knows nothing about IPs, actions, or
 -- thresholds; callers compose the key and own the policy.
-CREATE TABLE surge.rate_limit_window (
+CREATE TABLE pyratite.rate_limit_window (
     key TEXT NOT NULL,
     window_start TIMESTAMPTZ NOT NULL,
     count INT NOT NULL DEFAULT 0,

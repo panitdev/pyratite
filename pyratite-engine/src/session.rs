@@ -143,7 +143,7 @@ impl Engine {
 
                 diesel::sql_query(
                     #[cfg(feature = "postgres")]
-                    "DELETE FROM surge.browser_session_account a USING surge.session s, surge.identity i
+                    "DELETE FROM pyratite.browser_session_account a USING pyratite.session s, pyratite.identity i
                      WHERE a.browser_session_id = ANY($1) AND a.session_id = s.id
                        AND a.identity_id = i.id
                        AND (i.state <> 'active' OR s.expires_at <= $2 OR s.revoked_at IS NOT NULL)",

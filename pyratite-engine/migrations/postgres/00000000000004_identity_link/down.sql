@@ -1,1 +1,1 @@
-DROP TABLE surge.identity_link;
+DROP TABLE pyratite.identity_link;

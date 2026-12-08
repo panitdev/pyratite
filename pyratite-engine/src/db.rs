@@ -723,7 +723,7 @@ mod sqlite_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_transaction_dropped_midway_is_rolled_back_and_not_reused() {
         let path = std::env::temp_dir().join(format!(
-            "surge-db-cancel-{}.db",
+            "pyratite-db-cancel-{}.db",
             uuid::Uuid::new_v4().simple()
         ));
         let pool = build_pool(path.to_str().unwrap()).unwrap();

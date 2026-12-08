@@ -1,6 +1,6 @@
-ALTER TABLE surge.login_flow
+ALTER TABLE pyratite.login_flow
     DROP CONSTRAINT login_flow_browser_intent,
-    ADD COLUMN bound_legacy_id UUID REFERENCES surge.session(id) ON DELETE CASCADE,
+    ADD COLUMN bound_legacy_id UUID REFERENCES pyratite.session(id) ON DELETE CASCADE,
     ADD CONSTRAINT login_flow_browser_intent CHECK (
         (login_intent = 'legacy' AND bound_browser_id IS NULL AND bound_legacy_id IS NULL)
         OR (login_intent = 'sign_in' AND bound_legacy_id IS NULL)

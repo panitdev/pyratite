@@ -1,2 +1,2 @@
-DROP TABLE surge.oauth_authorization_request;
-ALTER TABLE surge.browser_session DROP COLUMN provisional;
+DROP TABLE pyratite.oauth_authorization_request;
+ALTER TABLE pyratite.browser_session DROP COLUMN provisional;

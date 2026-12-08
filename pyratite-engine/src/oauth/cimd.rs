@@ -285,7 +285,7 @@ fn validate_metadata(metadata: &CimdMetadata) -> Result<(), AuthError> {
 }
 
 #[cfg(feature = "postgres")]
-const UPSERT_CIMD_CLIENT: &str = "INSERT INTO surge.oauth_client \
+const UPSERT_CIMD_CLIENT: &str = "INSERT INTO pyratite.oauth_client \
             (client_id, client_secret_hash, client_name, client_uri, logo_uri, redirect_uris, \
              grant_types, scopes, token_endpoint_auth_method, registration_source, \
              first_party, trust_state, created_at, audience_restricted, scope_ceiling_explicit, last_used_at) \
@@ -295,7 +295,7 @@ const UPSERT_CIMD_CLIENT: &str = "INSERT INTO surge.oauth_client \
             logo_uri = EXCLUDED.logo_uri, redirect_uris = EXCLUDED.redirect_uris, \
             grant_types = EXCLUDED.grant_types, scopes = EXCLUDED.scopes, \
             scope_ceiling_explicit = EXCLUDED.scope_ceiling_explicit, last_used_at = EXCLUDED.last_used_at \
-          WHERE surge.oauth_client.revoked_at IS NULL";
+          WHERE pyratite.oauth_client.revoked_at IS NULL";
 #[cfg(feature = "sqlite")]
 const UPSERT_CIMD_CLIENT: &str = "INSERT INTO oauth_client \
             (client_id, client_secret_hash, client_name, client_uri, logo_uri, redirect_uris, \
@@ -384,19 +384,19 @@ impl Engine {
                     {
                         let rows = diesel::sql_query(
                             "WITH doomed AS ( \
-                               SELECT c.client_id FROM surge.oauth_client c \
+                               SELECT c.client_id FROM pyratite.oauth_client c \
                                 WHERE c.registration_source = 'cimd' \
                                   AND c.revoked_at IS NULL \
                                   AND COALESCE(c.last_used_at, c.created_at) < $1 \
-                                  AND NOT EXISTS (SELECT 1 FROM surge.oauth_consent x WHERE x.client_id = c.client_id) \
-                                  AND NOT EXISTS (SELECT 1 FROM surge.oauth_refresh_token x WHERE x.client_id = c.client_id) \
-                                  AND NOT EXISTS (SELECT 1 FROM surge.oauth_authorization_code x WHERE x.client_id = c.client_id) \
-                                  AND NOT EXISTS (SELECT 1 FROM surge.oauth_consent_flow x WHERE x.client_id = c.client_id) \
-                                  AND NOT EXISTS (SELECT 1 FROM surge.oauth_authorization_request x \
+                                  AND NOT EXISTS (SELECT 1 FROM pyratite.oauth_consent x WHERE x.client_id = c.client_id) \
+                                  AND NOT EXISTS (SELECT 1 FROM pyratite.oauth_refresh_token x WHERE x.client_id = c.client_id) \
+                                  AND NOT EXISTS (SELECT 1 FROM pyratite.oauth_authorization_code x WHERE x.client_id = c.client_id) \
+                                  AND NOT EXISTS (SELECT 1 FROM pyratite.oauth_consent_flow x WHERE x.client_id = c.client_id) \
+                                  AND NOT EXISTS (SELECT 1 FROM pyratite.oauth_authorization_request x \
                                                    WHERE x.request->>'client_id' = c.client_id) \
                                 FOR UPDATE OF c SKIP LOCKED \
                              ), gone AS ( \
-                               DELETE FROM surge.oauth_client \
+                               DELETE FROM pyratite.oauth_client \
                                 WHERE client_id IN (SELECT client_id FROM doomed) \
                                RETURNING 1 \
                              ) SELECT count(*)::bigint AS n FROM gone",

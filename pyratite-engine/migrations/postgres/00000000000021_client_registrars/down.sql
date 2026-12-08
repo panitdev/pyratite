@@ -1,1 +1,1 @@
-ALTER TABLE surge.oauth_resource DROP COLUMN allowed_client_registrars;
+ALTER TABLE pyratite.oauth_resource DROP COLUMN allowed_client_registrars;

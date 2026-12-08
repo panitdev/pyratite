@@ -62,7 +62,7 @@ impl Default for RateLimitConfig {
 }
 
 /// Postgres-backed `RateLimiter` over `Engine::bump_and_count`
-/// (`surge.rate_limit_window`), sharing the same pool as the provider it
+/// (`pyratite.rate_limit_window`), sharing the same pool as the provider it
 /// stands in front of. Fixed-window bucketing; backoff via `retry_after`,
 /// not a hard lockout. `(ip)` and `(username)` are bumped and checked
 /// independently, so either alone can trip the limit.

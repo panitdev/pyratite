@@ -1,7 +1,7 @@
 //! Identifier-first login flows across directories.
 //!
 //! ```sh
-//! DATABASE_URL=postgres://surge_test@127.0.0.1:55444/postgres cargo test -p pyratite-server --test flow_identify -- --ignored
+//! DATABASE_URL=postgres://pyratite_test@127.0.0.1:55444/postgres cargo test -p pyratite-server --test flow_identify -- --ignored
 //! cargo test -p pyratite-server --no-default-features --features sqlite --test flow_identify
 //! ```
 
@@ -95,7 +95,7 @@ impl Harness {
         let managed = Uuid::now_v7();
         let unverified = Uuid::now_v7();
         let mut conn = db.conn();
-        test_db::exec(&mut conn, &format!("INSERT INTO surge.directory (id, kind) VALUES ('{managed}', 'managed'), ('{unverified}', 'managed')"));
+        test_db::exec(&mut conn, &format!("INSERT INTO pyratite.directory (id, kind) VALUES ('{managed}', 'managed'), ('{unverified}', 'managed')"));
         for (directory, domain, verified) in [
             (open, "open.test", true),
             (managed, "managed.test", true),
@@ -435,7 +435,7 @@ async fn credentials_and_signup_use_only_the_immutable_binding() {
     test_db::exec(
         &mut h.conn,
         &format!(
-            "UPDATE surge.directory SET signup_policy='admin_only' WHERE id='{}'",
+            "UPDATE pyratite.directory SET signup_policy='admin_only' WHERE id='{}'",
             h.open
         ),
     );

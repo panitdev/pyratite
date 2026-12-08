@@ -9,7 +9,7 @@
 //! database. To run them, point `DATABASE_URL` at a disposable Postgres
 //! (never a shared/production instance) and run:
 //!
-//!   DATABASE_URL=postgres://localhost/surge_canary_test \
+//!   DATABASE_URL=postgres://localhost/pyratite_canary_test \
 //!     cargo test -p pyratite-server --test login_return_to_optional -- --ignored
 
 #[path = "../../pyratite-engine/tests/support/test_db.rs"]

@@ -13,7 +13,7 @@
 -- reserved only after its registration is deleted and cannot be registered
 -- again until the reservation ends; an expired leftover is replaced by the
 -- next deletion).
-CREATE TABLE surge.oauth_resource_reservation (
+CREATE TABLE pyratite.oauth_resource_reservation (
     resource_uri        TEXT PRIMARY KEY,
     -- The deleted registration. Lets a retried delete that names this id
     -- recognise that it already happened instead of touching a successor.
@@ -26,4 +26,4 @@ CREATE TABLE surge.oauth_resource_reservation (
 );
 
 CREATE INDEX idx_oauth_resource_reservation_until
-    ON surge.oauth_resource_reservation (reserved_until);
+    ON pyratite.oauth_resource_reservation (reserved_until);

@@ -5,7 +5,7 @@
 //! Real end-to-end tests against a live Postgres, `#[ignore]`d by default so a
 //! plain `cargo test` never touches a database. To run:
 //!
-//!   DATABASE_URL=postgres://localhost/surge_canary_test \
+//!   DATABASE_URL=postgres://localhost/pyratite_canary_test \
 //!     cargo test -p pyratite-server --test second_factors -- --ignored
 
 #[path = "../../pyratite-engine/tests/support/test_db.rs"]

@@ -281,7 +281,7 @@ CREATE TABLE oauth_resource (
     CONSTRAINT oauth_resource_service_owner
         CHECK ((registration_source = 'service') = (service_id IS NOT NULL)),
     CONSTRAINT oauth_resource_userinfo_audience
-        CHECK ((registration_source = 'userinfo') = (resource_uri = 'urn:surge:oauth:userinfo'))
+        CHECK ((registration_source = 'userinfo') = (resource_uri = 'urn:pyratite:oauth:userinfo'))
 );
 CREATE INDEX idx_oauth_resource_service ON oauth_resource (service_id);
 
@@ -441,16 +441,16 @@ SELECT X'00000000000000000000000000000001', value, 'reserved'
 FROM json_each('[
     "abuse", "admin", "administrator", "autoconfig", "autodiscover", "ftp",
     "hostmaster", "info", "mailer-daemon", "marketing", "no-reply", "noc",
-    "noreply", "postmaster", "root", "sales", "security", "spam", "support",
-    "surge", "sysadmin", "usenet", "uucp", "webmaster", "www"
+    "noreply", "postmaster", "pyratite", "root", "sales", "security", "spam",
+    "support", "sysadmin", "usenet", "uucp", "webmaster", "www"
 ]');
 
 INSERT INTO oauth_resource
     (id, resource_uri, registration_source, scope_descriptions, created_at)
 VALUES (
     X'feb757bb587745ba8bd47538ba749441',
-    'urn:surge:oauth:userinfo',
+    'urn:pyratite:oauth:userinfo',
     'userinfo',
-    '{"openid": "Sign in with your Surge account"}',
+    '{"openid": "Sign in with your Pyratite account"}',
     '2026-12-08 00:00:00+00:00'
 );

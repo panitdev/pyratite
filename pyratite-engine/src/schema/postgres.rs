@@ -1,13 +1,13 @@
 pub mod sql_types {
     #[derive(diesel::sql_types::SqlType, diesel::query_builder::QueryId)]
-    #[diesel(postgres_type(name = "name_policy", schema = "surge"))]
+    #[diesel(postgres_type(name = "name_policy", schema = "pyratite"))]
     pub struct NamePolicy;
 }
 
 diesel::table! {
     use crate::db::sql_types::*;
     use super::sql_types::NamePolicy;
-    surge.directory (id) {
+    pyratite.directory (id) {
         id -> Uuid,
         kind -> Text,
         primary_domain -> Nullable<Text>,
@@ -19,7 +19,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.domain (name) {
+    pyratite.domain (name) {
         name -> Text,
         directory_id -> Uuid,
         verified_at -> Nullable<Timestamptz>,
@@ -32,7 +32,7 @@ diesel::joinable!(domain -> directory (directory_id));
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.address (id) {
+    pyratite.address (id) {
         id -> Uuid,
         directory_id -> Uuid,
         local_part -> Text,
@@ -47,7 +47,7 @@ diesel::joinable!(identity -> directory (directory_id));
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.identity (id) {
+    pyratite.identity (id) {
         id -> Uuid,
         directory_id -> Uuid,
         display_name -> Text,
@@ -61,7 +61,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.credential_password (identity_id) {
+    pyratite.credential_password (identity_id) {
         identity_id -> Uuid,
         hash -> Text,
         updated_at -> Timestamptz,
@@ -71,7 +71,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.credential_totp (identity_id) {
+    pyratite.credential_totp (identity_id) {
         identity_id -> Uuid,
         secret_encrypted -> Text,
         confirmed_at -> Nullable<Timestamptz>,
@@ -84,7 +84,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.credential_passphrase (identity_id) {
+    pyratite.credential_passphrase (identity_id) {
         identity_id -> Uuid,
         hash -> Text,
         updated_at -> Timestamptz,
@@ -95,7 +95,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.session (id) {
+    pyratite.session (id) {
         id -> Uuid,
         token_hash -> Bytea,
         identity_id -> Uuid,
@@ -109,7 +109,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.login_flow (id) {
+    pyratite.login_flow (id) {
         id -> Text,
         return_to -> Nullable<Text>,
         csrf_token -> Text,
@@ -131,7 +131,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.invite_code (code_hash) {
+    pyratite.invite_code (code_hash) {
         code_hash -> Bytea,
         created_at -> Timestamptz,
         used_by -> Nullable<Uuid>,
@@ -142,7 +142,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.service (id) {
+    pyratite.service (id) {
         id -> Uuid,
         name -> Text,
         token_hash -> Bytea,
@@ -156,7 +156,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.audit_log (id) {
+    pyratite.audit_log (id) {
         id -> Int8,
         at -> Timestamptz,
         actor -> Jsonb,
@@ -169,7 +169,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.identity_link (provider, subject) {
+    pyratite.identity_link (provider, subject) {
         provider -> Text,
         subject -> Text,
         identity_id -> Uuid,
@@ -181,7 +181,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.rate_limit_window (key, window_start) {
+    pyratite.rate_limit_window (key, window_start) {
         key -> Text,
         window_start -> Timestamptz,
         count -> Int4,
@@ -191,7 +191,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.oauth_client (client_id) {
+    pyratite.oauth_client (client_id) {
         client_id -> Text,
         client_secret_hash -> Nullable<Bytea>,
         client_name -> Text,
@@ -216,7 +216,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.oauth_resource (id) {
+    pyratite.oauth_resource (id) {
         resource_uri -> Text,
         service_id -> Nullable<Uuid>,
         scopes -> Array<Text>,
@@ -235,7 +235,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.oauth_client_audience (client_id, registration_id) {
+    pyratite.oauth_client_audience (client_id, registration_id) {
         client_id -> Text,
         registration_id -> Uuid,
     }
@@ -244,7 +244,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.oauth_consent (client_id, identity_id, registration_id) {
+    pyratite.oauth_consent (client_id, identity_id, registration_id) {
         client_id -> Text,
         identity_id -> Uuid,
         resource_uri -> Text,
@@ -258,7 +258,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.oauth_consent_flow (id) {
+    pyratite.oauth_consent_flow (id) {
         id -> Text,
         client_id -> Text,
         identity_id -> Uuid,
@@ -282,7 +282,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.oauth_authorization_code (code_hash) {
+    pyratite.oauth_authorization_code (code_hash) {
         code_hash -> Bytea,
         client_id -> Text,
         identity_id -> Uuid,
@@ -303,7 +303,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.oauth_refresh_token (token_hash) {
+    pyratite.oauth_refresh_token (token_hash) {
         token_hash -> Bytea,
         client_id -> Text,
         identity_id -> Uuid,
@@ -323,7 +323,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.oauth_signing_key (kid) {
+    pyratite.oauth_signing_key (kid) {
         kid -> Text,
         algorithm -> Text,
         private_key_encrypted -> Text,
@@ -341,7 +341,7 @@ diesel::joinable!(identity_link -> identity (identity_id));
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.browser_session (id) {
+    pyratite.browser_session (id) {
         id -> Uuid,
         token_hash -> Bytea,
         issued_at -> Timestamptz,
@@ -355,7 +355,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.browser_session_account (browser_session_id, account_id) {
+    pyratite.browser_session_account (browser_session_id, account_id) {
         browser_session_id -> Uuid,
         account_id -> Uuid,
         identity_id -> Uuid,
@@ -398,7 +398,7 @@ diesel::allow_tables_to_appear_in_same_query!(
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.oauth_authorization_request (id) {
+    pyratite.oauth_authorization_request (id) {
         id -> Text,
         browser_id -> Nullable<Uuid>,
         legacy_id -> Nullable<Uuid>,
@@ -413,7 +413,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.oauth_resource_reservation (resource_uri) {
+    pyratite.oauth_resource_reservation (resource_uri) {
         resource_uri -> Text,
         registration_id -> Uuid,
         registration_source -> Text,
@@ -427,7 +427,7 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    surge.oauth_access_ttl_high_water (singleton) {
+    pyratite.oauth_access_ttl_high_water (singleton) {
         singleton -> Bool,
         max_access_ttl_secs -> Int8,
     }

@@ -1,1 +1,1 @@
-ALTER TABLE surge.oauth_resource DROP COLUMN cimd_open;
+ALTER TABLE pyratite.oauth_resource DROP COLUMN cimd_open;

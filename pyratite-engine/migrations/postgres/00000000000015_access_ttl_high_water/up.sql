@@ -4,7 +4,7 @@
 -- after the setting is lowered, and because the operator CLI does not read
 -- the server's environment. Raised at server startup; never lowered
 -- automatically.
-CREATE TABLE surge.oauth_access_ttl_high_water (
+CREATE TABLE pyratite.oauth_access_ttl_high_water (
     singleton BOOLEAN PRIMARY KEY DEFAULT TRUE CHECK (singleton),
     max_access_ttl_secs BIGINT NOT NULL CHECK (max_access_ttl_secs > 0)
 );

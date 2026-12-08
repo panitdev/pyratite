@@ -1,4 +1,4 @@
-//! DATABASE_URL=postgres://surge_test@127.0.0.1:55449/postgres cargo test -p pyratite-server --test provider_identifiers -- --ignored
+//! DATABASE_URL=postgres://pyratite_test@127.0.0.1:55449/postgres cargo test -p pyratite-server --test provider_identifiers -- --ignored
 //! cargo test -p pyratite-server --no-default-features --features sqlite --test provider_identifiers
 //!
 //! The AuthProvider trait resolves identifiers across directories the same
@@ -202,7 +202,7 @@ async fn providers_resolve_identifiers_across_directories() {
     let pending = Uuid::now_v7();
     let mut conn = db.conn();
     test_db::exec(&mut conn, &format!(
-        "INSERT INTO surge.directory (id, kind, name_policy) VALUES \
+        "INSERT INTO pyratite.directory (id, kind, name_policy) VALUES \
          ('{managed}', 'managed', 'slug'), ('{pending}', 'managed', 'slug')"
     ));
     for (id, domain, verified) in [

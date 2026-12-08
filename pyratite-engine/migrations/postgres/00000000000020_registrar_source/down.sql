@@ -1,14 +1,14 @@
 -- Restores the source value and constraint names of migration 13.
-ALTER TABLE surge.oauth_client
+ALTER TABLE pyratite.oauth_client
     DROP CONSTRAINT oauth_client_registrar_is_never_first_party,
     DROP CONSTRAINT oauth_client_registrar_has_registrar,
     DROP CONSTRAINT oauth_client_registration_source;
 
-UPDATE surge.oauth_client
+UPDATE pyratite.oauth_client
 SET registration_source = 'platform'
 WHERE registration_source = 'registrar';
 
-ALTER TABLE surge.oauth_client
+ALTER TABLE pyratite.oauth_client
     ADD CONSTRAINT oauth_client_registration_source
         CHECK (registration_source IN ('admin', 'dynamic', 'platform', 'cimd')),
     ADD CONSTRAINT oauth_client_platform_registrar

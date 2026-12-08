@@ -21,7 +21,7 @@
 //! touches one. To run them, point `DATABASE_URL` at a disposable Postgres
 //! (never a shared/production instance) and run:
 //!
-//!   DATABASE_URL=postgres://localhost/surge_canary_test \
+//!   DATABASE_URL=postgres://localhost/pyratite_canary_test \
 //!     cargo test -p pyratite-server --test cross_version_canary -- --ignored
 //!
 //! On SQLite each test gets its own temporary database file:

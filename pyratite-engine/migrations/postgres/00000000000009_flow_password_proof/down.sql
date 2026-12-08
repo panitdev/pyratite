@@ -1,1 +1,1 @@
-ALTER TABLE surge.login_flow DROP COLUMN password_version;
+ALTER TABLE pyratite.login_flow DROP COLUMN password_version;

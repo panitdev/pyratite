@@ -3,7 +3,7 @@
 //! Authenticated by **service token**, not by client credentials. The caller
 //! here is a resource server asking about a token presented to it, and Surge
 //! already has a mechanism for authenticating those — the `introspect` grant
-//! on `surge.service`. Reusing it means a resource server needs no second
+//! on `pyratite.service`. Reusing it means a resource server needs no second
 //! credential, and it lets the answer be scoped: a service may only ask about
 //! tokens for audiences it owns.
 //!

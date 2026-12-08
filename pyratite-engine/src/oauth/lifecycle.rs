@@ -856,7 +856,7 @@ async fn trim_removed_scopes(
 
     // Drop the removed scopes from each consent, keeping the order of the rest.
     #[cfg(feature = "postgres")]
-    const TRIM_CONSENTS: &str = "UPDATE surge.oauth_consent \
+    const TRIM_CONSENTS: &str = "UPDATE pyratite.oauth_consent \
             SET scopes = ARRAY(SELECT s FROM unnest(scopes) WITH ORDINALITY AS t(s, n) \
                                WHERE s <> ALL($2) ORDER BY n) \
           WHERE registration_id = $1 AND scopes && $2";
@@ -975,7 +975,7 @@ async fn end_ineligible_grants(
         diesel::sql_query(
             #[cfg(feature = "postgres")]
             "SELECT DISTINCT request->>'client_id' AS client_id \
-               FROM surge.oauth_authorization_request \
+               FROM pyratite.oauth_authorization_request \
               WHERE registration_id = $1 AND request->>'client_id' IS NOT NULL",
             #[cfg(feature = "sqlite")]
             "SELECT DISTINCT request->>'client_id' AS client_id \
@@ -1064,7 +1064,7 @@ async fn end_ineligible_grants(
     .map_err(internal)? as u64;
     ended.requests_removed = diesel::sql_query(
         #[cfg(feature = "postgres")]
-        "DELETE FROM surge.oauth_authorization_request \
+        "DELETE FROM pyratite.oauth_authorization_request \
           WHERE registration_id = $1 AND request->>'client_id' = ANY($2)",
         #[cfg(feature = "sqlite")]
         "DELETE FROM oauth_authorization_request \

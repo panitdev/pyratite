@@ -56,7 +56,7 @@ async fn directory_and_address_claims_agree_on_every_surface() {
                 directory::name_policy.eq(diesel::dsl::sql::<
                     pyratite_engine::schema::sql_types::NamePolicy,
                 >(if cfg!(feature = "postgres") {
-                    "'dotted'::surge.name_policy"
+                    "'dotted'::pyratite.name_policy"
                 } else {
                     "'dotted'"
                 })),

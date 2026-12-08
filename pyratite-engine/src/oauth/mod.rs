@@ -204,7 +204,7 @@ impl ResourceSource {
 
 /// Reserved audience for Surge’s UserInfo endpoint. Resource registration
 /// accepts only HTTP(S) URLs, so external resource servers cannot claim it.
-pub const USERINFO_AUDIENCE: &str = "urn:surge:oauth:userinfo";
+pub const USERINFO_AUDIENCE: &str = "urn:pyratite:oauth:userinfo";
 
 /// An audience registration: one resource server at one canonical URI.
 ///

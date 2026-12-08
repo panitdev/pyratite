@@ -180,14 +180,14 @@ impl ServerConfig {
 }
 
 /// `DATABASE_URL` when unset: a local PostgreSQL database on a PostgreSQL
-/// build, `surge.db` in the working directory on a SQLite build.
+/// build, `pyratite.db` in the working directory on a SQLite build.
 #[cfg(feature = "postgres")]
-pub const DEFAULT_DATABASE_URL: &str = "postgres://localhost/surge";
+pub const DEFAULT_DATABASE_URL: &str = "postgres://localhost/pyratite";
 
 /// `DATABASE_URL` when unset: a local PostgreSQL database on a PostgreSQL
-/// build, `surge.db` in the working directory on a SQLite build.
+/// build, `pyratite.db` in the working directory on a SQLite build.
 #[cfg(feature = "sqlite")]
-pub const DEFAULT_DATABASE_URL: &str = "sqlite://./surge.db";
+pub const DEFAULT_DATABASE_URL: &str = "sqlite://./pyratite.db";
 
 /// The configured `DATABASE_URL`, or the build's default, checked against the
 /// backend this binary was compiled for so that a mismatch stops startup with
@@ -361,17 +361,17 @@ mod database_url_tests {
     #[test]
     fn postgres_builds_take_postgres_urls_only() {
         for url in [
-            "postgres://localhost/surge",
-            "postgresql://u:p@db:5432/surge?sslmode=require",
-            "host=localhost dbname=surge",
+            "postgres://localhost/pyratite",
+            "postgresql://u:p@db:5432/pyratite?sslmode=require",
+            "host=localhost dbname=pyratite",
         ] {
             assert_eq!(database_url(Some(url.to_string())).unwrap(), url);
         }
         for url in [
-            "sqlite:///data/surge.db",
-            "sqlite:surge.db",
-            "./surge.db",
-            "surge.db",
+            "sqlite:///data/pyratite.db",
+            "sqlite:pyratite.db",
+            "./pyratite.db",
+            "pyratite.db",
         ] {
             let e = err(url);
             assert!(
@@ -379,41 +379,41 @@ mod database_url_tests {
                 "{url}: {e}"
             );
         }
-        assert!(err("mysql://localhost/surge").contains("unsupported scheme `mysql:`"));
+        assert!(err("mysql://localhost/pyratite").contains("unsupported scheme `mysql:`"));
     }
 
     #[cfg(feature = "sqlite")]
     #[test]
     fn sqlite_builds_take_sqlite_urls_and_paths_only() {
         let dir = std::env::temp_dir();
-        let file = dir.join("surge-config-test.db");
+        let file = dir.join("pyratite-config-test.db");
         let file = file.to_str().unwrap();
         for url in [
             format!("sqlite://{file}"),
             format!("sqlite:{file}"),
             file.to_string(),
-            "sqlite://./surge.db".to_string(),
-            "surge.db".to_string(),
+            "sqlite://./pyratite.db".to_string(),
+            "pyratite.db".to_string(),
             ":memory:".to_string(),
         ] {
             assert_eq!(database_url(Some(url.clone())).unwrap(), url);
         }
-        for url in ["postgres://localhost/surge", "postgresql://db/surge"] {
+        for url in ["postgres://localhost/pyratite", "postgresql://db/pyratite"] {
             let e = err(url);
             assert!(
                 e.contains("PostgreSQL database") && e.contains("supports SQLite only"),
                 "{url}: {e}"
             );
         }
-        assert!(err("mysql://localhost/surge").contains("unsupported scheme `mysql:`"));
+        assert!(err("mysql://localhost/pyratite").contains("unsupported scheme `mysql:`"));
     }
 
     #[cfg(feature = "sqlite")]
     #[test]
     fn a_missing_sqlite_directory_fails_instead_of_being_created() {
         let missing =
-            std::env::temp_dir().join(format!("surge-missing-{}", uuid::Uuid::new_v4().simple()));
-        let url = format!("sqlite://{}/surge.db", missing.display());
+            std::env::temp_dir().join(format!("pyratite-missing-{}", uuid::Uuid::new_v4().simple()));
+        let url = format!("sqlite://{}/pyratite.db", missing.display());
         assert!(err(&url).contains("does not exist"), "{}", err(&url));
         assert!(!missing.exists());
         let dir = std::env::temp_dir();

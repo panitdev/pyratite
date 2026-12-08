@@ -1,4 +1,4 @@
-// The SQLite schema: the same tables as `postgres.rs`, without the `surge.`
+// The SQLite schema: the same tables as `postgres.rs`, without the `pyratite.`
 // schema qualifier (SQLite has none). Column types resolve through
 // `crate::db::sql_types`, which maps them onto SQLite storage. Keep the two
 // files in step: every column added to one belongs in the other.

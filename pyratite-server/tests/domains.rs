@@ -1,7 +1,7 @@
 //! Domain claims and verification.
 //!
 //! ```sh
-//! DATABASE_URL=postgres://surge_test@127.0.0.1:55444/postgres cargo test -p pyratite-server --test domains -- --ignored
+//! DATABASE_URL=postgres://pyratite_test@127.0.0.1:55444/postgres cargo test -p pyratite-server --test domains -- --ignored
 //! cargo test -p pyratite-server --no-default-features --features sqlite --test domains
 //! ```
 
@@ -47,7 +47,7 @@ async fn ownership_operator_verification_and_read_grant() {
     let other = Uuid::now_v7();
     let mut conn = db.conn();
     exec(&mut conn, &format!(
-        "INSERT INTO surge.directory (id, kind) VALUES ('{other}', 'managed')"
+        "INSERT INTO pyratite.directory (id, kind) VALUES ('{other}', 'managed')"
     ));
     let claim = engine
         .attach_domain(directory, "BÜCHER.test", false)
@@ -191,7 +191,7 @@ async fn ownership_operator_verification_and_read_grant() {
     // Races across directories are arbitrated by the database's unique key.
     let third = Uuid::now_v7();
     let fourth = Uuid::now_v7();
-    exec(&mut conn, &format!("INSERT INTO surge.directory (id, kind) VALUES ('{third}', 'managed'), ('{fourth}', 'managed')"));
+    exec(&mut conn, &format!("INSERT INTO pyratite.directory (id, kind) VALUES ('{third}', 'managed'), ('{fourth}', 'managed')"));
     let (a, b) = tokio::join!(
         engine.attach_domain(third, "race.test", true),
         engine.attach_domain(fourth, "RACE.TEST", true)
@@ -212,7 +212,7 @@ async fn list_directory_domains_under_read_grant() {
     let unverified_dir = Uuid::now_v7();
     let mut conn = db.conn();
     exec(&mut conn, &format!(
-        "INSERT INTO surge.directory (id, kind) VALUES \
+        "INSERT INTO pyratite.directory (id, kind) VALUES \
          ('{verified_dir}', 'managed'), ('{unverified_dir}', 'managed')"
     ));
     let verified = engine
