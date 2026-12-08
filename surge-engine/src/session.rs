@@ -140,10 +140,22 @@ impl Engine {
                 .await?;
 
                 diesel::sql_query(
+                    #[cfg(feature = "postgres")]
                     "DELETE FROM surge.browser_session_account a USING surge.session s, surge.identity i
                      WHERE a.browser_session_id = ANY($1) AND a.session_id = s.id
                        AND a.identity_id = i.id
                        AND (i.state <> 'active' OR s.expires_at <= $2 OR s.revoked_at IS NOT NULL)",
+                    // The UUID array is JSON text of hyphenated UUIDs; the
+                    // column holds their 16 bytes.
+                    #[cfg(feature = "sqlite")]
+                    "DELETE FROM browser_session_account
+                     WHERE browser_session_id IN
+                           (SELECT unhex(replace(value, '-', '')) FROM json_each(?1))
+                       AND EXISTS (SELECT 1 FROM session s JOIN identity i ON i.id = s.identity_id
+                                    WHERE s.id = browser_session_account.session_id
+                                      AND i.id = browser_session_account.identity_id
+                                      AND (i.state <> 'active' OR s.expires_at <= ?2
+                                           OR s.revoked_at IS NOT NULL))",
                 )
                 .bind::<crate::db::sql_types::Array<crate::db::sql_types::Uuid>, _>(&browsers)
                 .bind::<crate::db::sql_types::Timestamptz, _>(now)

@@ -112,10 +112,29 @@ impl Engine {
     }
 
     pub async fn can_list_accounts(&self, origin: &str) -> Result<bool, AuthError> {
+        #[cfg(feature = "postgres")]
         let granted = service::table
             .filter(service::revoked_at.is_null())
             .filter(service::grants.contains(vec!["account_list"]))
             .filter(service::return_origins.contains(vec![origin]));
+        // Arrays are JSON text on SQLite: test membership with json_each.
+        #[cfg(feature = "sqlite")]
+        let granted = {
+            use crate::db::sql_types::{Bool, Text};
+            use diesel::dsl::sql;
+            service::table
+                .filter(service::revoked_at.is_null())
+                .filter(sql::<Bool>(
+                    "EXISTS (SELECT 1 FROM json_each(service.grants) WHERE value = 'account_list')",
+                ))
+                .filter(
+                    sql::<Bool>(
+                        "EXISTS (SELECT 1 FROM json_each(service.return_origins) WHERE value = ",
+                    )
+                    .bind::<Text, _>(origin)
+                    .sql(")"),
+                )
+        };
         Ok(diesel::select(diesel::dsl::exists(granted))
             .get_result(&mut self.conn().await?)
             .await?)

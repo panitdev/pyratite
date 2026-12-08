@@ -401,6 +401,19 @@ macro_rules! lock {
 }
 pub(crate) use lock;
 
+/// `column IS NOT DISTINCT FROM value` (PostgreSQL) or `column IS value`
+/// (SQLite): equality that treats two NULLs as equal.
+macro_rules! null_safe_eq {
+    ($column:expr, $value:expr) => {{
+        #[cfg(feature = "postgres")]
+        let expr = diesel::PgExpressionMethods::is_not_distinct_from($column, $value);
+        #[cfg(feature = "sqlite")]
+        let expr = diesel::SqliteExpressionMethods::is($column, $value);
+        expr
+    }};
+}
+pub(crate) use null_safe_eq;
+
 /// Runs `f` in a transaction. Use it for every transaction in the engine.
 ///
 /// PostgreSQL: an ordinary `BEGIN` (read committed); row locks taken with

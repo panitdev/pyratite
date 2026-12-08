@@ -123,11 +123,14 @@ impl Engine {
                             .filter(domain::name.eq(&name))
                             .filter(domain::directory_id.eq(directory_id.db())),
                     )
-                    .set(domain::verified_at.eq(diesel::dsl::sql::<
-                        crate::db::sql_types::Nullable<crate::db::sql_types::Timestamptz>,
-                    >(
-                        "COALESCE(verified_at, now())"
-                    )))
+                    // Keep the first verification time; the engine supplies "now".
+                    .set(domain::verified_at.eq(
+                        diesel::dsl::sql::<
+                            crate::db::sql_types::Nullable<crate::db::sql_types::Timestamptz>,
+                        >("COALESCE(verified_at, ")
+                        .bind::<crate::db::sql_types::Timestamptz, _>(chrono::Utc::now())
+                        .sql(")"),
+                    ))
                     .returning(Domain::as_returning())
                     .get_result::<Domain>(conn)
                     .await?;

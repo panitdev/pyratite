@@ -196,10 +196,10 @@ mod tests {
                 .unwrap();
             let account: Uuid = diesel::insert_into(member::table)
                 .values((
-                    member::account_id.eq(uuid::Uuid::new_v4()),
-                    member::browser_session_id.eq(browser.id),
-                    member::identity_id.eq(*identity.id.as_uuid()),
-                    member::session_id.eq(*issued.session.id.as_uuid()),
+                    member::account_id.eq(uuid::Uuid::new_v4().db()),
+                    member::browser_session_id.eq(browser.id.db()),
+                    member::identity_id.eq(identity.id.as_uuid().db()),
+                    member::session_id.eq(issued.session.id.as_uuid().db()),
                 ))
                 .returning(member::account_id)
                 .get_result(&mut engine.conn().await.unwrap())
@@ -214,8 +214,8 @@ mod tests {
             engine.resolve_browser_session(&browser.token, None).await,
             Err(AuthError::InvalidToken)
         ));
-        diesel::update(browser_session::table.find(browser.id))
-            .set(browser_session::default_account_id.eq(*personal))
+        diesel::update(browser_session::table.find(browser.id.db()))
+            .set(browser_session::default_account_id.eq(personal.db()))
             .execute(&mut engine.conn().await.unwrap())
             .await
             .unwrap();

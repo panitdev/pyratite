@@ -18,7 +18,9 @@
 use chrono::Utc;
 use diesel::prelude::*;
 use crate::db::DbConn;
-use crate::db::sql_types::{Array, BigInt, Bool, Nullable, Text, Timestamptz};
+#[cfg(feature = "postgres")]
+use crate::db::sql_types::BigInt;
+use crate::db::sql_types::{Array, Bool, Nullable, Text, Timestamptz};
 use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{RunQueryDsl};
 
@@ -282,6 +284,31 @@ fn validate_metadata(metadata: &CimdMetadata) -> Result<(), AuthError> {
     })
 }
 
+#[cfg(feature = "postgres")]
+const UPSERT_CIMD_CLIENT: &str = "INSERT INTO surge.oauth_client \
+            (client_id, client_secret_hash, client_name, client_uri, logo_uri, redirect_uris, \
+             grant_types, scopes, token_endpoint_auth_method, registration_source, \
+             first_party, trust_state, created_at, audience_restricted, scope_ceiling_explicit, last_used_at) \
+         VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, 'none', 'cimd', FALSE, 'untrusted', $8, FALSE, $9, $8) \
+         ON CONFLICT (client_id) DO UPDATE SET \
+            client_name = EXCLUDED.client_name, client_uri = EXCLUDED.client_uri, \
+            logo_uri = EXCLUDED.logo_uri, redirect_uris = EXCLUDED.redirect_uris, \
+            grant_types = EXCLUDED.grant_types, scopes = EXCLUDED.scopes, \
+            scope_ceiling_explicit = EXCLUDED.scope_ceiling_explicit, last_used_at = EXCLUDED.last_used_at \
+          WHERE surge.oauth_client.revoked_at IS NULL";
+#[cfg(feature = "sqlite")]
+const UPSERT_CIMD_CLIENT: &str = "INSERT INTO oauth_client \
+            (client_id, client_secret_hash, client_name, client_uri, logo_uri, redirect_uris, \
+             grant_types, scopes, token_endpoint_auth_method, registration_source, \
+             first_party, trust_state, created_at, audience_restricted, scope_ceiling_explicit, last_used_at) \
+         VALUES (?1, NULL, ?2, ?3, ?4, ?5, ?6, ?7, 'none', 'cimd', FALSE, 'untrusted', ?8, FALSE, ?9, ?8) \
+         ON CONFLICT (client_id) DO UPDATE SET \
+            client_name = EXCLUDED.client_name, client_uri = EXCLUDED.client_uri, \
+            logo_uri = EXCLUDED.logo_uri, redirect_uris = EXCLUDED.redirect_uris, \
+            grant_types = EXCLUDED.grant_types, scopes = EXCLUDED.scopes, \
+            scope_ceiling_explicit = EXCLUDED.scope_ceiling_explicit, last_used_at = EXCLUDED.last_used_at \
+          WHERE oauth_client.revoked_at IS NULL";
+
 /// Upserts the shared client row for a validated document. Must run inside
 /// the transaction that creates the consent flow, after the registration is
 /// locked. Concurrent upserts converge on one row; a revoked row is never
@@ -293,19 +320,7 @@ pub(super) async fn upsert_cimd_client(
     validate_metadata(metadata)?;
     // Identity, trust and source columns are deliberately not in the update,
     // and the `WHERE` leaves a revoked tombstone untouched.
-    let changed = diesel::sql_query(
-        "INSERT INTO surge.oauth_client \
-            (client_id, client_secret_hash, client_name, client_uri, logo_uri, redirect_uris, \
-             grant_types, scopes, token_endpoint_auth_method, registration_source, \
-             first_party, trust_state, created_at, audience_restricted, scope_ceiling_explicit, last_used_at) \
-         VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, 'none', 'cimd', FALSE, 'untrusted', $8, FALSE, $9, $8) \
-         ON CONFLICT (client_id) DO UPDATE SET \
-            client_name = EXCLUDED.client_name, client_uri = EXCLUDED.client_uri, \
-            logo_uri = EXCLUDED.logo_uri, redirect_uris = EXCLUDED.redirect_uris, \
-            grant_types = EXCLUDED.grant_types, scopes = EXCLUDED.scopes, \
-            scope_ceiling_explicit = EXCLUDED.scope_ceiling_explicit, last_used_at = EXCLUDED.last_used_at \
-          WHERE surge.oauth_client.revoked_at IS NULL",
-    )
+    let changed = diesel::sql_query(UPSERT_CIMD_CLIENT)
     .bind::<Text, _>(&metadata.client_id)
     .bind::<Text, _>(&metadata.client_name)
     .bind::<Nullable<Text>, _>(metadata.client_uri.as_deref())
@@ -357,6 +372,7 @@ impl Engine {
             - chrono::Duration::from_std(ttl)
                 .map_err(|e| AuthError::Internal(anyhow::anyhow!("cimd ttl out of range: {e}")))?;
         let mut conn = self.conn().await?;
+        #[cfg(feature = "postgres")]
         #[derive(QueryableByName)]
         struct Deleted {
             #[diesel(sql_type = BigInt)]
@@ -364,30 +380,59 @@ impl Engine {
         }
         let deleted = crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
                 async move {
-                    let rows = diesel::sql_query(
-                        "WITH doomed AS ( \
-                           SELECT c.client_id FROM surge.oauth_client c \
-                            WHERE c.registration_source = 'cimd' \
-                              AND c.revoked_at IS NULL \
-                              AND COALESCE(c.last_used_at, c.created_at) < $1 \
-                              AND NOT EXISTS (SELECT 1 FROM surge.oauth_consent x WHERE x.client_id = c.client_id) \
-                              AND NOT EXISTS (SELECT 1 FROM surge.oauth_refresh_token x WHERE x.client_id = c.client_id) \
-                              AND NOT EXISTS (SELECT 1 FROM surge.oauth_authorization_code x WHERE x.client_id = c.client_id) \
-                              AND NOT EXISTS (SELECT 1 FROM surge.oauth_consent_flow x WHERE x.client_id = c.client_id) \
-                              AND NOT EXISTS (SELECT 1 FROM surge.oauth_authorization_request x \
-                                               WHERE x.request->>'client_id' = c.client_id) \
-                            FOR UPDATE OF c SKIP LOCKED \
-                         ), gone AS ( \
-                           DELETE FROM surge.oauth_client \
-                            WHERE client_id IN (SELECT client_id FROM doomed) \
-                           RETURNING 1 \
-                         ) SELECT count(*)::bigint AS n FROM gone",
-                    )
-                    .bind::<Timestamptz, _>(cutoff)
-                    .load::<Deleted>(conn)
-                    .await
-                    .map_err(|e| AuthError::Internal(e.into()))?;
-                    Ok(rows.into_iter().next().map_or(0, |r| r.n))
+                    #[cfg(feature = "postgres")]
+                    {
+                        let rows = diesel::sql_query(
+                            "WITH doomed AS ( \
+                               SELECT c.client_id FROM surge.oauth_client c \
+                                WHERE c.registration_source = 'cimd' \
+                                  AND c.revoked_at IS NULL \
+                                  AND COALESCE(c.last_used_at, c.created_at) < $1 \
+                                  AND NOT EXISTS (SELECT 1 FROM surge.oauth_consent x WHERE x.client_id = c.client_id) \
+                                  AND NOT EXISTS (SELECT 1 FROM surge.oauth_refresh_token x WHERE x.client_id = c.client_id) \
+                                  AND NOT EXISTS (SELECT 1 FROM surge.oauth_authorization_code x WHERE x.client_id = c.client_id) \
+                                  AND NOT EXISTS (SELECT 1 FROM surge.oauth_consent_flow x WHERE x.client_id = c.client_id) \
+                                  AND NOT EXISTS (SELECT 1 FROM surge.oauth_authorization_request x \
+                                                   WHERE x.request->>'client_id' = c.client_id) \
+                                FOR UPDATE OF c SKIP LOCKED \
+                             ), gone AS ( \
+                               DELETE FROM surge.oauth_client \
+                                WHERE client_id IN (SELECT client_id FROM doomed) \
+                               RETURNING 1 \
+                             ) SELECT count(*)::bigint AS n FROM gone",
+                        )
+                        .bind::<Timestamptz, _>(cutoff)
+                        .load::<Deleted>(conn)
+                        .await
+                        .map_err(|e| AuthError::Internal(e.into()))?;
+                        Ok(rows.into_iter().next().map_or(0, |r| r.n))
+                    }
+                    // SQLite has no row locks and no DELETE inside a CTE.
+                    // This transaction holds the write lock (BEGIN
+                    // IMMEDIATE), so no consent-flow creation can upsert or
+                    // reference a candidate between the check and the
+                    // delete, which is one statement anyway.
+                    #[cfg(feature = "sqlite")]
+                    {
+                        let n = diesel::sql_query(
+                            "DELETE FROM oauth_client WHERE client_id IN ( \
+                               SELECT c.client_id FROM oauth_client c \
+                                WHERE c.registration_source = 'cimd' \
+                                  AND c.revoked_at IS NULL \
+                                  AND COALESCE(c.last_used_at, c.created_at) < ?1 \
+                                  AND NOT EXISTS (SELECT 1 FROM oauth_consent x WHERE x.client_id = c.client_id) \
+                                  AND NOT EXISTS (SELECT 1 FROM oauth_refresh_token x WHERE x.client_id = c.client_id) \
+                                  AND NOT EXISTS (SELECT 1 FROM oauth_authorization_code x WHERE x.client_id = c.client_id) \
+                                  AND NOT EXISTS (SELECT 1 FROM oauth_consent_flow x WHERE x.client_id = c.client_id) \
+                                  AND NOT EXISTS (SELECT 1 FROM oauth_authorization_request x \
+                                                   WHERE x.request->>'client_id' = c.client_id))",
+                        )
+                        .bind::<Timestamptz, _>(cutoff)
+                        .execute(conn)
+                        .await
+                        .map_err(|e| AuthError::Internal(e.into()))?;
+                        Ok(n as i64)
+                    }
                 }
                 .scope_boxed()
             })

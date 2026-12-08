@@ -56,7 +56,7 @@
 //! token outlives a reservation that began after that commit.
 
 use std::collections::BTreeSet;
-use crate::db::{ToDb, UuidArray};
+use crate::db::{TextArray, ToDb, UuidArray};
 use std::time::Duration;
 
 use chrono::Utc;
@@ -719,7 +719,11 @@ impl Engine {
             .on_conflict(hw::singleton)
             .do_update()
             .set(hw::max_access_ttl_secs.eq(diesel::dsl::sql::<crate::db::sql_types::BigInt>(
+                // SQLite spells GREATEST as the two-argument max().
+                #[cfg(feature = "postgres")]
                 "GREATEST(oauth_access_ttl_high_water.max_access_ttl_secs, excluded.max_access_ttl_secs)",
+                #[cfg(feature = "sqlite")]
+                "max(oauth_access_ttl_high_water.max_access_ttl_secs, excluded.max_access_ttl_secs)",
             )))
             .execute(&mut conn)
             .await
@@ -788,6 +792,25 @@ async fn count_live_grants(
     })
 }
 
+/// `column && removed`: the array column shares an element with `removed`.
+/// On SQLite arrays are JSON text, so `json_each` tests membership;
+/// `$sqlite_column` is the qualified column name in SQL.
+macro_rules! scopes_overlap {
+    ($column:expr, $sqlite_column:literal, $removed:expr) => {{
+        #[cfg(feature = "postgres")]
+        let expr = diesel::PgArrayExpressionMethods::overlaps_with($column, $removed);
+        #[cfg(feature = "sqlite")]
+        let expr = diesel::dsl::sql::<crate::db::sql_types::Bool>(concat!(
+            "EXISTS (SELECT 1 FROM json_each(",
+            $sqlite_column,
+            ") WHERE value IN (SELECT value FROM json_each("
+        ))
+        .bind::<Array<Text>, _>(TextArray::from($removed.to_vec()))
+        .sql("))");
+        expr
+    }};
+}
+
 /// Scope removal: ends the refresh families that carry a removed scope,
 /// trims consents (deleting those left empty), and drops unredeemed codes and
 /// pending flows that would grant one. Grants that never carried a removed
@@ -805,7 +828,7 @@ async fn trim_removed_scopes(
     // scope of its own: rotation carries the grant's scope set forward.
     let families: Vec<Uuid> = oauth_refresh_token::table
         .filter(oauth_refresh_token::registration_id.eq(registration_id.db()))
-        .filter(oauth_refresh_token::scopes.overlaps_with(removed))
+        .filter(scopes_overlap!(oauth_refresh_token::scopes, "oauth_refresh_token.scopes", removed))
         .select(oauth_refresh_token::family_id)
         .distinct()
         .load(conn)
@@ -813,7 +836,7 @@ async fn trim_removed_scopes(
         .map_err(internal)?;
     ended.refresh_tokens_revoked = diesel::update(
         oauth_refresh_token::table
-            .filter(oauth_refresh_token::family_id.eq_any(families))
+            .filter(oauth_refresh_token::family_id.eq_any(families.db()))
             .filter(oauth_refresh_token::revoked_at.is_null()),
     )
     .set(oauth_refresh_token::revoked_at.eq(at))
@@ -821,14 +844,23 @@ async fn trim_removed_scopes(
     .await
     .map_err(internal)? as u64;
 
-    ended.consents_trimmed = diesel::sql_query(
-        "UPDATE surge.oauth_consent \
+    // Drop the removed scopes from each consent, keeping the order of the rest.
+    #[cfg(feature = "postgres")]
+    const TRIM_CONSENTS: &str = "UPDATE surge.oauth_consent \
             SET scopes = ARRAY(SELECT s FROM unnest(scopes) WITH ORDINALITY AS t(s, n) \
                                WHERE s <> ALL($2) ORDER BY n) \
-          WHERE registration_id = $1 AND scopes && $2",
-    )
+          WHERE registration_id = $1 AND scopes && $2";
+    #[cfg(feature = "sqlite")]
+    const TRIM_CONSENTS: &str = "UPDATE oauth_consent \
+            SET scopes = (SELECT json_group_array(s.value ORDER BY s.key) \
+                            FROM json_each(oauth_consent.scopes) AS s \
+                           WHERE s.value NOT IN (SELECT value FROM json_each(?2))) \
+          WHERE registration_id = ?1 \
+            AND EXISTS (SELECT 1 FROM json_each(oauth_consent.scopes) \
+                         WHERE value IN (SELECT value FROM json_each(?2)))";
+    ended.consents_trimmed = diesel::sql_query(TRIM_CONSENTS)
     .bind::<SqlUuid, _>(registration_id)
-    .bind::<Array<Text>, _>(removed)
+    .bind::<Array<Text>, _>(TextArray::from(removed.to_vec()))
     .execute(conn)
     .await
     .map_err(internal)? as u64;
@@ -836,7 +868,10 @@ async fn trim_removed_scopes(
         oauth_consent::table
             .filter(oauth_consent::registration_id.eq(registration_id.db()))
             .filter(diesel::dsl::sql::<crate::db::sql_types::Bool>(
+                #[cfg(feature = "postgres")]
                 "cardinality(scopes) = 0",
+                #[cfg(feature = "sqlite")]
+                "json_array_length(scopes) = 0",
             )),
     )
     .execute(conn)
@@ -848,7 +883,7 @@ async fn trim_removed_scopes(
     ended.flows_removed = diesel::delete(
         oauth_consent_flow::table
             .filter(oauth_consent_flow::registration_id.eq(registration_id.db()))
-            .filter(oauth_consent_flow::scopes.overlaps_with(removed)),
+            .filter(scopes_overlap!(oauth_consent_flow::scopes, "oauth_consent_flow.scopes", removed)),
     )
     .execute(conn)
     .await
@@ -856,7 +891,11 @@ async fn trim_removed_scopes(
     ended.codes_removed = diesel::delete(
         oauth_authorization_code::table
             .filter(oauth_authorization_code::registration_id.eq(registration_id.db()))
-            .filter(oauth_authorization_code::scopes.overlaps_with(removed)),
+            .filter(scopes_overlap!(
+                oauth_authorization_code::scopes,
+                "oauth_authorization_code.scopes",
+                removed
+            )),
     )
     .execute(conn)
     .await
@@ -924,9 +963,14 @@ async fn end_ineligible_grants(
     }
     candidates.extend(
         diesel::sql_query(
+            #[cfg(feature = "postgres")]
             "SELECT DISTINCT request->>'client_id' AS client_id \
                FROM surge.oauth_authorization_request \
               WHERE registration_id = $1 AND request->>'client_id' IS NOT NULL",
+            #[cfg(feature = "sqlite")]
+            "SELECT DISTINCT request->>'client_id' AS client_id \
+               FROM oauth_authorization_request \
+              WHERE registration_id = ?1 AND request->>'client_id' IS NOT NULL",
         )
         .bind::<SqlUuid, _>(id)
         .load::<Pending>(conn)
@@ -1009,11 +1053,16 @@ async fn end_ineligible_grants(
     .await
     .map_err(internal)? as u64;
     ended.requests_removed = diesel::sql_query(
+        #[cfg(feature = "postgres")]
         "DELETE FROM surge.oauth_authorization_request \
           WHERE registration_id = $1 AND request->>'client_id' = ANY($2)",
+        #[cfg(feature = "sqlite")]
+        "DELETE FROM oauth_authorization_request \
+          WHERE registration_id = ?1 \
+            AND request->>'client_id' IN (SELECT value FROM json_each(?2))",
     )
     .bind::<SqlUuid, _>(id)
-    .bind::<Array<Text>, _>(&to_end)
+    .bind::<Array<Text>, _>(TextArray::from(to_end.clone()))
     .execute(conn)
     .await
     .map_err(internal)? as u64;

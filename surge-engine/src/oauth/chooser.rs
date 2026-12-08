@@ -27,8 +27,8 @@ async fn lock_request(
 ) -> Result<(), AuthError> {
     let (expiry, login, session) = crate::db::lock!(for_update, request::table
         .find(id)
-        .filter(request::browser_id.is_not_distinct_from(browser))
-        .filter(request::legacy_id.is_not_distinct_from(legacy))
+        .filter(crate::db::null_safe_eq!(request::browser_id, browser.db()))
+        .filter(crate::db::null_safe_eq!(request::legacy_id, legacy.db()))
         .select((request::expires_at, request::login_id, request::session_id))
         )
         .first::<(chrono::DateTime<Utc>, Option<String>, Option<Uuid>)>(conn)

@@ -1,7 +1,5 @@
-use diesel::{
-    QueryableByName,
-    sql_types::{Nullable, Text, Uuid as SqlUuid},
-};
+use crate::db::sql_types::{Nullable, Text, Timestamptz, Uuid as SqlUuid};
+use diesel::QueryableByName;
 use diesel_async::RunQueryDsl;
 use tokio::time::{Duration, Instant, sleep_until};
 use uuid::Uuid;
@@ -31,6 +29,7 @@ struct TargetRow {
 // One query shape for every input, including malformed and disabled bare names.
 // Do not first query the domain and then conditionally query the identity: that
 // would expose verified-domain existence through a different DB round-trip count.
+#[cfg(feature = "postgres")]
 const RESOLVE: &str = "
 WITH target_directory AS (
     SELECT id FROM surge.directory WHERE id = $1 AND $2::text IS NULL
@@ -42,6 +41,64 @@ SELECT a.directory_id, a.local_part::text, a.identity_id
 FROM surge.address a JOIN target_directory d ON d.id = a.directory_id
 WHERE a.local_part = $3 AND a.state = 'active' AND a.identity_id IS NOT NULL
 LIMIT 1";
+// Text columns that are citext on PostgreSQL are COLLATE NOCASE here.
+#[cfg(feature = "sqlite")]
+const RESOLVE: &str = "
+WITH target_directory AS (
+    SELECT id FROM directory WHERE id = ?1 AND ?2 IS NULL
+    UNION ALL
+    SELECT directory_id FROM domain
+        WHERE name = ?2 AND verified_at IS NOT NULL
+)
+SELECT a.directory_id, a.local_part, a.identity_id
+FROM address a JOIN target_directory d ON d.id = a.directory_id
+WHERE a.local_part = ?3 AND a.state = 'active' AND a.identity_id IS NOT NULL
+LIMIT 1";
+
+// Binds the flow to its target in one statement (see identify_login_flow).
+// $6 is the current time.
+#[cfg(feature = "postgres")]
+const IDENTIFY: &str = "WITH target AS (
+                SELECT id, primary_domain::text AS primary_domain FROM surge.directory
+                    WHERE id = $1 AND $2::text IS NULL
+                UNION ALL SELECT directory_id, NULL::text FROM surge.domain
+                    WHERE name = $2 AND verified_at IS NOT NULL
+            ), binding AS (SELECT t.id AS directory_id, t.primary_domain
+                FROM (SELECT 1) one LEFT JOIN (SELECT * FROM target LIMIT 1) t ON true)
+            UPDATE surge.login_flow f SET directory_id = b.directory_id, username = $3
+            FROM binding b WHERE f.id = $4 AND f.csrf_token = $5
+                AND f.state = 'created' AND f.expires_at > $6 AND f.attempts < 5
+                AND (f.username IS NULL OR (f.username = $3
+                    AND f.directory_id IS NOT DISTINCT FROM b.directory_id))
+            RETURNING f.username, b.primary_domain";
+// SQLite's RETURNING cannot name the FROM tables, so the primary domain is
+// read by a subquery on the updated row: the directory's own domain when the
+// target was a bare name (?2 IS NULL), else NULL, as the binding gives it.
+#[cfg(feature = "sqlite")]
+const IDENTIFY: &str = "WITH target AS (
+                SELECT id FROM directory WHERE id = ?1 AND ?2 IS NULL
+                UNION ALL SELECT directory_id FROM domain
+                    WHERE name = ?2 AND verified_at IS NOT NULL
+            ), binding AS (SELECT t.id AS directory_id
+                FROM (SELECT 1) one LEFT JOIN (SELECT * FROM target LIMIT 1) t ON 1)
+            UPDATE login_flow SET directory_id = b.directory_id, username = ?3
+            FROM binding b WHERE login_flow.id = ?4 AND login_flow.csrf_token = ?5
+                AND login_flow.state = 'created' AND login_flow.expires_at > ?6
+                AND login_flow.attempts < 5
+                AND (login_flow.username IS NULL OR (login_flow.username = ?3
+                    AND login_flow.directory_id IS b.directory_id))
+            RETURNING login_flow.username,
+                (SELECT d.primary_domain FROM directory d
+                  WHERE d.id = login_flow.directory_id AND ?2 IS NULL) AS primary_domain";
+
+#[cfg(feature = "postgres")]
+const REGISTRATION_DIRECTORY: &str = "SELECT id FROM surge.directory WHERE id = $1 AND $2::text IS NULL
+             UNION ALL SELECT directory_id AS id FROM surge.domain
+                 WHERE name = $2 AND verified_at IS NOT NULL LIMIT 1";
+#[cfg(feature = "sqlite")]
+const REGISTRATION_DIRECTORY: &str = "SELECT id FROM directory WHERE id = ?1 AND ?2 IS NULL
+             UNION ALL SELECT directory_id AS id FROM domain
+                 WHERE name = ?2 AND verified_at IS NOT NULL LIMIT 1";
 
 // Conceal ordinary hit/miss timing at the engine boundary. This is a minimum,
 // not a timeout: database errors still propagate, and unusually slow queries can
@@ -84,26 +141,13 @@ impl Engine {
             // One query for hits and misses; no identity/address lookup. The
             // conditional update makes the binding immutable across concurrent
             // identify and credential submissions. Repeating it is idempotent.
-            diesel::sql_query(
-                "WITH target AS (
-                SELECT id, primary_domain::text AS primary_domain FROM surge.directory
-                    WHERE id = $1 AND $2::text IS NULL
-                UNION ALL SELECT directory_id, NULL::text FROM surge.domain
-                    WHERE name = $2 AND verified_at IS NOT NULL
-            ), binding AS (SELECT t.id AS directory_id, t.primary_domain
-                FROM (SELECT 1) one LEFT JOIN (SELECT * FROM target LIMIT 1) t ON true)
-            UPDATE surge.login_flow f SET directory_id = b.directory_id, username = $3
-            FROM binding b WHERE f.id = $4 AND f.csrf_token = $5
-                AND f.state = 'created' AND f.expires_at > now() AND f.attempts < 5
-                AND (f.username IS NULL OR (f.username = $3
-                    AND f.directory_id IS NOT DISTINCT FROM b.directory_id))
-            RETURNING f.username, b.primary_domain",
-            )
+            diesel::sql_query(IDENTIFY)
             .bind::<Nullable<SqlUuid>, _>(directory)
             .bind::<Nullable<Text>, _>(domain.as_deref())
             .bind::<Text, _>(&local)
             .bind::<Text, _>(id)
             .bind::<Text, _>(csrf)
+            .bind::<Timestamptz, _>(chrono::Utc::now())
             .get_result::<Bound>(&mut self.conn().await?)
             .await
             .map(|row| {
@@ -135,11 +179,7 @@ impl Engine {
             id: Uuid,
         }
         let (directory, domain, local) = normalize_identifier(input, bare_directory);
-        let row = diesel::sql_query(
-            "SELECT id FROM surge.directory WHERE id = $1 AND $2::text IS NULL
-             UNION ALL SELECT directory_id AS id FROM surge.domain
-                 WHERE name = $2 AND verified_at IS NOT NULL LIMIT 1",
-        )
+        let row = diesel::sql_query(REGISTRATION_DIRECTORY)
         .bind::<Nullable<SqlUuid>, _>(directory)
         .bind::<Nullable<Text>, _>(domain)
         .get_result::<DirectoryRow>(&mut self.conn().await?)

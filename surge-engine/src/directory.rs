@@ -1,9 +1,7 @@
 //! Operator directory management. Customer-scoped authorization belongs at the API boundary.
 use crate::{AuthError, Engine, ValidationError};
-use diesel::{
-    sql_query,
-    sql_types::{Nullable, Text, Uuid as SqlUuid},
-};
+use crate::db::sql_types::{Nullable, Text, Uuid as SqlUuid};
+use diesel::sql_query;
 use diesel_async::RunQueryDsl;
 use serde::Serialize;
 use uuid::Uuid;
@@ -23,6 +21,25 @@ pub struct Directory {
     pub signup_policy: String,
     #[diesel(sql_type = Text)]
     pub name_policy: String,
+}
+
+// The SQL, per backend. PostgreSQL stores `primary_domain` as citext and
+// `name_policy` as an enum, so reads cast both to text; SQLite stores text.
+#[cfg(feature = "postgres")]
+mod sql {
+    pub const INSERT: &str = "INSERT INTO surge.directory (id, kind, signup_policy, name_policy) VALUES ($1, $2, $3, $4::surge.name_policy) RETURNING id, kind, primary_domain::text, signup_policy, name_policy::text";
+    pub const UPDATE: &str = "UPDATE surge.directory SET kind = COALESCE($2, kind), signup_policy = COALESCE($3, signup_policy) WHERE id = $1 RETURNING id, kind, primary_domain::text, signup_policy, name_policy::text";
+    pub const GET: &str = "SELECT id, kind, primary_domain::text, signup_policy, name_policy::text FROM surge.directory WHERE id = $1";
+    pub const LIST: &str = "SELECT id, kind, primary_domain::text, signup_policy, name_policy::text FROM surge.directory ORDER BY id";
+    pub const GRANT_ROLE: &str = "INSERT INTO surge.directory_role (identity_id, directory_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING";
+}
+#[cfg(feature = "sqlite")]
+mod sql {
+    pub const INSERT: &str = "INSERT INTO directory (id, kind, signup_policy, name_policy) VALUES (?1, ?2, ?3, ?4) RETURNING id, kind, primary_domain, signup_policy, name_policy";
+    pub const UPDATE: &str = "UPDATE directory SET kind = COALESCE(?2, kind), signup_policy = COALESCE(?3, signup_policy) WHERE id = ?1 RETURNING id, kind, primary_domain, signup_policy, name_policy";
+    pub const GET: &str = "SELECT id, kind, primary_domain, signup_policy, name_policy FROM directory WHERE id = ?1";
+    pub const LIST: &str = "SELECT id, kind, primary_domain, signup_policy, name_policy FROM directory ORDER BY id";
+    pub const GRANT_ROLE: &str = "INSERT INTO directory_role (identity_id, directory_id, role) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING";
 }
 
 fn validate(field: &'static str, value: &str, allowed: &[&str]) -> Result<(), AuthError> {
@@ -49,7 +66,7 @@ impl Engine {
             &["self_service", "invite_only", "admin_only"],
         )?;
         validate("name_policy", name_policy, &["slug", "dotted"])?;
-        Ok(sql_query("INSERT INTO surge.directory (id, kind, signup_policy, name_policy) VALUES ($1, $2, $3, $4::surge.name_policy) RETURNING id, kind, primary_domain::text, signup_policy, name_policy::text")
+        Ok(sql_query(sql::INSERT)
             .bind::<SqlUuid, _>(Uuid::now_v7()).bind::<Text, _>(kind)
             .bind::<Text, _>(signup_policy).bind::<Text, _>(name_policy)
             .get_result(&mut self.conn().await?).await?)
@@ -71,19 +88,19 @@ impl Engine {
                 &["self_service", "invite_only", "admin_only"],
             )?;
         }
-        Ok(sql_query("UPDATE surge.directory SET kind = COALESCE($2, kind), signup_policy = COALESCE($3, signup_policy) WHERE id = $1 RETURNING id, kind, primary_domain::text, signup_policy, name_policy::text")
+        Ok(sql_query(sql::UPDATE)
             .bind::<SqlUuid, _>(id).bind::<Nullable<Text>, _>(kind)
             .bind::<Nullable<Text>, _>(signup_policy)
             .get_result(&mut self.conn().await?).await?)
     }
 
     pub async fn get_directory(&self, id: Uuid) -> Result<Directory, AuthError> {
-        Ok(sql_query("SELECT id, kind, primary_domain::text, signup_policy, name_policy::text FROM surge.directory WHERE id = $1")
+        Ok(sql_query(sql::GET)
             .bind::<SqlUuid, _>(id).get_result(&mut self.conn().await?).await?)
     }
 
     pub async fn list_directories(&self) -> Result<Vec<Directory>, AuthError> {
-        Ok(sql_query("SELECT id, kind, primary_domain::text, signup_policy, name_policy::text FROM surge.directory ORDER BY id")
+        Ok(sql_query(sql::LIST)
             .load(&mut self.conn().await?).await?)
     }
 
@@ -100,7 +117,7 @@ impl Engine {
                 message: "must not be empty".into(),
             }));
         }
-        sql_query("INSERT INTO surge.directory_role (identity_id, directory_id, role) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
+        sql_query(sql::GRANT_ROLE)
             .bind::<SqlUuid, _>(identity_id).bind::<SqlUuid, _>(directory_id).bind::<Text, _>(role)
             .execute(&mut self.conn().await?).await?;
         Ok(())

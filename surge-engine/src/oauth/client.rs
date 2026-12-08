@@ -397,20 +397,40 @@ async fn approve_registrations(
     client_id: &str,
     bound: &[(Uuid, String)],
 ) -> Result<(), AuthError> {
-    let rows: Vec<_> = bound
-        .iter()
-        .map(|(id, _)| {
+    insert_audiences(conn, client_id, bound.iter().map(|(id, _)| *id).collect()).await
+}
+
+/// Inserts approval rows: one multi-row `INSERT` on PostgreSQL, one per row
+/// on SQLite, where Diesel's batch insert is not available through the async
+/// connection wrapper. Callers run inside a transaction either way.
+async fn insert_audiences(
+    conn: &mut crate::db::DbConn,
+    client_id: &str,
+    registration_ids: Vec<Uuid>,
+) -> Result<(), AuthError> {
+    let rows: Vec<_> = registration_ids
+        .into_iter()
+        .map(|id| {
             (
                 oauth_client_audience::client_id.eq(client_id),
                 oauth_client_audience::registration_id.eq(id.db()),
             )
         })
         .collect();
+    #[cfg(feature = "postgres")]
     diesel::insert_into(oauth_client_audience::table)
         .values(rows)
         .execute(conn)
         .await
         .map_err(|e| AuthError::Internal(e.into()))?;
+    #[cfg(feature = "sqlite")]
+    for row in rows {
+        diesel::insert_into(oauth_client_audience::table)
+            .values(row)
+            .execute(conn)
+            .await
+            .map_err(|e| AuthError::Internal(e.into()))?;
+    }
     Ok(())
 }
 
@@ -475,21 +495,12 @@ async fn approve_audiences(
             },
         ));
     }
-    let rows: Vec<_> = resources
-        .iter()
-        .map(|resource| {
-            (
-                oauth_client_audience::client_id.eq(&client.client_id),
-                oauth_client_audience::registration_id.eq(resource.registration_id.db()),
-            )
-        })
-        .collect();
-    diesel::insert_into(oauth_client_audience::table)
-        .values(rows)
-        .execute(conn)
-        .await
-        .map_err(|e| AuthError::Internal(e.into()))?;
-    Ok(())
+    insert_audiences(
+        conn,
+        &client.client_id,
+        resources.iter().map(|resource| resource.registration_id).collect(),
+    )
+    .await
 }
 
 /// Maps rows to clients, translating approvals for restricted clients back
