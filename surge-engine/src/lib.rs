@@ -100,6 +100,7 @@ impl Engine {
 
     pub async fn new(config: EngineConfig) -> Result<Self, anyhow::Error> {
         let db_url = config.database_url.expose_secret().to_string();
+        db::check_database_url(&db_url)?;
         let pool = db::build_pool(&db_url)?;
 
         Ok(Self {

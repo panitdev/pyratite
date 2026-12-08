@@ -485,6 +485,99 @@ fn sqlite_path(database_url: &str) -> &str {
         .unwrap_or(database_url)
 }
 
+/// The storage backend this build was compiled for, as operators name it.
+#[cfg(feature = "postgres")]
+pub const BACKEND: &str = "PostgreSQL";
+
+/// The storage backend this build was compiled for, as operators name it.
+#[cfg(feature = "sqlite")]
+pub const BACKEND: &str = "SQLite";
+
+/// The URL scheme of a `DATABASE_URL`, if it has one (`postgres` in
+/// `postgres://...`, `sqlite` in `sqlite:path`). A Windows drive letter is not
+/// a scheme.
+fn url_scheme(database_url: &str) -> Option<&str> {
+    let (scheme, _) = database_url.split_once(':')?;
+    let mut chars = scheme.chars();
+    let valid = scheme.len() > 1
+        && chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    valid.then_some(scheme)
+}
+
+/// Checks that `DATABASE_URL` names a database of the backend this build was
+/// compiled for, so a mismatch fails at startup with a message saying so
+/// rather than as a confusing connection error (or, on SQLite, a new file
+/// named after a PostgreSQL URL).
+///
+/// PostgreSQL builds take `postgres://` or `postgresql://` URLs, or libpq
+/// `key=value` connection strings. SQLite builds take `sqlite://path`,
+/// `sqlite:path` or a bare file path, and the file's directory must exist:
+/// SQLite creates the file but not its directory, and creating one silently
+/// would hide a mistyped path or an unmounted volume.
+pub fn check_database_url(database_url: &str) -> Result<(), anyhow::Error> {
+    let scheme = url_scheme(database_url).map(str::to_ascii_lowercase);
+    let built_for = |backend: &str, feature: &str| {
+        anyhow::anyhow!(
+            "DATABASE_URL names a {backend} database, but this surge build supports \
+             {BACKEND} only; rebuild with the `{feature}` feature or point DATABASE_URL \
+             at a {BACKEND} database"
+        )
+    };
+    #[cfg(feature = "postgres")]
+    {
+        match scheme.as_deref() {
+            Some("postgres" | "postgresql") => Ok(()),
+            Some("sqlite" | "file") => Err(built_for("SQLite", "sqlite")),
+            Some(other) => anyhow::bail!(
+                "DATABASE_URL has the unsupported scheme `{other}:`; this surge build \
+                 supports {BACKEND} only (postgres://...)"
+            ),
+            None if database_url.contains('=') => Ok(()),
+            None => anyhow::bail!(
+                "DATABASE_URL looks like a SQLite file path, but this surge build supports \
+                 {BACKEND} only; rebuild with the `sqlite` feature or set DATABASE_URL to \
+                 postgres://..."
+            ),
+        }
+    }
+    #[cfg(feature = "sqlite")]
+    {
+        match scheme.as_deref() {
+            Some("sqlite") | None => {}
+            Some("postgres" | "postgresql") => return Err(built_for("PostgreSQL", "postgres")),
+            Some(other) => anyhow::bail!(
+                "DATABASE_URL has the unsupported scheme `{other}:`; this surge build \
+                 supports {BACKEND} only (sqlite://path, sqlite:path or a file path)"
+            ),
+        }
+        let path = sqlite_path(database_url);
+        if path.is_empty() {
+            anyhow::bail!("DATABASE_URL names no SQLite file");
+        }
+        if path == ":memory:" {
+            return Ok(());
+        }
+        let path = std::path::Path::new(path);
+        if path.is_dir() {
+            anyhow::bail!(
+                "DATABASE_URL names the directory {}, not a SQLite database file",
+                path.display()
+            );
+        }
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty())
+            && !parent.is_dir()
+        {
+            anyhow::bail!(
+                "the directory of the SQLite database {} does not exist; create it \
+                 (surge creates the database file, not its directory)",
+                path.display()
+            );
+        }
+        Ok(())
+    }
+}
+
 /// Pragmas set on every SQLite connection. `busy_timeout` comes first so the
 /// switch to WAL waits for, rather than fails on, a concurrent opener.
 #[cfg(feature = "sqlite")]

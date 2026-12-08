@@ -68,10 +68,7 @@ impl ServerConfig {
     }
 
     pub fn from_env() -> anyhow::Result<Self> {
-        let database_url = SecretString::from(
-            std::env::var("DATABASE_URL")
-                .unwrap_or_else(|_| "postgres://localhost/surge".to_string()),
-        );
+        let database_url = SecretString::from(database_url(std::env::var("DATABASE_URL").ok())?);
         let pepper = SecretString::from(
             std::env::var("SURGE_PEPPER").unwrap_or_else(|_| "dev-pepper-change-me".to_string()),
         );
@@ -180,6 +177,25 @@ impl ServerConfig {
             .as_ref()
             .is_some_and(|o| o.allow_dynamic_registration)
     }
+}
+
+/// `DATABASE_URL` when unset: a local PostgreSQL database on a PostgreSQL
+/// build, `surge.db` in the working directory on a SQLite build.
+#[cfg(feature = "postgres")]
+pub const DEFAULT_DATABASE_URL: &str = "postgres://localhost/surge";
+
+/// `DATABASE_URL` when unset: a local PostgreSQL database on a PostgreSQL
+/// build, `surge.db` in the working directory on a SQLite build.
+#[cfg(feature = "sqlite")]
+pub const DEFAULT_DATABASE_URL: &str = "sqlite://./surge.db";
+
+/// The configured `DATABASE_URL`, or the build's default, checked against the
+/// backend this binary was compiled for so that a mismatch stops startup with
+/// a message naming that backend.
+fn database_url(value: Option<String>) -> anyhow::Result<String> {
+    let url = value.unwrap_or_else(|| DEFAULT_DATABASE_URL.to_string());
+    surge_engine::db::check_database_url(&url)?;
+    Ok(url)
 }
 
 fn env_u64(key: &str, default: u64) -> u64 {
@@ -325,5 +341,82 @@ mod identifier_config_tests {
         for invalid in ["default", "not-a-uuid"] {
             assert!(parse_bare_identifier_directory(Some(invalid)).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod database_url_tests {
+    use super::{DEFAULT_DATABASE_URL, database_url};
+
+    fn err(url: &str) -> String {
+        database_url(Some(url.to_string())).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn the_default_matches_the_build() {
+        assert_eq!(database_url(None).unwrap(), DEFAULT_DATABASE_URL);
+    }
+
+    #[cfg(feature = "postgres")]
+    #[test]
+    fn postgres_builds_take_postgres_urls_only() {
+        for url in [
+            "postgres://localhost/surge",
+            "postgresql://u:p@db:5432/surge?sslmode=require",
+            "host=localhost dbname=surge",
+        ] {
+            assert_eq!(database_url(Some(url.to_string())).unwrap(), url);
+        }
+        for url in [
+            "sqlite:///data/surge.db",
+            "sqlite:surge.db",
+            "./surge.db",
+            "surge.db",
+        ] {
+            let e = err(url);
+            assert!(
+                e.contains("SQLite") && e.contains("supports PostgreSQL only"),
+                "{url}: {e}"
+            );
+        }
+        assert!(err("mysql://localhost/surge").contains("unsupported scheme `mysql:`"));
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn sqlite_builds_take_sqlite_urls_and_paths_only() {
+        let dir = std::env::temp_dir();
+        let file = dir.join("surge-config-test.db");
+        let file = file.to_str().unwrap();
+        for url in [
+            format!("sqlite://{file}"),
+            format!("sqlite:{file}"),
+            file.to_string(),
+            "sqlite://./surge.db".to_string(),
+            "surge.db".to_string(),
+            ":memory:".to_string(),
+        ] {
+            assert_eq!(database_url(Some(url.clone())).unwrap(), url);
+        }
+        for url in ["postgres://localhost/surge", "postgresql://db/surge"] {
+            let e = err(url);
+            assert!(
+                e.contains("PostgreSQL database") && e.contains("supports SQLite only"),
+                "{url}: {e}"
+            );
+        }
+        assert!(err("mysql://localhost/surge").contains("unsupported scheme `mysql:`"));
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn a_missing_sqlite_directory_fails_instead_of_being_created() {
+        let missing =
+            std::env::temp_dir().join(format!("surge-missing-{}", uuid::Uuid::new_v4().simple()));
+        let url = format!("sqlite://{}/surge.db", missing.display());
+        assert!(err(&url).contains("does not exist"), "{}", err(&url));
+        assert!(!missing.exists());
+        let dir = std::env::temp_dir();
+        assert!(err(&format!("sqlite://{}", dir.display())).contains("directory"));
     }
 }
