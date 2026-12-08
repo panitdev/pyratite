@@ -2,6 +2,7 @@ use crate::schema::{
     browser_session as browser, identity, oauth_authorization_request as request, session,
 };
 use crate::db::DbConn;
+use crate::db::ToDb;
 use crate::{AuthError, BrowserSessionToken, Engine, FlowId, IssuedBrowserSession, SessionToken};
 use chrono::{Duration, Utc};
 use diesel::prelude::*;
@@ -24,12 +25,12 @@ async fn lock_request(
     legacy: Option<Uuid>,
     after_login: bool,
 ) -> Result<(), AuthError> {
-    let (expiry, login, session) = request::table
+    let (expiry, login, session) = crate::db::lock!(for_update, request::table
         .find(id)
         .filter(request::browser_id.is_not_distinct_from(browser))
         .filter(request::legacy_id.is_not_distinct_from(legacy))
         .select((request::expires_at, request::login_id, request::session_id))
-        .for_update()
+        )
         .first::<(chrono::DateTime<Utc>, Option<String>, Option<Uuid>)>(conn)
         .await
         .optional()?
@@ -50,7 +51,7 @@ impl Engine {
         let expires_at = issued_at + Duration::minutes(10);
         let id = diesel::insert_into(browser::table)
             .values((
-                browser::id.eq(uuid::Uuid::new_v4()),
+                browser::id.eq(uuid::Uuid::new_v4().db()),
                 browser::issued_at.eq(issued_at),
                 browser::token_hash.eq(token.hash()),
                 browser::expires_at.eq(expires_at),
@@ -74,7 +75,7 @@ impl Engine {
             ChooserCredential::Browser(token) => token,
             ChooserCredential::Legacy(token) => {
                 let hash = token.hash();
-                identity::table
+                crate::db::lock!(for_update, identity::table
                     .filter(
                         identity::id.eq_any(
                             session::table
@@ -84,16 +85,16 @@ impl Engine {
                     )
                     .filter(identity::state.eq("active"))
                     .select(identity::id)
-                    .for_update()
+                    )
                     .first::<Uuid>(conn)
                     .await
                     .optional()?
                     .ok_or(AuthError::InvalidToken)?;
-                let (id, expiry) = session::table
+                let (id, expiry) = crate::db::lock!(for_update, session::table
                     .filter(session::token_hash.eq(&hash))
                     .filter(session::revoked_at.is_null())
                     .select((session::id, session::expires_at))
-                    .for_update()
+                    )
                     .first::<(Uuid, chrono::DateTime<Utc>)>(conn)
                     .await
                     .optional()?
@@ -104,12 +105,12 @@ impl Engine {
                 return Ok((None, Some(id)));
             }
         };
-        browser::table
+        crate::db::lock!(for_update, browser::table
             .filter(browser::token_hash.eq(token.hash()))
             .filter(browser::revoked_at.is_null())
             .filter(browser::expires_at.gt(Utc::now()))
             .select((browser::id, browser::expires_at))
-            .for_update()
+            )
             .first::<(Uuid, chrono::DateTime<Utc>)>(conn)
             .await
             .optional()?
@@ -146,8 +147,8 @@ impl Engine {
                             request::id.eq(&id),
                             request::browser_id.eq(browser),
                             request::legacy_id.eq(legacy),
-                            request::request.eq(payload),
-                            request::registration_id.eq(registration_id),
+                            request::request.eq(payload.db()),
+                            request::registration_id.eq(registration_id.db()),
                             request::expires_at.eq(Utc::now() + Duration::minutes(10)),
                         ))
                         .execute(conn)

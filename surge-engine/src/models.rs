@@ -1,7 +1,11 @@
+//! Row types. Insertable fields of a type Diesel cannot bind on every backend
+//! (UUIDs, JSON, arrays) serialize through `crate::db::Db`.
+
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 use uuid::Uuid;
 
+use crate::db::Db;
 use crate::schema;
 
 #[derive(Queryable, Selectable)]
@@ -22,7 +26,9 @@ pub struct IdentityRow {
 #[derive(Insertable)]
 #[diesel(table_name = schema::identity)]
 pub struct NewIdentity<'a> {
+    #[diesel(serialize_as = Db<Uuid>)]
     pub id: Uuid,
+    #[diesel(serialize_as = Db<Uuid>)]
     pub directory_id: Uuid,
     pub display_name: &'a str,
     pub avatar_url: Option<&'a str>,
@@ -43,6 +49,7 @@ pub struct CredentialPasswordRow {
 #[derive(Insertable)]
 #[diesel(table_name = schema::credential_password)]
 pub struct NewCredentialPassword<'a> {
+    #[diesel(serialize_as = Db<Uuid>)]
     pub identity_id: Uuid,
     pub hash: &'a str,
     pub updated_at: DateTime<Utc>,
@@ -63,6 +70,7 @@ pub struct CredentialTotpRow {
 #[derive(Insertable)]
 #[diesel(table_name = schema::credential_totp)]
 pub struct NewCredentialTotp<'a> {
+    #[diesel(serialize_as = Db<Uuid>)]
     pub identity_id: Uuid,
     pub secret_encrypted: &'a str,
     pub confirmed_at: Option<DateTime<Utc>>,
@@ -84,6 +92,7 @@ pub struct CredentialPassphraseRow {
 #[derive(Insertable)]
 #[diesel(table_name = schema::credential_passphrase)]
 pub struct NewCredentialPassphrase<'a> {
+    #[diesel(serialize_as = Db<Uuid>)]
     pub identity_id: Uuid,
     pub hash: &'a str,
     pub updated_at: DateTime<Utc>,
@@ -106,9 +115,12 @@ pub struct SessionRow {
 #[derive(Insertable)]
 #[diesel(table_name = schema::session)]
 pub struct NewSession {
+    #[diesel(serialize_as = Db<Uuid>)]
     pub id: Uuid,
     pub token_hash: Vec<u8>,
+    #[diesel(serialize_as = Db<Uuid>)]
     pub identity_id: Uuid,
+    #[diesel(serialize_as = Db<serde_json::Value>)]
     pub authenticated_via: serde_json::Value,
     pub issued_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
@@ -139,7 +151,9 @@ pub struct LoginFlowRow {
 #[diesel(table_name = schema::login_flow)]
 pub struct NewLoginFlow<'a> {
     pub login_intent: &'a str,
+    #[diesel(serialize_as = Db<Option<Uuid>>)]
     pub bound_browser_id: Option<Uuid>,
+    #[diesel(serialize_as = Db<Option<Uuid>>)]
     pub bound_legacy_id: Option<Uuid>,
     pub id: &'a str,
     pub return_to: Option<&'a str>,
@@ -167,10 +181,13 @@ pub struct ServiceRow {
 #[derive(Insertable)]
 #[diesel(table_name = schema::service)]
 pub struct NewService<'a> {
+    #[diesel(serialize_as = Db<Uuid>)]
     pub id: Uuid,
     pub name: &'a str,
     pub token_hash: Vec<u8>,
+    #[diesel(serialize_as = Db<Vec<String>>)]
     pub grants: Vec<String>,
+    #[diesel(serialize_as = Db<Vec<String>>)]
     pub return_origins: Vec<String>,
     pub created_at: DateTime<Utc>,
 }
@@ -179,9 +196,12 @@ pub struct NewService<'a> {
 #[diesel(table_name = schema::audit_log)]
 pub struct NewAuditEntry {
     pub at: DateTime<Utc>,
+    #[diesel(serialize_as = Db<serde_json::Value>)]
     pub actor: serde_json::Value,
     pub action: String,
+    #[diesel(serialize_as = Db<serde_json::Value>)]
     pub subject: serde_json::Value,
+    #[diesel(serialize_as = Db<Option<serde_json::Value>>)]
     pub detail: Option<serde_json::Value>,
 }
 
@@ -200,6 +220,7 @@ pub struct IdentityLinkRow {
 pub struct NewIdentityLink<'a> {
     pub provider: &'a str,
     pub subject: &'a str,
+    #[diesel(serialize_as = Db<Uuid>)]
     pub identity_id: Uuid,
     pub verified_at: Option<DateTime<Utc>>,
     pub linked_at: DateTime<Utc>,
@@ -231,7 +252,7 @@ pub struct OauthClientRow {
     pub scope_ceiling_explicit: bool,
 }
 
-#[derive(Insertable)]
+#[derive(Insertable, Clone)]
 #[diesel(table_name = schema::oauth_client)]
 pub struct NewOauthClient<'a> {
     pub client_id: &'a str,
@@ -239,8 +260,11 @@ pub struct NewOauthClient<'a> {
     pub client_name: &'a str,
     pub client_uri: Option<&'a str>,
     pub logo_uri: Option<&'a str>,
+    #[diesel(serialize_as = Db<Vec<String>>)]
     pub redirect_uris: Vec<String>,
+    #[diesel(serialize_as = Db<Vec<String>>)]
     pub grant_types: Vec<String>,
+    #[diesel(serialize_as = Db<Vec<String>>)]
     pub scopes: Vec<String>,
     pub token_endpoint_auth_method: &'a str,
     pub registration_source: &'a str,
@@ -248,6 +272,7 @@ pub struct NewOauthClient<'a> {
     pub trust_state: &'a str,
     pub created_at: DateTime<Utc>,
     pub audience_restricted: bool,
+    #[diesel(serialize_as = Db<Option<Uuid>>)]
     pub registrar_service_id: Option<Uuid>,
     pub scope_ceiling_explicit: bool,
 }
@@ -272,16 +297,23 @@ pub struct OauthResourceRow {
 #[derive(Insertable)]
 #[diesel(table_name = schema::oauth_resource)]
 pub struct NewOauthResource<'a> {
+    #[diesel(serialize_as = Db<Uuid>)]
     pub id: Uuid,
     pub resource_uri: &'a str,
     pub registration_source: &'a str,
+    #[diesel(serialize_as = Db<Option<Uuid>>)]
     pub service_id: Option<Uuid>,
+    #[diesel(serialize_as = Db<Option<Uuid>>)]
     pub registrar_service_id: Option<Uuid>,
+    #[diesel(serialize_as = Db<Vec<String>>)]
     pub scopes: Vec<String>,
+    #[diesel(serialize_as = Db<serde_json::Value>)]
     pub scope_descriptions: serde_json::Value,
+    #[diesel(serialize_as = Db<Vec<String>>)]
     pub allowed_cimd_client_ids: Vec<String>,
     pub cimd_open: bool,
     pub dcr_enabled: bool,
+    #[diesel(serialize_as = Db<Vec<Uuid>>)]
     pub allowed_client_registrars: Vec<Uuid>,
     pub created_at: DateTime<Utc>,
 }
@@ -303,9 +335,12 @@ pub struct OauthConsentRow {
 #[diesel(table_name = schema::oauth_consent)]
 pub struct NewOauthConsent<'a> {
     pub client_id: &'a str,
+    #[diesel(serialize_as = Db<Uuid>)]
     pub identity_id: Uuid,
+    #[diesel(serialize_as = Db<Uuid>)]
     pub registration_id: Uuid,
     pub resource_uri: &'a str,
+    #[diesel(serialize_as = Db<Vec<String>>)]
     pub scopes: Vec<String>,
     pub granted_at: DateTime<Utc>,
 }
@@ -338,11 +373,16 @@ pub struct OauthConsentFlowRow {
 pub struct NewOauthConsentFlow<'a> {
     pub id: &'a str,
     pub client_id: &'a str,
+    #[diesel(serialize_as = Db<Uuid>)]
     pub identity_id: Uuid,
+    #[diesel(serialize_as = Db<Uuid>)]
     pub session_id: Uuid,
+    #[diesel(serialize_as = Db<Option<Uuid>>)]
     pub account_id: Option<Uuid>,
+    #[diesel(serialize_as = Db<Uuid>)]
     pub registration_id: Uuid,
     pub resource_uri: &'a str,
+    #[diesel(serialize_as = Db<Vec<String>>)]
     pub scopes: Vec<String>,
     pub redirect_uri: &'a str,
     pub state: Option<&'a str>,
@@ -379,11 +419,15 @@ pub struct OauthAuthorizationCodeRow {
 pub struct NewOauthAuthorizationCode<'a> {
     pub code_hash: Vec<u8>,
     pub client_id: &'a str,
+    #[diesel(serialize_as = Db<Uuid>)]
     pub identity_id: Uuid,
+    #[diesel(serialize_as = Db<Uuid>)]
     pub session_id: Uuid,
+    #[diesel(serialize_as = Db<Uuid>)]
     pub registration_id: Uuid,
     pub resource_uri: &'a str,
     pub redirect_uri: &'a str,
+    #[diesel(serialize_as = Db<Vec<String>>)]
     pub scopes: Vec<String>,
     pub code_challenge: &'a str,
     pub code_challenge_method: &'a str,
@@ -416,11 +460,16 @@ pub struct OauthRefreshTokenRow {
 pub struct NewOauthRefreshToken<'a> {
     pub token_hash: Vec<u8>,
     pub client_id: &'a str,
+    #[diesel(serialize_as = Db<Uuid>)]
     pub identity_id: Uuid,
+    #[diesel(serialize_as = Db<Uuid>)]
     pub session_id: Uuid,
+    #[diesel(serialize_as = Db<Uuid>)]
     pub registration_id: Uuid,
     pub resource_uri: &'a str,
+    #[diesel(serialize_as = Db<Vec<String>>)]
     pub scopes: Vec<String>,
+    #[diesel(serialize_as = Db<Uuid>)]
     pub family_id: Uuid,
     pub parent_hash: Option<Vec<u8>>,
     pub issued_at: DateTime<Utc>,
@@ -445,6 +494,7 @@ pub struct NewOauthSigningKey<'a> {
     pub kid: &'a str,
     pub algorithm: &'a str,
     pub private_key_encrypted: &'a str,
+    #[diesel(serialize_as = Db<serde_json::Value>)]
     pub public_jwk: serde_json::Value,
     pub created_at: DateTime<Utc>,
     pub activated_at: Option<DateTime<Utc>>,

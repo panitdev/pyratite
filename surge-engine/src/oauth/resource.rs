@@ -4,6 +4,7 @@
 //! external authorization server can perform.
 
 use crate::db::DbConn;
+use crate::db::ToDb;
 use crate::audit::{audit_conn, AuditActor};
 use diesel::prelude::*;
 use diesel::result::{DatabaseErrorKind, Error};
@@ -197,7 +198,7 @@ impl Engine {
     ) -> Result<OauthResource, AuthError> {
         let mut conn = self.conn().await?;
         let row: OauthResourceRow = oauth_resource::table
-            .find(registration_id)
+            .find(registration_id.db())
             .select(OauthResourceRow::as_select())
             .first(&mut conn)
             .await
@@ -225,7 +226,7 @@ impl Engine {
     ) -> Result<Vec<OauthResource>, AuthError> {
         let mut conn = self.conn().await?;
         let rows: Vec<OauthResourceRow> = oauth_resource::table
-            .filter(oauth_resource::registrar_service_id.eq(registrar_service_id))
+            .filter(oauth_resource::registrar_service_id.eq(registrar_service_id.db()))
             .order(oauth_resource::resource_uri.asc())
             .select(OauthResourceRow::as_select())
             .load(&mut conn)
@@ -243,7 +244,7 @@ impl Engine {
     ) -> Result<Vec<OauthResource>, AuthError> {
         let mut conn = self.conn().await?;
         let rows: Vec<OauthResourceRow> = oauth_resource::table
-            .filter(oauth_resource::service_id.eq(service_id))
+            .filter(oauth_resource::service_id.eq(service_id.db()))
             .filter(oauth_resource::registration_source.eq(ResourceSource::Service.as_str()))
             .select(OauthResourceRow::as_select())
             .load(&mut conn)
@@ -288,7 +289,7 @@ async fn insert_resource(
     }
 
     let row: OauthResourceRow = diesel::insert_into(oauth_resource::table)
-        .values(&NewOauthResource {
+        .values(NewOauthResource {
             id: Uuid::now_v7(),
             resource_uri: &canonical,
             registration_source: if owner.is_some() {

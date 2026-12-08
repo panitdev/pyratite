@@ -1,4 +1,5 @@
 use argon2::password_hash::SaltString;
+use crate::db::ToDb;
 use argon2::{Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version};
 use chrono::Utc;
 use diesel::prelude::*;
@@ -100,7 +101,7 @@ impl Engine {
         let mut conn = self.conn().await?;
 
         let row: CredentialPasswordRow = credential_password::table
-            .find(*identity_id.as_uuid())
+            .find(identity_id.as_uuid().db())
             .select(CredentialPasswordRow::as_select())
             .first(&mut conn)
             .await
@@ -194,7 +195,7 @@ pub(crate) async fn insert_password(
     let now = Utc::now();
 
     diesel::insert_into(credential_password::table)
-        .values(&NewCredentialPassword {
+        .values(NewCredentialPassword {
             identity_id: *identity_id.as_uuid(),
             hash,
             updated_at: now,

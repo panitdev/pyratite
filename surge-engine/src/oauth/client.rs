@@ -3,6 +3,7 @@
 //! which is immutable, and what it forbids.
 
 use chrono::Utc;
+use crate::db::ToDb;
 use diesel::prelude::*;
 use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{RunQueryDsl};
@@ -182,7 +183,7 @@ impl Engine {
                         None => None,
                     };
                     diesel::insert_into(oauth_client::table)
-                        .values(row_ref)
+                        .values(row_ref.clone())
                         .execute(conn)
                         .await
                         .map_err(|e| AuthError::Internal(e.into()))?;
@@ -371,11 +372,11 @@ async fn lock_registrar_resources(
     let mut ids = binding.registration_ids.clone();
     ids.sort();
     ids.dedup();
-    let rows: Vec<OauthResourceRow> = oauth_resource::table
-        .filter(oauth_resource::id.eq_any(&ids))
+    let rows: Vec<OauthResourceRow> = crate::db::lock!(for_share, oauth_resource::table
+        .filter(oauth_resource::id.eq_any((&ids).db()))
         .order(oauth_resource::resource_uri.asc())
         .select(OauthResourceRow::as_select())
-        .for_share()
+        )
         .load(conn)
         .await
         .map_err(|e| AuthError::Internal(e.into()))?;
@@ -401,7 +402,7 @@ async fn approve_registrations(
         .map(|(id, _)| {
             (
                 oauth_client_audience::client_id.eq(client_id),
-                oauth_client_audience::registration_id.eq(*id),
+                oauth_client_audience::registration_id.eq(id.db()),
             )
         })
         .collect();
@@ -434,10 +435,10 @@ async fn approve_audiences(
     uris: &[String],
     policy: super::EligibilityPolicy,
 ) -> Result<(), AuthError> {
-    let resources: Vec<OauthResourceRow> = oauth_resource::table
+    let resources: Vec<OauthResourceRow> = crate::db::lock!(for_share, oauth_resource::table
         .filter(oauth_resource::resource_uri.eq_any(uris))
         .select(OauthResourceRow::as_select())
-        .for_share()
+        )
         .load(conn)
         .await
         .map_err(|e| AuthError::Internal(e.into()))?;
@@ -479,7 +480,7 @@ async fn approve_audiences(
         .map(|resource| {
             (
                 oauth_client_audience::client_id.eq(&client.client_id),
-                oauth_client_audience::registration_id.eq(resource.registration_id),
+                oauth_client_audience::registration_id.eq(resource.registration_id.db()),
             )
         })
         .collect();

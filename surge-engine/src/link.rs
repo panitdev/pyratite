@@ -8,6 +8,7 @@
 //! looking at a signup or a returning user.
 
 use chrono::Utc;
+use crate::db::ToDb;
 use diesel::prelude::*;
 use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{RunQueryDsl};
@@ -121,7 +122,7 @@ impl Engine {
         let mut conn = self.conn().await?;
 
         let rows: Vec<IdentityLinkRow> = identity_link::table
-            .filter(identity_link::identity_id.eq(*identity_id.as_uuid()))
+            .filter(identity_link::identity_id.eq(identity_id.as_uuid().db()))
             .order(identity_link::linked_at.asc())
             .select(IdentityLinkRow::as_select())
             .load(&mut conn)
@@ -146,7 +147,7 @@ impl Engine {
         let affected = diesel::delete(
             identity_link::table
                 .find((provider, subject))
-                .filter(identity_link::identity_id.eq(*identity_id.as_uuid())),
+                .filter(identity_link::identity_id.eq(identity_id.as_uuid().db())),
         )
         .execute(&mut conn)
         .await
@@ -281,7 +282,7 @@ pub(crate) async fn insert_link(
     };
 
     diesel::insert_into(identity_link::table)
-        .values(&new)
+        .values(new)
         .execute(conn)
         .await
         .map_err(|e| match e {

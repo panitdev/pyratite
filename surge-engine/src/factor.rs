@@ -9,6 +9,7 @@
 //! user has no passphrase, sensitive actions fall back to the password.
 
 use chrono::{DateTime, Utc};
+use crate::db::ToDb;
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
 use rand::Rng;
@@ -116,7 +117,7 @@ impl Engine {
         let mut conn = self.conn().await?;
 
         diesel::insert_into(credential_totp::table)
-            .values(&NewCredentialTotp {
+            .values(NewCredentialTotp {
                 identity_id: *identity_id.as_uuid(),
                 secret_encrypted: &encrypted,
                 confirmed_at: None,
@@ -153,7 +154,7 @@ impl Engine {
         let mut conn = self.conn().await?;
 
         let row: CredentialTotpRow = credential_totp::table
-            .find(*identity_id.as_uuid())
+            .find(identity_id.as_uuid().db())
             .select(CredentialTotpRow::as_select())
             .first(&mut conn)
             .await
@@ -167,7 +168,7 @@ impl Engine {
         let now = Utc::now();
         let step = Self::matching_step(&totp, code, now).ok_or(AuthError::InvalidCredentials)?;
 
-        diesel::update(credential_totp::table.find(*identity_id.as_uuid()))
+        diesel::update(credential_totp::table.find(identity_id.as_uuid().db()))
             .set((
                 credential_totp::confirmed_at.eq(now),
                 credential_totp::last_used_step.eq(step as i64),
@@ -199,11 +200,11 @@ impl Engine {
         code: &str,
     ) -> Result<(), AuthError> {
 
-        let row: CredentialTotpRow = credential_totp::table
-            .find(*identity_id.as_uuid())
+        let row: CredentialTotpRow = crate::db::lock!(for_update, credential_totp::table
+            .find(identity_id.as_uuid().db())
             .filter(credential_totp::confirmed_at.is_not_null())
             .select(CredentialTotpRow::as_select())
-            .for_update()
+            )
             .first(conn)
             .await
             .map_err(|e| match e {
@@ -223,7 +224,7 @@ impl Engine {
             }
         }
 
-        diesel::update(credential_totp::table.find(*identity_id.as_uuid()))
+        diesel::update(credential_totp::table.find(identity_id.as_uuid().db()))
             .set((
                 credential_totp::last_used_step.eq(step as i64),
                 credential_totp::updated_at.eq(now),
@@ -237,7 +238,7 @@ impl Engine {
 
     pub async fn remove_totp(&self, identity_id: IdentityId) -> Result<(), AuthError> {
         let mut conn = self.conn().await?;
-        diesel::delete(credential_totp::table.find(*identity_id.as_uuid()))
+        diesel::delete(credential_totp::table.find(identity_id.as_uuid().db()))
             .execute(&mut conn)
             .await
             .map_err(|e| AuthError::Internal(e.into()))?;
@@ -247,7 +248,7 @@ impl Engine {
     pub async fn has_totp(&self, identity_id: IdentityId) -> Result<bool, AuthError> {
         let mut conn = self.conn().await?;
         let count: i64 = credential_totp::table
-            .find(*identity_id.as_uuid())
+            .find(identity_id.as_uuid().db())
             .filter(credential_totp::confirmed_at.is_not_null())
             .count()
             .get_result(&mut conn)
@@ -296,7 +297,7 @@ impl Engine {
         let mut conn = self.conn().await?;
 
         diesel::insert_into(credential_passphrase::table)
-            .values(&NewCredentialPassphrase {
+            .values(NewCredentialPassphrase {
                 identity_id: *identity_id.as_uuid(),
                 hash: &hash,
                 updated_at: now,
@@ -327,7 +328,7 @@ impl Engine {
         let mut conn = self.conn().await?;
 
         let row: CredentialPassphraseRow = credential_passphrase::table
-            .find(*identity_id.as_uuid())
+            .find(identity_id.as_uuid().db())
             .filter(credential_passphrase::confirmed_at.is_null())
             .select(CredentialPassphraseRow::as_select())
             .first(&mut conn)
@@ -340,7 +341,7 @@ impl Engine {
         self.verify_secret(&row.hash, &Self::canonical_passphrase(passphrase))?;
 
         let now = Utc::now();
-        diesel::update(credential_passphrase::table.find(*identity_id.as_uuid()))
+        diesel::update(credential_passphrase::table.find(identity_id.as_uuid().db()))
             .set((
                 credential_passphrase::confirmed_at.eq(now),
                 credential_passphrase::updated_at.eq(now),
@@ -359,7 +360,7 @@ impl Engine {
     ) -> Result<(), AuthError> {
         let mut conn = self.conn().await?;
         let row: CredentialPassphraseRow = credential_passphrase::table
-            .find(*identity_id.as_uuid())
+            .find(identity_id.as_uuid().db())
             .filter(credential_passphrase::confirmed_at.is_not_null())
             .select(CredentialPassphraseRow::as_select())
             .first(&mut conn)
@@ -425,7 +426,7 @@ impl Engine {
 
     pub async fn remove_passphrase(&self, identity_id: IdentityId) -> Result<(), AuthError> {
         let mut conn = self.conn().await?;
-        diesel::delete(credential_passphrase::table.find(*identity_id.as_uuid()))
+        diesel::delete(credential_passphrase::table.find(identity_id.as_uuid().db()))
             .execute(&mut conn)
             .await
             .map_err(|e| AuthError::Internal(e.into()))?;
@@ -435,7 +436,7 @@ impl Engine {
     pub async fn has_passphrase(&self, identity_id: IdentityId) -> Result<bool, AuthError> {
         let mut conn = self.conn().await?;
         let count: i64 = credential_passphrase::table
-            .find(*identity_id.as_uuid())
+            .find(identity_id.as_uuid().db())
             .filter(credential_passphrase::confirmed_at.is_not_null())
             .count()
             .get_result(&mut conn)
@@ -477,12 +478,12 @@ pub(crate) async fn factor_status_conn(
     let (has_totp, has_passphrase) = diesel::select((
         exists(
             credential_totp::table
-                .find(*identity_id.as_uuid())
+                .find(identity_id.as_uuid().db())
                 .filter(credential_totp::confirmed_at.is_not_null()),
         ),
         exists(
             credential_passphrase::table
-                .find(*identity_id.as_uuid())
+                .find(identity_id.as_uuid().db())
                 .filter(credential_passphrase::confirmed_at.is_not_null()),
         ),
     ))

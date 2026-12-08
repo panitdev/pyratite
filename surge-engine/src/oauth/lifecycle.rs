@@ -56,6 +56,7 @@
 //! token outlives a reservation that began after that commit.
 
 use std::collections::BTreeSet;
+use crate::db::{ToDb, UuidArray};
 use std::time::Duration;
 
 use chrono::Utc;
@@ -256,10 +257,10 @@ pub(crate) async fn lock_registration_shared(
     conn: &mut DbConn,
     registration_id: Uuid,
 ) -> Result<OauthResource, AuthError> {
-    let row: OauthResourceRow = oauth_resource::table
-        .find(registration_id)
+    let row: OauthResourceRow = crate::db::lock!(for_share, oauth_resource::table
+        .find(registration_id.db())
         .select(OauthResourceRow::as_select())
-        .for_share()
+        )
         .first(conn)
         .await
         .map_err(not_found)?;
@@ -354,7 +355,7 @@ async fn validate_client_registrars(
     }
     let ids: Vec<Uuid> = ids.into_iter().collect::<BTreeSet<_>>().into_iter().collect();
     let live: BTreeSet<Uuid> = service::table
-        .filter(service::id.eq_any(&ids))
+        .filter(service::id.eq_any((&ids).db()))
         .filter(service::revoked_at.is_null())
         .select(service::id)
         .load::<Uuid>(conn)
@@ -383,10 +384,10 @@ async fn lock_registration_exclusive(
     conn: &mut DbConn,
     canonical: &str,
 ) -> Result<Option<OauthResource>, AuthError> {
-    let row: Option<OauthResourceRow> = oauth_resource::table
+    let row: Option<OauthResourceRow> = crate::db::lock!(for_update, oauth_resource::table
         .filter(oauth_resource::resource_uri.eq(canonical))
         .select(OauthResourceRow::as_select())
-        .for_update()
+        )
         .first(conn)
         .await
         .optional()
@@ -524,14 +525,14 @@ impl Engine {
                     return Ok(old);
                 }
 
-                let row: OauthResourceRow = diesel::update(oauth_resource::table.find(old.registration_id))
+                let row: OauthResourceRow = diesel::update(oauth_resource::table.find(old.registration_id.db()))
                     .set((
-                        oauth_resource::scopes.eq(&new_scopes),
-                        oauth_resource::scope_descriptions.eq(&new_descriptions),
-                        oauth_resource::allowed_cimd_client_ids.eq(&new_cimd),
+                        oauth_resource::scopes.eq((&new_scopes).db()),
+                        oauth_resource::scope_descriptions.eq((&new_descriptions).db()),
+                        oauth_resource::allowed_cimd_client_ids.eq((&new_cimd).db()),
                         oauth_resource::cimd_open.eq(new_cimd_open),
                         oauth_resource::dcr_enabled.eq(new_dcr),
-                        oauth_resource::allowed_client_registrars.eq(&new_registrars),
+                        oauth_resource::allowed_client_registrars.eq(UuidArray::from(new_registrars.clone())),
                     ))
                     .returning(OauthResourceRow::as_returning())
                     .get_result(conn)
@@ -655,7 +656,7 @@ impl Engine {
                 diesel::insert_into(oauth_resource_reservation::table)
                     .values((
                         oauth_resource_reservation::resource_uri.eq(&resource.resource_uri),
-                        oauth_resource_reservation::registration_id.eq(resource.registration_id),
+                        oauth_resource_reservation::registration_id.eq(resource.registration_id.db()),
                         oauth_resource_reservation::registration_source
                             .eq(resource.registration_source.as_str()),
                         oauth_resource_reservation::service_id.eq(resource.service_id),
@@ -668,7 +669,7 @@ impl Engine {
                     .on_conflict(oauth_resource_reservation::resource_uri)
                     .do_update()
                     .set((
-                        oauth_resource_reservation::registration_id.eq(resource.registration_id),
+                        oauth_resource_reservation::registration_id.eq(resource.registration_id.db()),
                         oauth_resource_reservation::registration_source
                             .eq(resource.registration_source.as_str()),
                         oauth_resource_reservation::service_id.eq(resource.service_id),
@@ -683,7 +684,7 @@ impl Engine {
 
                 // The foreign keys carry consents, flows, codes, refresh
                 // tokens, pending choices and client approvals away with it.
-                diesel::delete(oauth_resource::table.find(resource.registration_id))
+                diesel::delete(oauth_resource::table.find(resource.registration_id.db()))
                     .execute(conn)
                     .await
                     .map_err(internal)?;
@@ -772,14 +773,14 @@ async fn count_live_grants(
 ) -> Result<LiveGrants, AuthError> {
     Ok(LiveGrants {
         live_refresh_tokens: oauth_refresh_token::table
-            .filter(oauth_refresh_token::registration_id.eq(registration_id))
+            .filter(oauth_refresh_token::registration_id.eq(registration_id.db()))
             .filter(oauth_refresh_token::revoked_at.is_null())
             .count()
             .get_result(conn)
             .await
             .map_err(internal)?,
         consents: oauth_consent::table
-            .filter(oauth_consent::registration_id.eq(registration_id))
+            .filter(oauth_consent::registration_id.eq(registration_id.db()))
             .count()
             .get_result(conn)
             .await
@@ -803,7 +804,7 @@ async fn trim_removed_scopes(
     // A family is revoked whole, including the token that carries no removed
     // scope of its own: rotation carries the grant's scope set forward.
     let families: Vec<Uuid> = oauth_refresh_token::table
-        .filter(oauth_refresh_token::registration_id.eq(registration_id))
+        .filter(oauth_refresh_token::registration_id.eq(registration_id.db()))
         .filter(oauth_refresh_token::scopes.overlaps_with(removed))
         .select(oauth_refresh_token::family_id)
         .distinct()
@@ -833,7 +834,7 @@ async fn trim_removed_scopes(
     .map_err(internal)? as u64;
     ended.consents_removed = diesel::delete(
         oauth_consent::table
-            .filter(oauth_consent::registration_id.eq(registration_id))
+            .filter(oauth_consent::registration_id.eq(registration_id.db()))
             .filter(diesel::dsl::sql::<crate::db::sql_types::Bool>(
                 "cardinality(scopes) = 0",
             )),
@@ -846,7 +847,7 @@ async fn trim_removed_scopes(
 
     ended.flows_removed = diesel::delete(
         oauth_consent_flow::table
-            .filter(oauth_consent_flow::registration_id.eq(registration_id))
+            .filter(oauth_consent_flow::registration_id.eq(registration_id.db()))
             .filter(oauth_consent_flow::scopes.overlaps_with(removed)),
     )
     .execute(conn)
@@ -854,7 +855,7 @@ async fn trim_removed_scopes(
     .map_err(internal)? as u64;
     ended.codes_removed = diesel::delete(
         oauth_authorization_code::table
-            .filter(oauth_authorization_code::registration_id.eq(registration_id))
+            .filter(oauth_authorization_code::registration_id.eq(registration_id.db()))
             .filter(oauth_authorization_code::scopes.overlaps_with(removed)),
     )
     .execute(conn)
@@ -882,7 +883,7 @@ async fn end_ineligible_grants(
     let mut candidates: BTreeSet<String> = BTreeSet::new();
     candidates.extend(
         oauth_refresh_token::table
-            .filter(oauth_refresh_token::registration_id.eq(id))
+            .filter(oauth_refresh_token::registration_id.eq(id.db()))
             .select(oauth_refresh_token::client_id)
             .distinct()
             .load::<String>(conn)
@@ -891,7 +892,7 @@ async fn end_ineligible_grants(
     );
     candidates.extend(
         oauth_consent::table
-            .filter(oauth_consent::registration_id.eq(id))
+            .filter(oauth_consent::registration_id.eq(id.db()))
             .select(oauth_consent::client_id)
             .distinct()
             .load::<String>(conn)
@@ -900,7 +901,7 @@ async fn end_ineligible_grants(
     );
     candidates.extend(
         oauth_consent_flow::table
-            .filter(oauth_consent_flow::registration_id.eq(id))
+            .filter(oauth_consent_flow::registration_id.eq(id.db()))
             .select(oauth_consent_flow::client_id)
             .distinct()
             .load::<String>(conn)
@@ -909,7 +910,7 @@ async fn end_ineligible_grants(
     );
     candidates.extend(
         oauth_authorization_code::table
-            .filter(oauth_authorization_code::registration_id.eq(id))
+            .filter(oauth_authorization_code::registration_id.eq(id.db()))
             .select(oauth_authorization_code::client_id)
             .distinct()
             .load::<String>(conn)
@@ -975,7 +976,7 @@ async fn end_ineligible_grants(
     let mut ended = Invalidated::default();
     ended.refresh_tokens_revoked = diesel::update(
         oauth_refresh_token::table
-            .filter(oauth_refresh_token::registration_id.eq(id))
+            .filter(oauth_refresh_token::registration_id.eq(id.db()))
             .filter(oauth_refresh_token::client_id.eq_any(&to_end))
             .filter(oauth_refresh_token::revoked_at.is_null()),
     )
@@ -985,7 +986,7 @@ async fn end_ineligible_grants(
     .map_err(internal)? as u64;
     ended.consents_removed = diesel::delete(
         oauth_consent::table
-            .filter(oauth_consent::registration_id.eq(id))
+            .filter(oauth_consent::registration_id.eq(id.db()))
             .filter(oauth_consent::client_id.eq_any(&to_end)),
     )
     .execute(conn)
@@ -993,7 +994,7 @@ async fn end_ineligible_grants(
     .map_err(internal)? as u64;
     ended.flows_removed = diesel::delete(
         oauth_consent_flow::table
-            .filter(oauth_consent_flow::registration_id.eq(id))
+            .filter(oauth_consent_flow::registration_id.eq(id.db()))
             .filter(oauth_consent_flow::client_id.eq_any(&to_end)),
     )
     .execute(conn)
@@ -1001,7 +1002,7 @@ async fn end_ineligible_grants(
     .map_err(internal)? as u64;
     ended.codes_removed = diesel::delete(
         oauth_authorization_code::table
-            .filter(oauth_authorization_code::registration_id.eq(id))
+            .filter(oauth_authorization_code::registration_id.eq(id.db()))
             .filter(oauth_authorization_code::client_id.eq_any(&to_end)),
     )
     .execute(conn)
@@ -1039,7 +1040,7 @@ async fn already_deleted(
     id: Uuid,
 ) -> Result<bool, AuthError> {
     let row: Option<(String, Option<Uuid>)> = oauth_resource_reservation::table
-        .filter(oauth_resource_reservation::registration_id.eq(id))
+        .filter(oauth_resource_reservation::registration_id.eq(id.db()))
         .filter(oauth_resource_reservation::resource_uri.eq(canonical))
         .select((
             oauth_resource_reservation::registration_source,
@@ -1063,10 +1064,10 @@ pub(super) async fn check_reservation(
     conn: &mut DbConn,
     canonical: &str,
 ) -> Result<(), AuthError> {
-    let until: Option<chrono::DateTime<Utc>> = oauth_resource_reservation::table
+    let until: Option<chrono::DateTime<Utc>> = crate::db::lock!(for_update, oauth_resource_reservation::table
         .find(canonical)
         .select(oauth_resource_reservation::reserved_until)
-        .for_update()
+        )
         .first(conn)
         .await
         .optional()

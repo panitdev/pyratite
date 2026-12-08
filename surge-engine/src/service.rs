@@ -36,7 +36,7 @@ impl Engine {
         };
 
         diesel::insert_into(service::table)
-            .values(&new)
+            .values(new)
             .execute(&mut conn)
             .await
             .map_err(|e| AuthError::Internal(e.into()))?;

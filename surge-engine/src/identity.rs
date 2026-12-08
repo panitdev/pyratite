@@ -1,4 +1,5 @@
 use chrono::Utc;
+use crate::db::ToDb;
 use diesel::prelude::*;
 use diesel_async::{
     RunQueryDsl, scoped_futures::ScopedFutureExt,
@@ -70,7 +71,7 @@ impl Engine {
 
         let row: IdentityRow = identity::table
             .inner_join(crate::schema::address::table)
-            .filter(identity::id.eq(*id.as_uuid()))
+            .filter(identity::id.eq(id.as_uuid().db()))
             .select(IdentityRow::as_select())
             .first(&mut conn)
             .await
@@ -91,7 +92,7 @@ impl Engine {
 
         let row: IdentityRow = identity::table
             .inner_join(crate::schema::address::table)
-            .filter(identity::directory_id.eq(directory_id))
+            .filter(identity::directory_id.eq(directory_id.db()))
             .filter(crate::schema::address::local_part.eq(username.as_str()))
             .select(IdentityRow::as_select())
             .first(&mut conn)
@@ -113,7 +114,7 @@ impl Engine {
         let now = Utc::now();
 
         if let Some(ref name) = patch.display_name {
-            diesel::update(identity::table.find(*id.as_uuid()))
+            diesel::update(identity::table.find(id.as_uuid().db()))
                 .set((
                     identity::display_name.eq(name),
                     identity::updated_at.eq(now),
@@ -125,7 +126,7 @@ impl Engine {
 
         if let Some(ref avatar) = patch.avatar_url {
             let url_str = avatar.as_ref().map(|u| u.to_string());
-            diesel::update(identity::table.find(*id.as_uuid()))
+            diesel::update(identity::table.find(id.as_uuid().db()))
                 .set((
                     identity::avatar_url.eq(url_str),
                     identity::updated_at.eq(now),
@@ -145,7 +146,7 @@ impl Engine {
     ) -> Result<(), AuthError> {
         let mut conn = self.conn().await?;
 
-        let affected = diesel::update(identity::table.find(*id.as_uuid()))
+        let affected = diesel::update(identity::table.find(id.as_uuid().db()))
             .set((
                 identity::state.eq(state.to_string()),
                 identity::updated_at.eq(Utc::now()),
@@ -183,13 +184,18 @@ async fn insert_identity_with_reuse(
     reuse_retired: bool,
 ) -> Result<Identity, AuthError> {
     use crate::schema::{address, directory};
-    let (kind, policy) = directory::table
-        .find(directory_id)
+    // The policy enum as text: PostgreSQL stores a native enum, SQLite text.
+    #[cfg(feature = "postgres")]
+    const NAME_POLICY_TEXT: &str = "name_policy::text";
+    #[cfg(feature = "sqlite")]
+    const NAME_POLICY_TEXT: &str = "name_policy";
+    let (kind, policy) = crate::db::lock!(for_update, directory::table
+        .find(directory_id.db())
         .select((
             directory::kind,
-            diesel::dsl::sql::<crate::db::sql_types::Text>("name_policy::text"),
+            diesel::dsl::sql::<crate::db::sql_types::Text>(NAME_POLICY_TEXT),
         ))
-        .for_update()
+        )
         .first::<(String, String)>(conn)
         .await?;
     let policy: NamePolicy = policy
@@ -199,7 +205,7 @@ async fn insert_identity_with_reuse(
         .validate(username.as_str())
         .map_err(ValidationError::from)?;
     let states = address::table
-        .filter(address::directory_id.eq(directory_id))
+        .filter(address::directory_id.eq(directory_id.db()))
         .filter(address::local_part.eq(username.as_str()))
         .select(address::state)
         .load::<String>(conn)
@@ -231,7 +237,7 @@ async fn insert_identity_with_reuse(
     };
 
     diesel::insert_into(identity::table)
-        .values(&new)
+        .values(new)
         .execute(&mut *conn)
         .await
         .map_err(|e| match e {
@@ -244,8 +250,8 @@ async fn insert_identity_with_reuse(
 
     diesel::insert_into(address::table)
         .values((
-            address::id.eq(Uuid::now_v7()),
-            address::directory_id.eq(directory_id),
+            address::id.eq(Uuid::now_v7().db()),
+            address::directory_id.eq(directory_id.db()),
             address::local_part.eq(username.as_str()),
             address::identity_id.eq(Some(*id.as_uuid())),
             address::state.eq("active"),

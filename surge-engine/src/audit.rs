@@ -44,7 +44,7 @@ pub(crate) async fn audit_conn(
     };
 
     diesel::insert_into(audit_log::table)
-        .values(&entry)
+        .values(entry)
         .execute(conn)
         .await
         .map_err(|e| AuthError::Internal(e.into()))?;

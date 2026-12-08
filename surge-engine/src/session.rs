@@ -1,4 +1,5 @@
 use std::time::Duration;
+use crate::db::ToDb;
 
 use chrono::Utc;
 use diesel::prelude::*;
@@ -87,7 +88,7 @@ impl Engine {
             async move {
                 let affected = diesel::update(
                     session::table
-                        .filter(session::identity_id.eq(identity_uuid))
+                        .filter(session::identity_id.eq(identity_uuid.db()))
                         .filter(session::revoked_at.is_null()),
                 )
                 .set(session::revoked_at.eq(now))
@@ -120,20 +121,19 @@ impl Engine {
                         .or(session::revoked_at.is_not_null())
                         .or(identity::state.ne("active")))
                     .select(member::browser_session_id);
-                let browsers = browser_session::table
+                let browsers = crate::db::lock!(for_update_skip_locked, browser_session::table
                     .filter(browser_session::expires_at.le(now)
                         .or(browser_session::revoked_at.is_not_null())
                         .or(browser_session::id.eq_any(stale_members)))
                     .order(browser_session::id)
                     .select(browser_session::id)
-                    .for_update()
-                    .skip_locked()
+                    )
                     .load::<uuid::Uuid>(conn)
                     .await?;
 
                 diesel::delete(
                     browser_session::table
-                        .filter(browser_session::id.eq_any(&browsers))
+                        .filter(browser_session::id.eq_any((&browsers).db()))
                         .filter(browser_session::expires_at.le(now).or(browser_session::revoked_at.is_not_null())),
                 )
                 .execute(conn)
@@ -190,7 +190,7 @@ pub(crate) async fn mint_session_conn(
     };
 
     diesel::insert_into(session::table)
-        .values(&new)
+        .values(new)
         .execute(conn)
         .await
         .map_err(|e| AuthError::Internal(e.into()))?;
@@ -273,7 +273,7 @@ async fn identity_claims_conn(
     let (directory_id, directory_kind, primary_domain, username, address_id) = identity::table
         .inner_join(directory::table)
         .inner_join(address::table)
-        .filter(identity::id.eq(id.into_uuid()))
+        .filter(identity::id.eq(id.into_uuid().db()))
         .select((
             directory::id,
             directory::kind,

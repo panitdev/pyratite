@@ -1,4 +1,5 @@
 use chrono::Utc;
+use crate::db::ToDb;
 use diesel::prelude::*;
 use diesel_async::{RunQueryDsl, scoped_futures::ScopedFutureExt};
 use sha2::{Digest, Sha256};
@@ -74,10 +75,10 @@ impl Engine {
         let mut conn = self.conn().await?;
         crate::db::transaction(&mut *conn, |conn| {
             async move {
-                let flow = login_flow::table
+                let flow = crate::db::lock!(for_update, login_flow::table
                     .find(id)
                     .select(LoginFlowRow::as_select())
-                    .for_update()
+                    )
                     .first(conn)
                     .await
                     .optional()?
@@ -104,8 +105,8 @@ impl Engine {
                 let browser_id = match (flow.login_intent.as_str(), flow.bound_browser_id, token) {
                     ("legacy", None, None) => None,
                     ("sign_in" | "add_account", Some(bound), Some(token)) if multi_account => {
-                        let locked = browser::table
-                            .find(bound)
+                        let locked = crate::db::lock!(for_update, browser::table
+                            .find(bound.db())
                             .filter(browser::token_hash.eq(token.hash()))
                             .filter(browser::revoked_at.is_null())
                             .filter(browser::expires_at.gt(Utc::now()))
@@ -115,7 +116,7 @@ impl Engine {
                                 browser::expires_at,
                                 browser::issued_at,
                             ))
-                            .for_update()
+                            )
                             .first::<(Uuid, bool, chrono::DateTime<Utc>, chrono::DateTime<Utc>)>(
                                 conn,
                             )
@@ -129,7 +130,7 @@ impl Engine {
                         if provisional {
                             let token = BrowserSessionToken::generate();
                             let expires_at = issued_at + crate::browser_session::BROWSER_SESSION_TTL;
-                            diesel::update(browser::table.find(id))
+                            diesel::update(browser::table.find(id.db()))
                                 .set((
                                     browser::token_hash.eq(token.hash()),
                                     browser::expires_at.eq(expires_at),
@@ -151,26 +152,26 @@ impl Engine {
                         // Cross-adoptions can name the same two identities in reverse.
                         // Lock both in UUID order before rechecking the bound session.
                         let target = verified.identity_id().map(|id| *id.as_uuid());
-                        identity::table
+                        crate::db::lock!(for_update, identity::table
                             .filter(
                                 identity::id
-                                    .eq_any(session::table.find(bound).select(session::identity_id))
-                                    .or(identity::id.nullable().eq(target)),
+                                    .eq_any(session::table.find(bound.db()).select(session::identity_id))
+                                    .or(identity::id.nullable().eq(target.db())),
                             )
                             .order(identity::id.asc())
                             .select(identity::id)
-                            .for_update()
+                            )
                             .load::<Uuid>(conn)
                             .await?;
-                        let owner = session::table
+                        let owner = crate::db::lock!(for_update, session::table
                             .inner_join(identity::table)
-                            .filter(session::id.eq(bound))
+                            .filter(session::id.eq(bound.db()))
                             .filter(session::token_hash.eq(token.hash()))
                             .filter(session::revoked_at.is_null())
                             .filter(session::expires_at.gt(Utc::now()))
                             .filter(identity::state.eq("active"))
                             .select(session::identity_id)
-                            .for_update()
+                            )
                             .first::<Uuid>(conn)
                             .await
                             .optional()?
@@ -178,19 +179,19 @@ impl Engine {
                         let new = crate::browser_session::create_browser_session_conn(conn).await?;
                         let account = diesel::insert_into(member::table)
                             .values((
-                                member::account_id.eq(uuid::Uuid::new_v4()),
-                                member::browser_session_id.eq(new.id),
-                                member::identity_id.eq(owner),
-                                member::session_id.eq(bound),
+                                member::account_id.eq(uuid::Uuid::new_v4().db()),
+                                member::browser_session_id.eq(new.id.db()),
+                                member::identity_id.eq(owner.db()),
+                                member::session_id.eq(bound.db()),
                             ))
                             .returning(member::account_id)
                             .get_result::<Uuid>(conn)
                             .await?;
-                        diesel::update(browser::table.find(new.id))
-                            .set(browser::default_account_id.eq(account))
+                        diesel::update(browser::table.find(new.id.db()))
+                            .set(browser::default_account_id.eq(account.db()))
                             .execute(conn)
                             .await?;
-                        diesel::update(session::table.find(bound))
+                        diesel::update(session::table.find(bound.db()))
                             .set(session::token_hash.eq(SessionToken::generate().hash()))
                             .execute(conn)
                             .await?;
@@ -210,10 +211,10 @@ impl Engine {
                     VerifiedLogin::Register(req) => {
                         let directory_id = flow.directory_id.ok_or(AuthError::SignupNotAllowed)?;
                         use crate::schema::directory;
-                        let policy = directory::table
-                            .find(directory_id)
+                        let policy = crate::db::lock!(for_update, directory::table
+                            .find(directory_id.db())
                             .select(directory::signup_policy)
-                            .for_update()
+                            )
                             .first::<String>(conn)
                             .await?;
                         if policy != "self_service" {
@@ -233,11 +234,11 @@ impl Engine {
                         let id = verified
                             .identity_id()
                             .ok_or(AuthError::InvalidCredentials)?;
-                        let row = identity::table
+                        let row = crate::db::lock!(for_update, identity::table
                             .inner_join(crate::schema::address::table)
-                            .filter(identity::id.eq(*id.as_uuid()))
+                            .filter(identity::id.eq(id.as_uuid().db()))
                             .select(IdentityRow::as_select())
-                            .for_update()
+                            )
                             .first(conn)
                             .await?;
                         let identity = crate::identity::row_to_identity(row)?;
@@ -254,10 +255,10 @@ impl Engine {
                         };
                         let (hash, version) = match &verified {
                             VerifiedLogin::Password(_) | VerifiedLogin::Totp(_, _) => {
-                                let hash = pw::table
-                                    .find(*id.as_uuid())
+                                let hash = crate::db::lock!(for_share, pw::table
+                                    .find(id.as_uuid().db())
                                     .select(pw::hash)
-                                    .for_share()
+                                    )
                                     .first::<String>(conn)
                                     .await
                                     .optional()?;
@@ -268,11 +269,11 @@ impl Engine {
                                 (hash, version)
                             }
                             VerifiedLogin::Passphrase(proof) | VerifiedLogin::Recover(proof, _) => {
-                                let hash = phrase::table
-                                    .find(*id.as_uuid())
+                                let hash = crate::db::lock!(for_share, phrase::table
+                                    .find(id.as_uuid().db())
                                     .filter(phrase::confirmed_at.is_not_null())
                                     .select(phrase::hash)
-                                    .for_share()
+                                    )
                                     .first::<String>(conn)
                                     .await
                                     .optional()?;
@@ -288,10 +289,10 @@ impl Engine {
                             self.verify_totp_conn(conn, id, code).await?;
                         }
                         if matches!(verified, VerifiedLogin::Password(_))
-                            && credential_totp::table
-                                .find(*id.as_uuid())
+                            && crate::db::lock!(for_share, credential_totp::table
+                                .find(id.as_uuid().db())
                                 .select(credential_totp::confirmed_at)
-                                .for_share()
+                                )
                                 .first::<Option<chrono::DateTime<Utc>>>(conn)
                                 .await
                                 .optional()?
@@ -312,21 +313,21 @@ impl Engine {
                         .await?;
                 let mut account_id = None;
                 if let Some(browser_id) = browser_id {
-                    let existing = member::table
-                        .filter(member::browser_session_id.eq(browser_id))
-                        .filter(member::identity_id.eq(identity_id))
+                    let existing = crate::db::lock!(for_update, member::table
+                        .filter(member::browser_session_id.eq(browser_id.db()))
+                        .filter(member::identity_id.eq(identity_id.db()))
                         .select((member::account_id, member::session_id))
-                        .for_update()
+                        )
                         .first::<(Uuid, Uuid)>(conn)
                         .await
                         .optional()?;
                     let session_id = *issued.session.id.as_uuid();
                     account_id = Some(if let Some((account, old_session)) = existing {
-                        diesel::update(member::table.find((browser_id, account)))
-                            .set(member::session_id.eq(session_id))
+                        diesel::update(member::table.find((browser_id.db(), account.db())))
+                            .set(member::session_id.eq(session_id.db()))
                             .execute(conn)
                             .await?;
-                        diesel::update(session::table.find(old_session))
+                        diesel::update(session::table.find(old_session.db()))
                             .set(session::revoked_at.eq(Utc::now()))
                             .execute(conn)
                             .await?;
@@ -334,17 +335,17 @@ impl Engine {
                     } else {
                         diesel::insert_into(member::table)
                             .values((
-                                member::account_id.eq(uuid::Uuid::new_v4()),
-                                member::browser_session_id.eq(browser_id),
-                                member::identity_id.eq(identity_id),
-                                member::session_id.eq(session_id),
+                                member::account_id.eq(uuid::Uuid::new_v4().db()),
+                                member::browser_session_id.eq(browser_id.db()),
+                                member::identity_id.eq(identity_id.db()),
+                                member::session_id.eq(session_id.db()),
                             ))
                             .returning(member::account_id)
                             .get_result(conn)
                             .await?
                     });
                     if browser_cookie.is_some() && flow.bound_legacy_id.is_none() {
-                        diesel::update(browser::table.find(browser_id))
+                        diesel::update(browser::table.find(browser_id.db()))
                             .set(browser::default_account_id.eq(account_id))
                             .execute(conn)
                             .await?;
@@ -354,8 +355,8 @@ impl Engine {
                 if let Some(browser_id) = browser_id {
                     diesel::update(chooser::table.filter(chooser::login_id.eq(id)))
                         .set((
-                            chooser::session_id.eq(*issued.session.id.as_uuid()),
-                            chooser::browser_id.eq(browser_id),
+                            chooser::session_id.eq(issued.session.id.as_uuid().db()),
+                            chooser::browser_id.eq(browser_id.db()),
                             chooser::legacy_id.eq(None::<Uuid>),
                         ))
                         .execute(conn)

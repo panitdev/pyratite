@@ -8,6 +8,7 @@
 //! where a client could rewrite it.
 
 use chrono::{Duration, Utc};
+use crate::db::ToDb;
 use diesel::prelude::*;
 use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{RunQueryDsl};
@@ -39,7 +40,7 @@ pub(super) async fn record_approval(
     let granted_at = now();
 
     diesel::insert_into(oauth_consent::table)
-        .values(&NewOauthConsent {
+        .values(NewOauthConsent {
             client_id,
             identity_id: *identity_id.as_uuid(),
             registration_id,
@@ -54,7 +55,7 @@ pub(super) async fn record_approval(
         ))
         .do_update()
         .set((
-            oauth_consent::scopes.eq(scopes.clone()),
+            oauth_consent::scopes.eq(scopes.clone().db()),
             oauth_consent::granted_at.eq(granted_at),
             oauth_consent::revoked_at.eq(None::<chrono::DateTime<Utc>>),
         ))
@@ -76,10 +77,10 @@ pub(super) async fn consume_flow(
     conn: &mut crate::db::DbConn,
     id: &str,
 ) -> Result<chrono::DateTime<Utc>, AuthError> {
-    let expires_at = oauth_consent_flow::table
+    let expires_at = crate::db::lock!(for_update, oauth_consent_flow::table
         .find(id)
         .select(oauth_consent_flow::expires_at)
-        .for_update()
+        )
         .first::<chrono::DateTime<Utc>>(conn)
         .await
         .optional()?
@@ -110,7 +111,7 @@ impl Engine {
     ) -> Result<Option<ConsentGrant>, AuthError> {
         let mut conn = self.conn().await?;
         let row: Option<OauthConsentRow> = oauth_consent::table
-            .find((client_id, *identity_id.as_uuid(), registration_id))
+            .find((client_id, identity_id.as_uuid().db(), registration_id.db()))
             .filter(oauth_consent::revoked_at.is_null())
             .select(OauthConsentRow::as_select())
             .first(&mut conn)
@@ -138,7 +139,7 @@ impl Engine {
         let mut conn = self.conn().await?;
         let rows: Vec<(OauthConsentRow, OauthClientRow)> = oauth_consent::table
             .inner_join(oauth_client::table)
-            .filter(oauth_consent::identity_id.eq(*identity_id.as_uuid()))
+            .filter(oauth_consent::identity_id.eq(identity_id.as_uuid().db()))
             .filter(oauth_consent::revoked_at.is_null())
             .filter(oauth_client::revoked_at.is_null())
             .order(oauth_consent::granted_at.desc())
@@ -184,7 +185,7 @@ impl Engine {
             async move {
                 let affected = diesel::update(
                     oauth_consent::table
-                        .filter(oauth_consent::identity_id.eq(identity_uuid))
+                        .filter(oauth_consent::identity_id.eq(identity_uuid.db()))
                         .filter(oauth_consent::client_id.eq(&client_id))
                         .filter(oauth_consent::revoked_at.is_null()),
                 )
@@ -195,7 +196,7 @@ impl Engine {
 
                 let tokens = diesel::update(
                     oauth_refresh_token::table
-                        .filter(oauth_refresh_token::identity_id.eq(identity_uuid))
+                        .filter(oauth_refresh_token::identity_id.eq(identity_uuid.db()))
                         .filter(oauth_refresh_token::client_id.eq(&client_id))
                         .filter(oauth_refresh_token::revoked_at.is_null()),
                 )
@@ -252,7 +253,7 @@ impl Engine {
                 )
                 .await?;
                 diesel::insert_into(oauth_consent_flow::table)
-            .values(&NewOauthConsentFlow {
+            .values(NewOauthConsentFlow {
                 id: flow_id,
                 client_id: &new_flow.client_id,
                 identity_id: *new_flow.identity_id.as_uuid(),

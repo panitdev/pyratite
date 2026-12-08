@@ -7,6 +7,7 @@
 //! concurrency is a race with a token on the other side of it.
 
 use chrono::{Duration, Utc};
+use crate::db::ToDb;
 use diesel::prelude::*;
 use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{RunQueryDsl};
@@ -47,42 +48,41 @@ impl AuthorizationSession {
         };
         let live_session = session::table
             .inner_join(identity::table)
-            .filter(session::id.eq(session_id))
-            .filter(identity::id.eq(*identity_id.as_uuid()))
+            .filter(session::id.eq(session_id.db()))
+            .filter(identity::id.eq(identity_id.as_uuid().db()))
             .filter(identity::state.eq("active"))
             .filter(session::revoked_at.is_null())
             .select(session::expires_at);
         // Browser mutations lock the browser before touching its members.
         // Keep those shared locks through the consent/code write.
         let expires_at = match self {
-            Self::Legacy(token) => live_session
+            Self::Legacy(token) => crate::db::lock!(for_share, live_session
                 .filter(session::token_hash.eq(token.hash()))
-                .for_share()
+                )
                 .first(conn)
                 .await
                 .optional()?
                 .ok_or(AuthError::InvalidToken)?,
             Self::Member(token, account_id) => {
-                let (browser_id, browser_expiry) = browser::table
+                let (browser_id, browser_expiry) = crate::db::lock!(for_share, browser::table
                     .filter(browser::token_hash.eq(token.hash()))
                     .filter(browser::revoked_at.is_null())
                     .select((browser::id, browser::expires_at))
-                    .for_share()
+                    )
                     .first::<(uuid::Uuid, chrono::DateTime<Utc>)>(conn)
                     .await
                     .optional()?
                     .ok_or(AuthError::InvalidToken)?;
-                member::table
-                    .find((browser_id, *account_id))
-                    .filter(member::session_id.eq(session_id))
+                crate::db::lock!(for_share, member::table
+                    .find((browser_id.db(), account_id.db()))
+                    .filter(member::session_id.eq(session_id.db()))
                     .select(member::account_id)
-                    .for_share()
+                    )
                     .first::<uuid::Uuid>(conn)
                     .await
                     .optional()?
                     .ok_or(AuthError::InvalidToken)?;
-                let session_expiry = live_session
-                    .for_share()
+                let session_expiry = crate::db::lock!(for_share, live_session)
                     .first(conn)
                     .await
                     .optional()?
@@ -149,8 +149,8 @@ impl Engine {
                         let saved: Option<Vec<String>> = oauth_consent::table
                             .find((
                                 &grant.client_id,
-                                *grant.identity_id.as_uuid(),
-                                grant.registration_id,
+                                grant.identity_id.as_uuid().db(),
+                                grant.registration_id.db(),
                             ))
                             .filter(oauth_consent::revoked_at.is_null())
                             .select(oauth_consent::scopes)
@@ -185,7 +185,7 @@ impl Engine {
                 }
                 let expires_at = issued_at + Duration::seconds(AUTHORIZATION_CODE_TTL_SECS);
                 diesel::insert_into(oauth_authorization_code::table)
-                    .values(&NewOauthAuthorizationCode {
+                    .values(NewOauthAuthorizationCode {
                         code_hash: code.hash(),
                         client_id: &grant.client_id,
                         identity_id: *grant.identity_id.as_uuid(),
@@ -227,10 +227,10 @@ impl Engine {
 
         crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
-                let row: OauthAuthorizationCodeRow = oauth_authorization_code::table
+                let row: OauthAuthorizationCodeRow = crate::db::lock!(for_update, oauth_authorization_code::table
                     .find(&code_hash)
                     .select(OauthAuthorizationCodeRow::as_select())
-                    .for_update()
+                    )
                     .first(conn)
                     .await
                     .map_err(|e| match e {

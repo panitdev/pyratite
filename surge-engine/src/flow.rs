@@ -1,4 +1,5 @@
 use chrono::{Duration, Utc};
+use crate::db::ToDb;
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
 
@@ -115,7 +116,7 @@ impl Engine {
         };
 
         diesel::insert_into(login_flow::table)
-            .values(&new)
+            .values(new)
             .execute(conn)
             .await
             .map_err(|e| AuthError::Internal(e.into()))?;
@@ -160,7 +161,7 @@ impl Engine {
         match (row.bound_browser_id, token) {
             (Some(bound), Some(token)) => {
                 browser::table
-                    .find(bound)
+                    .find(bound.db())
                     .filter(browser::token_hash.eq(token.hash()))
                     .filter(browser::revoked_at.is_null())
                     .filter(browser::expires_at.gt(now))
@@ -224,7 +225,7 @@ impl Engine {
         )
         .set((
             login_flow::state.eq("awaiting_totp"),
-            login_flow::identity_id.eq(*proof.id.as_uuid()),
+            login_flow::identity_id.eq(proof.id.as_uuid().db()),
             login_flow::password_version.eq(proof.version),
         ))
         .execute(&mut conn)

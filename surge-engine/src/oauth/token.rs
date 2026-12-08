@@ -12,6 +12,7 @@
 //! all kill the grant.
 
 use chrono::{Duration, Utc};
+use crate::db::ToDb;
 use diesel::prelude::*;
 use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{RunQueryDsl};
@@ -149,10 +150,10 @@ impl Engine {
                             Err(other) => return Err(other),
                         };
 
-                    let row: OauthRefreshTokenRow = oauth_refresh_token::table
+                    let row: OauthRefreshTokenRow = crate::db::lock!(for_update, oauth_refresh_token::table
                         .find(&token_hash)
                         .select(OauthRefreshTokenRow::as_select())
-                        .for_update()
+                        )
                         .first(conn)
                         .await
                         .map_err(|e| match e {
@@ -328,8 +329,8 @@ impl Engine {
 
         let tokens_live: i64 = oauth_refresh_token::table
             .filter(oauth_refresh_token::client_id.eq(client_id))
-            .filter(oauth_refresh_token::identity_id.eq(*identity_id.as_uuid()))
-            .filter(oauth_refresh_token::registration_id.eq(registration_id))
+            .filter(oauth_refresh_token::identity_id.eq(identity_id.as_uuid().db()))
+            .filter(oauth_refresh_token::registration_id.eq(registration_id.db()))
             .filter(oauth_refresh_token::revoked_at.is_null())
             .count()
             .get_result(&mut conn)
@@ -342,7 +343,7 @@ impl Engine {
         // A first-party client has no consent row by design, so its absence
         // is only disqualifying when a row was revoked.
         let consent_revoked: i64 = oauth_consent::table
-            .find((client_id, *identity_id.as_uuid(), registration_id))
+            .find((client_id, identity_id.as_uuid().db(), registration_id.db()))
             .filter(oauth_consent::revoked_at.is_not_null())
             .count()
             .get_result(&mut conn)
@@ -380,7 +381,7 @@ async fn insert_refresh_token(
             .map_err(|e| AuthError::Internal(anyhow::anyhow!("refresh ttl out of range: {e}")))?;
 
     diesel::insert_into(oauth_refresh_token::table)
-        .values(&NewOauthRefreshToken {
+        .values(NewOauthRefreshToken {
             token_hash: token.hash(),
             client_id: &grant.client_id,
             identity_id: *grant.identity_id.as_uuid(),
@@ -413,7 +414,7 @@ async fn revoke_client_grants(
     let affected = diesel::update(
         oauth_refresh_token::table
             .filter(oauth_refresh_token::client_id.eq(client_id))
-            .filter(oauth_refresh_token::registration_id.eq(registration_id))
+            .filter(oauth_refresh_token::registration_id.eq(registration_id.db()))
             .filter(oauth_refresh_token::revoked_at.is_null()),
     )
     .set(oauth_refresh_token::revoked_at.eq(Utc::now()))
@@ -429,7 +430,7 @@ pub(crate) async fn revoke_family(
 ) -> Result<(), AuthError> {
     diesel::update(
         oauth_refresh_token::table
-            .filter(oauth_refresh_token::family_id.eq(family_id))
+            .filter(oauth_refresh_token::family_id.eq(family_id.db()))
             .filter(oauth_refresh_token::revoked_at.is_null()),
     )
     .set(oauth_refresh_token::revoked_at.eq(Utc::now()))
@@ -445,7 +446,7 @@ pub(crate) async fn revoke_identity_tokens(
 ) -> Result<u64, AuthError> {
     let affected = diesel::update(
         oauth_refresh_token::table
-            .filter(oauth_refresh_token::identity_id.eq(identity_id))
+            .filter(oauth_refresh_token::identity_id.eq(identity_id.db()))
             .filter(oauth_refresh_token::revoked_at.is_null()),
     )
     .set(oauth_refresh_token::revoked_at.eq(Utc::now()))

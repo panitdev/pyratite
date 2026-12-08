@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use crate::db::ToDb;
 use diesel::prelude::*;
 use diesel_async::{RunQueryDsl, scoped_futures::ScopedFutureExt};
 use serde::Serialize;
@@ -72,16 +73,16 @@ impl Engine {
         let name = normalize_domain(name)?;
         crate::db::transaction(&mut *self.conn().await?, |conn| {
                 async move {
-                    directory::table
-                        .find(directory_id)
+                    crate::db::lock!(for_update, directory::table
+                        .find(directory_id.db())
                         .select(directory::id)
-                        .for_update()
+                        )
                         .first::<Uuid>(conn)
                         .await?;
                     let row = diesel::insert_into(domain::table)
                         .values((
                             domain::name.eq(&name),
-                            domain::directory_id.eq(directory_id),
+                            domain::directory_id.eq(directory_id.db()),
                             domain::verified_at.eq(verified.then(Utc::now)),
                         ))
                         .returning(Domain::as_returning())
@@ -89,7 +90,7 @@ impl Engine {
                         .await
                         .map_err(domain_write_error)?;
                     if verified {
-                        diesel::update(directory::table.find(directory_id))
+                        diesel::update(directory::table.find(directory_id.db()))
                             .set(directory::primary_domain.eq(Some(&name)))
                             .execute(conn)
                             .await?;
@@ -111,16 +112,16 @@ impl Engine {
         let name = normalize_domain(name)?;
         crate::db::transaction(&mut *self.conn().await?, |conn| {
                 async move {
-                    directory::table
-                        .find(directory_id)
+                    crate::db::lock!(for_update, directory::table
+                        .find(directory_id.db())
                         .select(directory::id)
-                        .for_update()
+                        )
                         .first::<Uuid>(conn)
                         .await?;
                     let row = diesel::update(
                         domain::table
                             .filter(domain::name.eq(&name))
-                            .filter(domain::directory_id.eq(directory_id)),
+                            .filter(domain::directory_id.eq(directory_id.db())),
                     )
                     .set(domain::verified_at.eq(diesel::dsl::sql::<
                         crate::db::sql_types::Nullable<crate::db::sql_types::Timestamptz>,
@@ -130,7 +131,7 @@ impl Engine {
                     .returning(Domain::as_returning())
                     .get_result::<Domain>(conn)
                     .await?;
-                    diesel::update(directory::table.find(directory_id))
+                    diesel::update(directory::table.find(directory_id.db()))
                         .set(directory::primary_domain.eq(Some(&name)))
                         .execute(conn)
                         .await?;
@@ -160,12 +161,12 @@ impl Engine {
         crate::db::read_only_transaction(&mut *self.conn().await?, |conn| {
                 async move {
                     directory::table
-                        .find(directory_id)
+                        .find(directory_id.db())
                         .select(directory::id)
                         .first::<Uuid>(conn)
                         .await?;
                     Ok(domain::table
-                        .filter(domain::directory_id.eq(directory_id))
+                        .filter(domain::directory_id.eq(directory_id.db()))
                         .order(domain::name.asc())
                         .select(DirectoryDomain::as_select())
                         .load(conn)

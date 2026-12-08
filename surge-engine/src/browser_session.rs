@@ -1,4 +1,5 @@
 use chrono::{DateTime, Utc};
+use crate::db::ToDb;
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
 use uuid::Uuid;
@@ -48,7 +49,7 @@ impl Engine {
         member::table
             .inner_join(browser_session::table)
             .filter(browser_session::token_hash.eq(token.hash()))
-            .filter(member::session_id.eq(session_id))
+            .filter(member::session_id.eq(session_id.db()))
             .select(member::account_id)
             .first(&mut self.conn().await?)
             .await
@@ -82,7 +83,7 @@ impl Engine {
             ))
             .into_boxed();
         query = match selector {
-            Some(id) => query.filter(member::account_id.eq(id)),
+            Some(id) => query.filter(member::account_id.eq(id.db())),
             None => query.filter(
                 member::account_id
                     .nullable()
@@ -147,7 +148,7 @@ pub(crate) async fn create_browser_session_conn(
     let issued_at = Utc::now();
     let (id, expires_at) = diesel::insert_into(browser_session::table)
         .values((
-            browser_session::id.eq(Uuid::new_v4()),
+            browser_session::id.eq(Uuid::new_v4().db()),
             browser_session::token_hash.eq(token.hash()),
             browser_session::issued_at.eq(issued_at),
             browser_session::expires_at.eq(issued_at + BROWSER_SESSION_TTL),

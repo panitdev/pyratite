@@ -1,4 +1,5 @@
 use chrono::Utc;
+use crate::db::ToDb;
 use diesel::prelude::*;
 use diesel_async::{
     scoped_futures::ScopedFutureExt, RunQueryDsl,
@@ -15,12 +16,12 @@ async fn lock_browser(
     conn: &mut DbConn,
     token: &BrowserSessionToken,
 ) -> Result<Option<Uuid>, AuthError> {
-    Ok(browser::table
+    Ok(crate::db::lock!(for_update, browser::table
         .filter(browser::token_hash.eq(token.hash()))
         .filter(browser::expires_at.gt(Utc::now()))
         .filter(browser::revoked_at.is_null())
         .select(browser::id)
-        .for_update()
+        )
         .first(conn)
         .await
         .optional()?)
@@ -37,20 +38,20 @@ impl Engine {
                     let id = lock_browser(conn, token)
                         .await?
                         .ok_or(AuthError::InvalidToken)?;
-                    let live = member::table
-                        .find((id, account))
+                    let live = crate::db::lock!(for_share, member::table
+                        .find((id.db(), account.db()))
                         .inner_join(session::table.inner_join(identity::table))
                         .filter(session::expires_at.gt(Utc::now()))
                         .filter(session::revoked_at.is_null())
                         .filter(identity::state.eq("active"))
                         .select(member::account_id)
-                        .for_share()
+                        )
                         .first::<Uuid>(conn)
                         .await
                         .optional()?;
                     live.ok_or(AuthError::NotFound)?;
-                    diesel::update(browser::table.find(id))
-                        .set(browser::default_account_id.eq(account))
+                    diesel::update(browser::table.find(id.db()))
+                        .set(browser::default_account_id.eq(account.db()))
                         .execute(conn)
                         .await?;
                     Ok(())
@@ -72,7 +73,7 @@ impl Engine {
                     let id = lock_browser(conn, token)
                         .await?
                         .ok_or(AuthError::InvalidToken)?;
-                    let membership = member::table.find((id, account));
+                    let membership = member::table.find((id.db(), account.db()));
                     let current = membership
                         .select(member::session_id)
                         .first::<Uuid>(conn)
@@ -86,7 +87,7 @@ impl Engine {
                     if let Some(session_id) = current {
                         diesel::update(
                             session::table
-                                .find(session_id)
+                                .find(session_id.db())
                                 .filter(session::revoked_at.is_null()),
                         )
                         .set(session::revoked_at.eq(Utc::now()))
@@ -118,7 +119,7 @@ impl Engine {
         crate::db::transaction(&mut *self.conn().await?, |conn| {
                 async move {
                     if let Some(id) = lock_browser(conn, token).await? {
-                        let members = member::table.filter(member::browser_session_id.eq(id));
+                        let members = member::table.filter(member::browser_session_id.eq(id.db()));
                         let now = Utc::now();
                         diesel::update(
                             session::table
@@ -129,7 +130,7 @@ impl Engine {
                         .execute(conn)
                         .await?;
                         diesel::delete(members).execute(conn).await?;
-                        diesel::update(browser::table.find(id))
+                        diesel::update(browser::table.find(id.db()))
                             .set(browser::revoked_at.eq(now))
                             .execute(conn)
                             .await?;

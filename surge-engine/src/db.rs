@@ -55,13 +55,7 @@ pub mod sql_types {
 /// Timestamps are always written as `YYYY-MM-DD HH:MM:SS[.f]+00:00`, so text
 /// order is time order and SQL may compare them directly.
 ///
-/// INCOMPLETE (surge-xkl.2 is blocked here): reading works through `FromSql`,
-/// but the DSL cannot take a `uuid::Uuid`, `serde_json::Value` or `Vec<_>` as
-/// an expression of these local types. `impl AsExpression<db::sql_types::Uuid>
-/// for uuid::Uuid` passes the orphan rule but conflicts (E0119) with Diesel's
-/// blanket `impl<T: Expression> AsExpression<T::SqlType> for T`, since Diesel
-/// may implement `Expression` for `uuid::Uuid` upstream. Diesel 2.2 (and 2.4)
-/// has no SQLite mapping of its own for UUIDs or arrays.
+/// Rust values of these types go into queries wrapped in [`super::Db`].
 #[cfg(feature = "sqlite")]
 pub mod sql_types {
     pub use diesel::sql_types::*;
@@ -125,6 +119,27 @@ pub mod sql_types {
         }
     }
 
+    /// `Queryable` for a Rust type read as a single value of one of the local
+    /// types above; Diesel has no blanket impl for single values, so each
+    /// pairing needs one (what `#[derive(FromSqlRow)]` would write).
+    macro_rules! queryable {
+        ($($sql:ty => $rust:ty),+ $(,)?) => {$(
+            impl diesel::deserialize::Queryable<$sql, Sqlite> for $rust {
+                type Row = Self;
+                fn build(row: Self) -> deserialize::Result<Self> {
+                    Ok(row)
+                }
+            }
+        )+};
+    }
+
+    queryable!(
+        Uuid => uuid::Uuid,
+        Jsonb => serde_json::Value,
+    );
+    // `Vec<T>` needs none: Diesel already implements `Queryable` for it
+    // generically, over `FromSql`.
+
     /// Writes any serializable sequence as a JSON array.
     fn json_array<T: serde::Serialize + ?Sized>(
         value: &T,
@@ -139,27 +154,7 @@ pub mod sql_types {
             json_array(self, out)
         }
     }
-    impl ToSql<Array<Text>, Sqlite> for [String] {
-        fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Sqlite>) -> serialize::Result {
-            json_array(self, out)
-        }
-    }
-    impl<'s> ToSql<Array<Text>, Sqlite> for [&'s str] {
-        fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Sqlite>) -> serialize::Result {
-            json_array(self, out)
-        }
-    }
-    impl<'s> ToSql<Array<Text>, Sqlite> for Vec<&'s str> {
-        fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Sqlite>) -> serialize::Result {
-            json_array(self, out)
-        }
-    }
     impl ToSql<Array<Uuid>, Sqlite> for Vec<uuid::Uuid> {
-        fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Sqlite>) -> serialize::Result {
-            json_array(self, out)
-        }
-    }
-    impl ToSql<Array<Uuid>, Sqlite> for [uuid::Uuid] {
         fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Sqlite>) -> serialize::Result {
             json_array(self, out)
         }
@@ -179,6 +174,232 @@ pub mod sql_types {
         }
     }
 }
+
+/// A value bound into a query through the backend's own SQL type.
+///
+/// Diesel takes `uuid::Uuid`, `serde_json::Value` and `Vec<_>` as query
+/// expressions only for its PostgreSQL types. On SQLite the engine maps them
+/// to local SQL types (see [`sql_types`]), and a foreign type cannot be made
+/// an expression of those: `impl AsExpression<sql_types::Uuid> for
+/// uuid::Uuid` conflicts with Diesel's blanket impl over `Expression`. So
+/// every value of these types that a query writes or filters on is wrapped in
+/// `Db`, on both backends, so one build checks the other. Reads keep the
+/// plain types, through `FromSql`.
+///
+/// On PostgreSQL `Db<T>` serializes exactly as `T`: same SQL, same bytes.
+///
+/// Wrap with [`ToDb::db`] at a call site (`session::id.eq(id.db())`), and
+/// with `#[diesel(serialize_as = Db<T>)]` on an `Insertable` field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Db<T>(pub T);
+
+impl<T> From<T> for Db<T> {
+    fn from(value: T) -> Self {
+        Db(value)
+    }
+}
+
+/// A UUID bound into a query.
+pub type DbUuid = Db<uuid::Uuid>;
+/// A JSON document bound into a query.
+pub type DbJson = Db<serde_json::Value>;
+/// A text array bound into a query.
+pub type TextArray = Db<Vec<String>>;
+/// A UUID array bound into a query.
+pub type UuidArray = Db<Vec<uuid::Uuid>>;
+
+impl<T, ST, B> diesel::serialize::ToSql<ST, B> for Db<T>
+where
+    T: diesel::serialize::ToSql<ST, B>,
+    B: diesel::backend::Backend,
+    ST: diesel::sql_types::SqlType,
+    Self: std::fmt::Debug,
+{
+    fn to_sql<'b>(
+        &'b self,
+        out: &mut diesel::serialize::Output<'b, '_, B>,
+    ) -> diesel::serialize::Result {
+        self.0.to_sql(out)
+    }
+}
+
+/// `AsExpression` for `Db<$rust>` (and a reference to it) as `$sql`, and as
+/// `Nullable<$sql>` too unless the Rust type is itself optional; what
+/// `#[derive(AsExpression)]` writes for a non-generic type.
+macro_rules! db_expression {
+    (@one $sql:ty => $rust:ty) => {
+        impl diesel::expression::AsExpression<$sql> for Db<$rust> {
+            type Expression = diesel::internal::derives::as_expression::Bound<$sql, Self>;
+            fn as_expression(self) -> Self::Expression {
+                diesel::internal::derives::as_expression::Bound::new(self)
+            }
+        }
+        impl<'a> diesel::expression::AsExpression<$sql> for &'a Db<$rust> {
+            type Expression = diesel::internal::derives::as_expression::Bound<$sql, Self>;
+            fn as_expression(self) -> Self::Expression {
+                diesel::internal::derives::as_expression::Bound::new(self)
+            }
+        }
+    };
+    // A non-null value where a nullable one is expected: bound as `$sql`
+    // and marked nullable, which adds no SQL. (Binding it as
+    // `Nullable<$sql>` would need `ToSql<Nullable<$sql>>` for the foreign
+    // type, which the orphan rule forbids on SQLite.)
+    (@nullable $sql:ty => $rust:ty) => {
+        impl diesel::expression::AsExpression<sql_types::Nullable<$sql>> for Db<$rust> {
+            type Expression = diesel::dsl::Nullable<diesel::internal::derives::as_expression::Bound<$sql, Self>>;
+            fn as_expression(self) -> Self::Expression {
+                diesel::NullableExpressionMethods::nullable(
+                    diesel::internal::derives::as_expression::Bound::new(self),
+                )
+            }
+        }
+        impl<'a> diesel::expression::AsExpression<sql_types::Nullable<$sql>> for &'a Db<$rust> {
+            type Expression = diesel::dsl::Nullable<diesel::internal::derives::as_expression::Bound<$sql, Self>>;
+            fn as_expression(self) -> Self::Expression {
+                diesel::NullableExpressionMethods::nullable(
+                    diesel::internal::derives::as_expression::Bound::new(self),
+                )
+            }
+        }
+    };
+    ($sql:ty => $rust:ty) => {
+        db_expression!(@one $sql => $rust);
+        db_expression!(@nullable $sql => $rust);
+        db_expression!(@one sql_types::Nullable<$sql> => Option<$rust>);
+    };
+}
+
+db_expression!(sql_types::Uuid => uuid::Uuid);
+db_expression!(sql_types::Jsonb => serde_json::Value);
+db_expression!(sql_types::Array<sql_types::Text> => Vec<String>);
+db_expression!(sql_types::Array<sql_types::Uuid> => Vec<uuid::Uuid>);
+
+/// Wraps a value in [`Db`] for a query. Scalars wrap as themselves; a
+/// `Vec<Uuid>` or `&[Uuid]` becomes a list of wrapped UUIDs, for `eq_any`
+/// (an array column takes `UuidArray::from(vec)` instead); text lists become
+/// a [`TextArray`] for array columns.
+pub trait ToDb {
+    type Db;
+    fn db(self) -> Self::Db;
+}
+
+impl ToDb for uuid::Uuid {
+    type Db = DbUuid;
+    fn db(self) -> DbUuid {
+        Db(self)
+    }
+}
+impl ToDb for &uuid::Uuid {
+    type Db = DbUuid;
+    fn db(self) -> DbUuid {
+        Db(*self)
+    }
+}
+impl ToDb for Option<uuid::Uuid> {
+    type Db = Db<Option<uuid::Uuid>>;
+    fn db(self) -> Self::Db {
+        Db(self)
+    }
+}
+impl ToDb for &[uuid::Uuid] {
+    type Db = Vec<DbUuid>;
+    fn db(self) -> Vec<DbUuid> {
+        self.iter().copied().map(Db).collect()
+    }
+}
+impl ToDb for &Vec<uuid::Uuid> {
+    type Db = Vec<DbUuid>;
+    fn db(self) -> Vec<DbUuid> {
+        self.as_slice().db()
+    }
+}
+impl ToDb for Vec<uuid::Uuid> {
+    type Db = Vec<DbUuid>;
+    fn db(self) -> Vec<DbUuid> {
+        self.as_slice().db()
+    }
+}
+impl ToDb for serde_json::Value {
+    type Db = DbJson;
+    fn db(self) -> DbJson {
+        Db(self)
+    }
+}
+impl ToDb for &serde_json::Value {
+    type Db = DbJson;
+    fn db(self) -> DbJson {
+        Db(self.clone())
+    }
+}
+impl ToDb for Option<serde_json::Value> {
+    type Db = Db<Option<serde_json::Value>>;
+    fn db(self) -> Self::Db {
+        Db(self)
+    }
+}
+impl ToDb for Vec<String> {
+    type Db = TextArray;
+    fn db(self) -> TextArray {
+        Db(self)
+    }
+}
+impl ToDb for &[String] {
+    type Db = TextArray;
+    fn db(self) -> TextArray {
+        Db(self.to_vec())
+    }
+}
+impl ToDb for &Vec<String> {
+    type Db = TextArray;
+    fn db(self) -> TextArray {
+        Db(self.clone())
+    }
+}
+impl ToDb for &[&str] {
+    type Db = TextArray;
+    fn db(self) -> TextArray {
+        Db(self.iter().map(|s| s.to_string()).collect())
+    }
+}
+impl ToDb for Vec<&str> {
+    type Db = TextArray;
+    fn db(self) -> TextArray {
+        self.as_slice().db()
+    }
+}
+
+/// Row locks. `lock!(for_update, query)` is `query.for_update()` on
+/// PostgreSQL and `query` on SQLite, which has no row locks: there the
+/// enclosing [`transaction`] already holds the database write lock
+/// (`BEGIN IMMEDIATE`), which serializes every writer, a superset of what the
+/// row lock did. Use it only inside [`transaction`]. Also `for_share` and
+/// `for_update_skip_locked` (on SQLite nothing is ever locked by another
+/// writer while this transaction runs, so nothing is skipped).
+macro_rules! lock {
+    (for_update, $query:expr) => {{
+        #[cfg(feature = "postgres")]
+        let query = diesel::QueryDsl::for_update($query);
+        #[cfg(feature = "sqlite")]
+        let query = $query;
+        query
+    }};
+    (for_share, $query:expr) => {{
+        #[cfg(feature = "postgres")]
+        let query = diesel::QueryDsl::for_share($query);
+        #[cfg(feature = "sqlite")]
+        let query = $query;
+        query
+    }};
+    (for_update_skip_locked, $query:expr) => {{
+        #[cfg(feature = "postgres")]
+        let query = diesel::QueryDsl::skip_locked(diesel::QueryDsl::for_update($query));
+        #[cfg(feature = "sqlite")]
+        let query = $query;
+        query
+    }};
+}
+pub(crate) use lock;
 
 /// Runs `f` in a transaction. Use it for every transaction in the engine.
 ///

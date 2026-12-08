@@ -151,11 +151,11 @@ impl Engine {
         // key, and rotates nothing.
         crate::db::transaction(&mut *conn, |conn| {
             async move {
-                let Some(active) = oauth_signing_key::table
+                let Some(active) = crate::db::lock!(for_update, oauth_signing_key::table
                     .filter(oauth_signing_key::activated_at.is_not_null())
                     .filter(oauth_signing_key::retired_at.is_null())
                     .select(OauthSigningKeyRow::as_select())
-                    .for_update()
+                    )
                     .first(conn)
                     .await
                     .optional()?
@@ -217,7 +217,7 @@ impl NewSigningKey {
     async fn insert(&self, conn: &mut DbConn, activate: bool) -> Result<(), AuthError> {
         let created_at = now();
         diesel::insert_into(oauth_signing_key::table)
-            .values(&NewOauthSigningKey {
+            .values(NewOauthSigningKey {
                 kid: &self.material.kid,
                 algorithm: ES256,
                 private_key_encrypted: &self.encrypted,
