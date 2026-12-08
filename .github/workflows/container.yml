@@ -59,3 +59,35 @@ jobs:
           cache-to: type=gha,mode=max,scope=surge
           provenance: mode=max
           sbom: true
+
+      # The SQLite variant: the same tags with a -sqlite suffix (latest-sqlite,
+      # main-sqlite, 1.2.3-sqlite, sha-abc1234-sqlite). onlatest puts the
+      # suffix on `latest` too, so this step never overwrites the PostgreSQL
+      # image's tags.
+      - name: Generate SQLite image metadata
+        id: meta-sqlite
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: |
+            suffix=-sqlite,onlatest=true
+          tags: |
+            type=ref,event=branch
+            type=ref,event=tag
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push SQLite image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime-sqlite
+          push: true
+          tags: ${{ steps.meta-sqlite.outputs.tags }}
+          labels: ${{ steps.meta-sqlite.outputs.labels }}
+          cache-from: type=gha,scope=surge-sqlite
+          cache-to: type=gha,mode=max,scope=surge-sqlite
+          provenance: mode=max
+          sbom: true
