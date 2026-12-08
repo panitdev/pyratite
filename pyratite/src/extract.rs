@@ -60,6 +60,8 @@ pub(crate) const BROWSER_COOKIE: &str = "pyratite_browser";
 #[derive(Clone)]
 pub(crate) struct ResolvedSession {
     pub session: Session,
+    // Read only by the browser routes.
+    #[cfg_attr(not(feature = "router"), allow(dead_code))]
     pub account_id: Option<uuid::Uuid>,
     cookie_authenticated: bool,
 }
