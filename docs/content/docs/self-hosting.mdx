@@ -1,0 +1,99 @@
+---
+title: Self-hosting
+description: Choose a database backend, configure it, build either variant, and back up a SQLite deployment.
+---
+
+`surge-server` stores everything in one database: SQLite or PostgreSQL. The backend is chosen when the binary is built, and one binary serves one backend.
+
+## Choosing a backend
+
+**SQLite** suits a single-node deployment, which is most of them. The database is one file beside the server, there is no database server to run, and backups are file copies. Use it unless one of the reasons below applies.
+
+**PostgreSQL** is for deployments that run Surge on more than one node, need a standby that takes over, or sustain more concurrent writes than one machine's disk and CPU can serialize. The PostgreSQL build is also the default, so existing deployments keep it.
+
+Surge has no tool that moves data from one backend to the other. Choose before you go live.
+
+## Building either variant
+
+| | PostgreSQL (default) | SQLite |
+| --- | --- | --- |
+| Cargo | `cargo build --release -p surge-server` | `cargo build --release -p surge-server --no-default-features --features sqlite` |
+| Docker | `docker build -t surge .` | `docker build --target runtime-sqlite -t surge:sqlite .` |
+| Published image tags | `latest`, `1.2.3`, `main`, `sha-…` | the same with `-sqlite`: `latest-sqlite`, `1.2.3-sqlite`, … |
+| Runtime libraries | libpq | none; SQLite is compiled in |
+
+The SQLite build bundles its own SQLite (3.50) and never uses the system library. Surge's queries need SQLite 3.44 or later, so do not switch it to a system SQLite that is older.
+
+## `DATABASE_URL`
+
+| Build | Accepts | Default when unset |
+| --- | --- | --- |
+| PostgreSQL | `postgres://…`, `postgresql://…`, or a libpq `key=value` string | `postgres://localhost/surge` |
+| SQLite | `sqlite://path`, `sqlite:path`, or a bare file path | `sqlite://./surge.db`, `surge.db` in the working directory |
+
+`sqlite:///data/surge.db` is the absolute path `/data/surge.db`; `sqlite://./surge.db` is relative to the working directory. Surge creates the database file and runs migrations on first start, but it does not create the file's directory: a missing directory stops startup, so a mistyped path or an unmounted volume is not silently replaced by an empty database.
+
+A URL for the other backend stops startup too, with a message naming the backend the binary was built for:
+
+```text
+Error: DATABASE_URL names a PostgreSQL database, but this surge build supports SQLite only; rebuild with the `postgres` feature or point DATABASE_URL at a SQLite database
+```
+
+## Running the SQLite image
+
+The SQLite image runs as the non-root user `surge` (UID and GID 10001), sets `DATABASE_URL=sqlite:///data/surge.db`, and declares `/data` as a volume. A named volume is created with the right owner:
+
+```sh
+docker run -d --name surge -p 3000:3000 \
+  -v surge-data:/data \
+  -e SURGE_PEPPER=replace-with-a-long-random-secret \
+  ghcr.io/panitdev/surge:latest-sqlite
+```
+
+For a bind mount, give the directory to that user first: `chown 10001:10001 /srv/surge`, then `-v /srv/surge:/data`. Keep `/data` on a local disk. SQLite's locking does not work reliably over network filesystems such as NFS or SMB.
+
+## One process per database file
+
+Run exactly one `surge-server serve` against a SQLite file. Two servers cannot share it, whether as replicas, as two containers on one volume, or as the old and new version overlapping during a deploy. Deploy by stopping the old container before starting the new one (Kubernetes `strategy: Recreate`, not a rolling update). If you need more than one server, use PostgreSQL.
+
+The administration commands (`surge-server directory …`, `svc …`, `identity …`, `oauth …`) open the same file for the length of one command. Run them on the same host, for example with `docker exec surge surge-server directory list`.
+
+## Writes, `busy_timeout` and sign-in bursts
+
+SQLite allows one writer at a time. Surge takes the write lock at the start of every write transaction, and each connection waits for it for up to 5 seconds (`busy_timeout`). A request still waiting after 5 seconds fails, and the log shows `database is locked`.
+
+Writes are short, so the lock is rarely held for long. The case to watch is a burst of sign-ins on a machine with few CPU cores. Every password check runs Argon2, which is deliberately expensive. When all cores are hashing, a request that holds the write lock can wait for CPU, and the writers queued behind it wait with it. If `database is locked` errors appear during peaks, give Surge more cores or move to PostgreSQL.
+
+## The database files
+
+Surge runs SQLite in WAL mode, so the database is three files in one directory:
+
+| File | Contents |
+| --- | --- |
+| `surge.db` | The database |
+| `surge.db-wal` | Recent commits not yet copied into `surge.db` |
+| `surge.db-shm` | An index into the WAL, shared between connections |
+
+Keep the three files together. Never copy, move or delete `surge.db` alone while Surge is running, and never delete the `-wal` file: it can hold committed data that `surge.db` does not yet have. To move a database, stop Surge and move all three, or take a backup as below.
+
+## Backups
+
+Take backups with SQLite itself rather than by copying files. Both commands below produce a consistent single-file copy while Surge keeps running:
+
+```sh
+sqlite3 /srv/surge/surge.db ".backup '/backups/surge-$(date +%F).db'"
+sqlite3 /srv/surge/surge.db "VACUUM INTO '/backups/surge-$(date +%F).db'"
+```
+
+`.backup` copies pages as they are. `VACUUM INTO` writes a compacted copy and needs SQLite 3.27 or later. The runtime image has no `sqlite3` binary, so run the command on the host against a bind mount, or from a throwaway container that mounts the same volume:
+
+```sh
+docker run --rm -v surge-data:/data -v "$PWD":/backups alpine \
+  sh -c 'apk add --no-cache sqlite >/dev/null && sqlite3 /data/surge.db ".backup /backups/surge.db"'
+```
+
+The copy is one self-contained file. To restore it, stop Surge, delete `surge.db`, `surge.db-wal` and `surge.db-shm`, put the copy in place as `surge.db`, give it to UID 10001, and start Surge.
+
+For continuous backups, [Litestream](https://litestream.io) streams the WAL to object storage such as S3 and restores to any point in time. Run it beside Surge on the same host with access to the same directory. Litestream is built to share the file with one application process, so it does not count against the one-server rule; follow its documentation for setup and restores.
+
+Back up the pepper (`SURGE_PEPPER`) separately from the database. Password hashes cannot be checked without it.

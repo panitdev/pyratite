@@ -57,7 +57,7 @@ The `domain_read` grant allows `GET /v1/domains/{name}`, which returns `{ name, 
 surge-server svc create --name herald --grant introspect identity_read domain_read
 ```
 
-`svc` has no command to change an existing service's grants. Create a new service and rotate its token, or update `surge.service.grants` directly while the service is stopped.
+`svc` has no command to change an existing service's grants. Create a new service and rotate its token, or update `surge.service.grants` (`service.grants` on SQLite) directly while the service is stopped.
 
 ## Inline sign-in
 

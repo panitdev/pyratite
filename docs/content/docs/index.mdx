@@ -25,7 +25,7 @@ Your application code sees the same `AuthProvider` trait in both modes. Choosing
 | Service authentication | Bearer tokens for backend calls, limited by grants |
 | OAuth | An OAuth authorization server for registered resource servers |
 | Registration | Per-directory self-service or administrative signup policies |
-| Rate limiting | Windowed counters stored in Postgres |
+| Rate limiting | Windowed counters stored in the database |
 | Audit logging | A record of security-relevant actions and who took them |
 
 ## Issued credentials keep their meaning
@@ -33,3 +33,5 @@ Your application code sees the same `AuthProvider` trait in both modes. Choosing
 Once Surge issues a session or token, that credential means the same thing for its whole lifetime. Later versions may change API paths or response shapes, but upgrading Surge never invalidates or reinterprets credentials that are already in use.
 
 See [Directory administration](./directories) for CLI commands, domain verification, and signup configuration.
+
+See [Self-hosting](./self-hosting) to choose between SQLite and PostgreSQL, build the server, and back it up.
