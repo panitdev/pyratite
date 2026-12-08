@@ -1,4 +1,6 @@
 //! DATABASE_URL=postgres://surge_test@127.0.0.1:55444/postgres cargo test -p surge-engine --test directory_usernames -- --ignored
+// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
+#![cfg(feature = "postgres")]
 use diesel::connection::SimpleConnection;
 use diesel::sql_types::{BigInt, Uuid as SqlUuid};
 use diesel::{Connection, PgConnection, RunQueryDsl};

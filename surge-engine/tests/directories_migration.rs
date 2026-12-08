@@ -1,6 +1,8 @@
 //! Migration 22 data preservation, constraints and rollback.
 //! Run with a Postgres role allowed to create scratch databases:
 //! DATABASE_URL=postgres://localhost/postgres cargo test -p surge-engine --test directories_migration -- --ignored
+// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
+#![cfg(feature = "postgres")]
 
 use diesel::connection::SimpleConnection;
 use diesel::sql_types::Bool;

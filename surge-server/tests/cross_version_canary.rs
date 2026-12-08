@@ -27,6 +27,8 @@
 //! Each test creates its own randomly-named service/identity so runs don't
 //! collide, but nothing here drops or truncates tables — use a database
 //! you're fine leaving with test rows in it.
+// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
+#![cfg(feature = "postgres")]
 
 use std::sync::Arc;
 use std::time::Duration;

@@ -1,4 +1,6 @@
 //! DATABASE_URL=postgres://surge_test@127.0.0.1:55444/postgres cargo test -p surge-server --test domains -- --ignored
+// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
+#![cfg(feature = "postgres")]
 use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},

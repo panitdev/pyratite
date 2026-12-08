@@ -4,6 +4,8 @@
 //! test's pepper, which no other test could decrypt.
 //!
 //! DATABASE_URL=postgres://localhost/postgres cargo test -p surge-engine --test signing_key_rotation -- --ignored
+// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
+#![cfg(feature = "postgres")]
 
 use std::time::Duration;
 

@@ -1,4 +1,6 @@
 //! DATABASE_URL=postgres://surge_test@127.0.0.1:55444/postgres cargo test -p surge-server --test directory_cli -- --ignored
+// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
+#![cfg(feature = "postgres")]
 use diesel::{Connection, PgConnection, RunQueryDsl, connection::SimpleConnection};
 use serde_json::Value;
 use std::process::{Command, Output};

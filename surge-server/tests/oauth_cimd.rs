@@ -5,6 +5,8 @@
 //! Documents are served by an injected in-memory fetcher; nothing here
 //! reaches the network. The fetcher's own SSRF defences are unit-tested in
 //! `surge::router::oauth_as::cimd`.
+// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
+#![cfg(feature = "postgres")]
 
 mod oauth_support;
 

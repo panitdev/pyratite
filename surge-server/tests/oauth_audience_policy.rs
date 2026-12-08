@@ -4,6 +4,8 @@
 //! applied at authorization, consent completion, code redemption and refresh.
 //! These tests drive each of those through HTTP, and change the policy
 //! *between* stages to show that no stage trusts the one before it.
+// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
+#![cfg(feature = "postgres")]
 
 mod oauth_support;
 

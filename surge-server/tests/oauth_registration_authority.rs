@@ -1,5 +1,7 @@
 //! Who may register and see audiences: administrators, and registrar
 //! services confined to the delegated resources they created.
+// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
+#![cfg(feature = "postgres")]
 
 mod oauth_support;
 

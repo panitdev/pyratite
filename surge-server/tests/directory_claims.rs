@@ -1,4 +1,6 @@
 //! Directory/address claims must agree across sessions and OAuth surfaces.
+// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
+#![cfg(feature = "postgres")]
 mod oauth_support;
 
 use axum::{

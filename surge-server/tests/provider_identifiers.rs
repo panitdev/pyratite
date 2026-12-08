@@ -2,6 +2,8 @@
 //!
 //! The AuthProvider trait resolves identifiers across directories the same
 //! way in-process (EmbeddedProvider) and over the service API (RemoteProvider).
+// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
+#![cfg(feature = "postgres")]
 use axum::Router;
 use diesel::{Connection, PgConnection, connection::SimpleConnection};
 use std::{sync::Arc, time::Duration};

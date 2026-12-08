@@ -4,6 +4,8 @@
 //!
 //! The policy-change/issuance serialization is tested at the bottom: the
 //! locking scheme is documented in `surge_engine::oauth::lifecycle`.
+// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
+#![cfg(feature = "postgres")]
 
 mod oauth_support;
 

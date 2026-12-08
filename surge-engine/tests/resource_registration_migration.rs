@@ -10,6 +10,8 @@
 //! DATABASE_URL=postgres://localhost/postgres \
 //!   cargo test -p surge-engine --test resource_registration_migration -- --ignored
 //! ```
+// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
+#![cfg(feature = "postgres")]
 
 #![allow(clippy::redundant_field_names)] // false positive from `QueryableByName`
 

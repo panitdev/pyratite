@@ -5,6 +5,8 @@
 //! a client registers is a ceiling only if the registration asked for one;
 //! either way what it may be granted is judged against the target's *current*
 //! scopes, at authorization and at every refresh.
+// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
+#![cfg(feature = "postgres")]
 
 mod oauth_support;
 

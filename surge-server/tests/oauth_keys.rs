@@ -1,5 +1,7 @@
 //! Signing keys, JWKS, discovery and introspection
 //! (internal/oauth-as.md §4, §5.4, §11).
+// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
+#![cfg(feature = "postgres")]
 
 mod oauth_support;
 
