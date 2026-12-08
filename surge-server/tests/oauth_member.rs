@@ -1,12 +1,11 @@
-// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
-#![cfg(feature = "postgres")]
 mod oauth_support;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use diesel::prelude::*;
-use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
+use diesel_async::{AsyncConnection, RunQueryDsl};
+use surge_engine::db::ToDb;
 use oauth_support::*;
 use serde_json::{Value, json};
 use surge_engine::{
@@ -170,9 +169,7 @@ async fn invalidated_members_cannot_finish_consent() {
         Some(&h.resource_uri),
         Some("mcp:read"),
     );
-    let mut conn = AsyncPgConnection::establish(&std::env::var("DATABASE_URL").unwrap())
-        .await
-        .unwrap();
+    let mut conn = h.db().await;
     for change in ["expiry", "revocation", "reauthentication"] {
         let work = member(&h, None, registration()).await;
         let token = &work.browser_cookie.unwrap().token;
@@ -187,7 +184,7 @@ async fn invalidated_members_cannot_finish_consent() {
         match change {
             "expiry" => {
                 use surge_engine::schema::session;
-                diesel::update(session::table.find(work.issued.session.id.as_uuid()))
+                diesel::update(session::table.find(work.issued.session.id.as_uuid().db()))
                     .set(session::expires_at.eq(chrono::Utc::now()))
                     .execute(&mut conn)
                     .await
@@ -342,9 +339,7 @@ async fn consent_expiring_while_decision_waits_for_row_lock_is_rejected() {
         Some(&h.resource_uri),
         Some("mcp:read"),
     );
-    let mut lock = AsyncPgConnection::establish(&std::env::var("DATABASE_URL").unwrap())
-        .await
-        .unwrap();
+    let mut lock = h.db().await;
     for approve in [true, false] {
         let id = query_param(
             &location(&request(&h, token, &uri, None).await),

@@ -1,22 +1,16 @@
+//! The operator CLI's directory commands, run as the real binary.
+//!
+//! ```sh
 //! DATABASE_URL=postgres://surge_test@127.0.0.1:55444/postgres cargo test -p surge-server --test directory_cli -- --ignored
-// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
-#![cfg(feature = "postgres")]
-use diesel::{Connection, PgConnection, RunQueryDsl, connection::SimpleConnection};
+//! cargo test -p surge-server --no-default-features --features sqlite --test directory_cli
+//! ```
+
+#[path = "../../surge-engine/tests/support/test_db.rs"]
+mod test_db;
+
 use serde_json::Value;
 use std::process::{Command, Output};
 use uuid::Uuid;
-
-struct Database {
-    admin: PgConnection,
-    name: String,
-}
-impl Drop for Database {
-    fn drop(&mut self) {
-        self.admin
-            .batch_execute(&format!("DROP DATABASE {} WITH (FORCE)", self.name))
-            .unwrap();
-    }
-}
 
 fn run(url: &str, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_surge-server"))
@@ -42,18 +36,8 @@ fn ok(url: &str, args: &[&str]) -> Value {
 #[test]
 #[cfg_attr(feature = "postgres", ignore = "requires Postgres with CREATE DATABASE via DATABASE_URL")]
 fn operator_can_configure_cutover_and_grant_roles() {
-    let base = std::env::var("DATABASE_URL").unwrap();
-    let mut admin = PgConnection::establish(&base).unwrap();
-    let name = format!("surge_directory_cli_{}", Uuid::now_v7().simple());
-    admin
-        .batch_execute(&format!("CREATE DATABASE {name}"))
-        .unwrap();
-    let _db = Database {
-        admin,
-        name: name.clone(),
-    };
-    let mut url = url::Url::parse(&base).unwrap();
-    url.set_path(&format!("/{name}"));
+    let db = test_db::TestDb::new();
+    let url = db.url();
     let url = url.as_str();
     let seed = surge_engine::DEFAULT_DIRECTORY_ID.to_string();
     let list = ok(url, &["directory", "list"]);
@@ -136,9 +120,9 @@ fn operator_can_configure_cutover_and_grant_roles() {
     let dotted = ok(url, &["directory", "create", "--name-policy", "dotted"]);
     assert_eq!(dotted["name_policy"], "dotted");
     let identity = Uuid::now_v7().to_string();
-    let mut conn = PgConnection::establish(url).unwrap();
+    let mut conn = db.conn();
     // The role composite FK permits only members of the target directory.
-    conn.batch_execute(&format!("INSERT INTO surge.identity (id, directory_id, display_name, created_at, updated_at) VALUES ('{identity}', '{seed}', 'Operator', now(), now())")).unwrap();
+    test_db::exec(&mut conn, &format!("INSERT INTO surge.identity (id, directory_id, display_name, created_at, updated_at) VALUES ('{identity}', '{seed}', 'Operator', now(), now())"));
     for _ in 0..2 {
         ok(
             url,
@@ -153,26 +137,15 @@ fn operator_can_configure_cutover_and_grant_roles() {
         .status
         .success()
     );
-    #[derive(diesel::QueryableByName)]
-    struct Count {
-        #[diesel(sql_type = diesel::sql_types::BigInt)]
-        count: i64,
-    }
     assert_eq!(
-        diesel::sql_query("SELECT count(*) FROM surge.directory_role")
-            .get_result::<Count>(&mut conn)
-            .unwrap()
-            .count,
+        test_db::count(&mut conn, "SELECT count(*) FROM surge.directory_role"),
         1
     );
     assert!(
-        diesel::sql_query(
+        test_db::count(
+            &mut conn,
             "SELECT count(*) FROM surge.audit_log WHERE action = 'grant_directory_role'"
-        )
-        .get_result::<Count>(&mut conn)
-        .unwrap()
-        .count
-            >= 2
+        ) >= 2
     );
     assert!(!run(url, &["directory", "update", &seed]).status.success());
     assert!(

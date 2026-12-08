@@ -4,8 +4,6 @@
 //!
 //! The policy-change/issuance serialization is tested at the bottom: the
 //! locking scheme is documented in `surge_engine::oauth::lifecycle`.
-// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
-#![cfg(feature = "postgres")]
 
 mod oauth_support;
 
@@ -13,19 +11,35 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use diesel::prelude::*;
-use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
+use diesel_async::RunQueryDsl;
 use oauth_support::*;
 use serde_json::{Value, json};
 use surge_engine::audit::AuditActor;
+use surge_engine::db::ToDb;
 use surge_engine::oauth::{DeleteOutcome, NewOauthClient, RegistrationSource, ResourceManager};
-use surge_engine::schema::{audit_log, oauth_refresh_token, oauth_resource_reservation};
+use surge_engine::schema::{
+    audit_log, oauth_client_audience, oauth_resource, oauth_refresh_token, oauth_resource_reservation,
+};
 use tower::ServiceExt;
 use uuid::Uuid;
 
-async fn db() -> AsyncPgConnection {
-    AsyncPgConnection::establish(&std::env::var("DATABASE_URL").unwrap())
-        .await
-        .unwrap()
+async fn db(h: &Harness) -> test_db::AsyncConn {
+    h.db().await
+}
+
+/// Filters `audit_log` to rows whose subject names `registration_id`: JSON
+/// containment on PostgreSQL, `json_extract` on SQLite.
+macro_rules! subject_names_registration {
+    ($id:expr) => {{
+        #[cfg(feature = "postgres")]
+        let filter = audit_log::subject.contains(json!({ "registration_id": $id }));
+        #[cfg(feature = "sqlite")]
+        let filter = diesel::dsl::sql::<diesel::sql_types::Bool>(
+            "json_extract(subject, '$.registration_id') = ",
+        )
+        .bind::<diesel::sql_types::Text, _>($id.to_string());
+        filter
+    }};
 }
 
 async fn call(
@@ -237,12 +251,12 @@ async fn consent_scopes(h: &Harness, client_id: &str, reg: Uuid) -> Option<Vec<S
         .map(|c| c.scopes)
 }
 
-async fn live_tokens(reg: Uuid) -> i64 {
+async fn live_tokens(h: &Harness, reg: Uuid) -> i64 {
     oauth_refresh_token::table
-        .filter(oauth_refresh_token::registration_id.eq(reg))
+        .filter(oauth_refresh_token::registration_id.eq(reg.db()))
         .filter(oauth_refresh_token::revoked_at.is_null())
         .count()
-        .get_result(&mut db().await)
+        .get_result(&mut db(&h).await)
         .await
         .unwrap()
 }
@@ -543,7 +557,7 @@ async fn scope_removal_trims_consents_and_ends_affected_families() {
     );
     // The other audience is unaffected, though it shares the scope names.
     assert_eq!(refresh(&h, &both, &other_refresh).await.0, StatusCode::OK);
-    assert!(live_tokens(other_reg).await >= 1);
+    assert!(live_tokens(&h, other_reg).await >= 1);
 
     // The unredeemed code and the pending flow died with the scope.
     let (status, _) = redeem(&h, &both, &stale_code, &stale_pkce).await;
@@ -642,7 +656,7 @@ async fn description_only_edits_preserve_every_grant() {
         "Read it all"
     );
 
-    assert_eq!(live_tokens(reg).await, 1);
+    assert_eq!(live_tokens(&h, reg).await, 1);
     assert_eq!(
         consent_scopes(&h, &c, reg).await,
         Some(vec!["mcp:read".to_string(), "mcp:write".to_string()])
@@ -652,9 +666,9 @@ async fn description_only_edits_preserve_every_grant() {
     // A patch that changes nothing is not an event.
     let before: i64 = audit_log::table
         .filter(audit_log::action.eq("update_oauth_resource"))
-        .filter(audit_log::subject.contains(json!({ "registration_id": reg })))
+        .filter(subject_names_registration!(reg))
         .count()
-        .get_result(&mut db().await)
+        .get_result(&mut db(&h).await)
         .await
         .unwrap();
     let resp = patch(
@@ -667,9 +681,9 @@ async fn description_only_edits_preserve_every_grant() {
     assert_eq!(resp.status(), StatusCode::OK);
     let after: i64 = audit_log::table
         .filter(audit_log::action.eq("update_oauth_resource"))
-        .filter(audit_log::subject.contains(json!({ "registration_id": reg })))
+        .filter(subject_names_registration!(reg))
         .count()
-        .get_result(&mut db().await)
+        .get_result(&mut db(&h).await)
         .await
         .unwrap();
     assert_eq!(before, after);
@@ -868,7 +882,7 @@ async fn closing_open_cimd_uses_the_new_list_and_preserves_other_grants() {
         oauth_authorization_request::table
             .find(request_id)
             .count()
-            .get_result::<i64>(&mut db().await)
+            .get_result::<i64>(&mut db(&h).await)
             .await
             .unwrap(),
         0
@@ -907,9 +921,9 @@ async fn closing_open_cimd_uses_the_new_list_and_preserves_other_grants() {
 
     let details: Vec<Option<Value>> = audit_log::table
         .filter(audit_log::action.eq("update_oauth_resource"))
-        .filter(audit_log::subject.contains(json!({ "registration_id": reg })))
+        .filter(subject_names_registration!(reg))
         .select(audit_log::detail)
-        .load(&mut db().await)
+        .load(&mut db(&h).await)
         .await
         .unwrap();
     assert!(details.into_iter().flatten().any(|detail| {
@@ -1199,10 +1213,10 @@ async fn an_owner_admits_and_then_drops_a_registrars_clients() {
     let (removed, added): (Value, Value) = {
         let detail = audit_log::table
             .filter(audit_log::action.eq("update_oauth_resource"))
-            .filter(audit_log::subject.contains(json!({ "registration_id": reg })))
+            .filter(subject_names_registration!(reg))
             .order(audit_log::id.desc())
             .select(audit_log::detail)
-            .first::<Option<Value>>(&mut db().await)
+            .first::<Option<Value>>(&mut db(&h).await)
             .await
             .unwrap()
             .unwrap();
@@ -1258,7 +1272,7 @@ async fn deletion_ends_every_grant_and_reserves_the_uri() {
         call(&h, "DELETE", &delete, &token, None).await.status(),
         StatusCode::NO_CONTENT
     );
-    assert_eq!(live_tokens(id).await, 0);
+    assert_eq!(live_tokens(&h, id).await, 0);
     assert_eq!(
         refresh(&h, &c, &doomed_refresh).await.0,
         StatusCode::BAD_REQUEST
@@ -1274,7 +1288,7 @@ async fn deletion_ends_every_grant_and_reserves_the_uri() {
     let reserved_until: chrono::DateTime<chrono::Utc> = oauth_resource_reservation::table
         .find(&doomed)
         .select(oauth_resource_reservation::reserved_until)
-        .first(&mut db().await)
+        .first(&mut db(&h).await)
         .await
         .unwrap();
     let remaining = (reserved_until - chrono::Utc::now()).num_seconds();
@@ -1316,7 +1330,7 @@ async fn deletion_ends_every_grant_and_reserves_the_uri() {
             oauth_resource_reservation::reserved_until
                 .eq(chrono::Utc::now() - chrono::Duration::seconds(1)),
         )
-        .execute(&mut db().await)
+        .execute(&mut db(&h).await)
         .await
         .unwrap();
     let successor = register(&h, &token, &doomed, &["mcp:read"]).await;
@@ -1353,7 +1367,7 @@ async fn deletion_ends_every_grant_and_reserves_the_uri() {
 
     // Audit: create, update and delete carry the actor and the registration.
     let rows: Vec<(String, Value, Value, Option<Value>)> = audit_log::table
-        .filter(audit_log::subject.contains(json!({ "registration_id": id })))
+        .filter(subject_names_registration!(id))
         .order(audit_log::id.asc())
         .select((
             audit_log::action,
@@ -1361,7 +1375,7 @@ async fn deletion_ends_every_grant_and_reserves_the_uri() {
             audit_log::subject,
             audit_log::detail,
         ))
-        .load(&mut db().await)
+        .load(&mut db(&h).await)
         .await
         .unwrap();
     let actions: Vec<_> = rows.iter().map(|r| r.0.as_str()).collect();
@@ -1395,9 +1409,9 @@ async fn updates_are_audited_and_the_cli_deletes_through_the_same_logic() {
     .await;
     let (actor, subject, detail): (Value, Value, Option<Value>) = audit_log::table
         .filter(audit_log::action.eq("update_oauth_resource"))
-        .filter(audit_log::subject.contains(json!({ "registration_id": id })))
+        .filter(subject_names_registration!(id))
         .select((audit_log::actor, audit_log::subject, audit_log::detail))
-        .first(&mut db().await)
+        .first(&mut db(&h).await)
         .await
         .unwrap();
     assert_eq!(actor["id"], registrar_id.to_string());
@@ -1432,16 +1446,16 @@ async fn updates_are_audited_and_the_cli_deletes_through_the_same_logic() {
         oauth_resource_reservation::table
             .find(&rs)
             .count()
-            .get_result::<i64>(&mut db().await)
+            .get_result::<i64>(&mut db(&h).await)
             .await
             .unwrap()
             == 1
     );
     let (actor, detail): (Value, Option<Value>) = audit_log::table
         .filter(audit_log::action.eq("delete_oauth_resource"))
-        .filter(audit_log::subject.contains(json!({ "registration_id": id })))
+        .filter(subject_names_registration!(id))
         .select((audit_log::actor, audit_log::detail))
-        .first(&mut db().await)
+        .first(&mut db(&h).await)
         .await
         .unwrap();
     assert_eq!(actor["type"], "operator");
@@ -1469,9 +1483,9 @@ async fn updates_are_audited_and_the_cli_deletes_through_the_same_logic() {
         .unwrap();
     let actor: Value = audit_log::table
         .filter(audit_log::action.eq("create_oauth_resource"))
-        .filter(audit_log::subject.contains(json!({ "registration_id": created.registration_id })))
+        .filter(subject_names_registration!(created.registration_id))
         .select(audit_log::actor)
-        .first(&mut db().await)
+        .first(&mut db(&h).await)
         .await
         .unwrap();
     assert_eq!(actor["name"], "op");
@@ -1517,19 +1531,59 @@ async fn an_administrator_deletes_a_legacy_service_registration() {
 // -- serialization with issuance ------------------------------------------
 
 /// Takes the registration lock a policy change takes, in a transaction the
-/// test holds open: stands in for a policy change that is mid-flight.
-async fn hold_policy_lock(reg: Uuid) -> AsyncPgConnection {
-    let mut conn = db().await;
-    diesel::sql_query("BEGIN").execute(&mut conn).await.unwrap();
-    diesel::sql_query("SELECT 1 FROM surge.oauth_resource WHERE id = $1 FOR UPDATE")
-        .bind::<diesel::sql_types::Uuid, _>(reg)
+/// test holds open: stands in for a policy change that is mid-flight. On
+/// SQLite that lock is the database write lock (`BEGIN IMMEDIATE`), as in the
+/// engine. Commit with [`commit`] within `busy_timeout` (5 s), or the writers
+/// queued behind it fail.
+async fn hold_policy_lock(h: &Harness, reg: Uuid) -> test_db::AsyncConn {
+    let mut conn = db(&h).await;
+    #[cfg(feature = "postgres")]
+    {
+        diesel::sql_query("BEGIN").execute(&mut conn).await.unwrap();
+        diesel::select(diesel::dsl::exists(
+            oauth_resource::table.find(reg.db()).for_update(),
+        ))
         .execute(&mut conn)
         .await
         .unwrap();
+    }
+    #[cfg(feature = "sqlite")]
+    {
+        let _ = reg;
+        diesel::sql_query("BEGIN IMMEDIATE")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
     conn
 }
 
-#[tokio::test]
+/// Takes the registration lock every issuance takes (shared on PostgreSQL;
+/// the database write lock on SQLite) in a transaction the test holds open.
+async fn hold_issuance_lock(h: &Harness, reg: Uuid) -> test_db::AsyncConn {
+    #[cfg(feature = "postgres")]
+    {
+        let mut conn = db(&h).await;
+        diesel::sql_query("BEGIN").execute(&mut conn).await.unwrap();
+        diesel::select(diesel::dsl::exists(
+            oauth_resource::table.find(reg.db()).for_share(),
+        ))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+        conn
+    }
+    #[cfg(feature = "sqlite")]
+    {
+        hold_policy_lock(h, reg).await
+    }
+}
+
+async fn commit(conn: &mut test_db::AsyncConn) {
+    diesel::sql_query("COMMIT").execute(conn).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn issuance_waits_for_a_policy_change_and_is_judged_by_it() {
     let h = harness().await;
@@ -1542,7 +1596,7 @@ async fn issuance_waits_for_a_policy_change_and_is_judged_by_it() {
     let (code, pkce) = code_for(&h, &c, &session, &rs, "mcp:read mcp:write").await;
 
     // A policy change is mid-flight (it holds the registration)...
-    let mut change = hold_policy_lock(reg).await;
+    let mut change = hold_policy_lock(&h, reg).await;
     let h = std::sync::Arc::new(h);
     let rotating = {
         let (h, c, r) = (h.clone(), c.clone(), refresh_token.clone());
@@ -1564,15 +1618,13 @@ async fn issuance_waits_for_a_policy_change_and_is_judged_by_it() {
     );
 
     // The change removes the client's eligibility and commits.
-    diesel::sql_query("DELETE FROM surge.oauth_client_audience WHERE registration_id = $1")
-        .bind::<diesel::sql_types::Uuid, _>(reg)
-        .execute(&mut change)
-        .await
-        .unwrap();
-    diesel::sql_query("COMMIT")
-        .execute(&mut change)
-        .await
-        .unwrap();
+    diesel::delete(
+        oauth_client_audience::table.filter(oauth_client_audience::registration_id.eq(reg.db())),
+    )
+    .execute(&mut change)
+    .await
+    .unwrap();
+    commit(&mut change).await;
 
     // Both resume and are judged by the new policy, not the old.
     let (status, body) = rotating.await.unwrap();
@@ -1580,10 +1632,10 @@ async fn issuance_waits_for_a_policy_change_and_is_judged_by_it() {
     assert_eq!(body["error"], "invalid_target");
     let (status, body) = redeeming.await.unwrap();
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(live_tokens(reg).await, 0);
+    assert_eq!(live_tokens(&h, reg).await, 0);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn cimd_authorization_and_token_writes_recheck_after_a_resource_closes() {
     let docs = CimdDocs::new();
@@ -1608,9 +1660,9 @@ async fn cimd_authorization_and_token_writes_recheck_after_a_resource_closes() {
 
     // Hold the policy lock and update without grant cleanup to exercise
     // the issuance recheck independently of the cleanup.
-    let mut change = hold_policy_lock(reg).await;
-    diesel::sql_query("UPDATE surge.oauth_resource SET cimd_open = FALSE WHERE id = $1")
-        .bind::<diesel::sql_types::Uuid, _>(reg)
+    let mut change = hold_policy_lock(&h, reg).await;
+    diesel::update(oauth_resource::table.find(reg.db()))
+        .set(oauth_resource::cimd_open.eq(false))
         .execute(&mut change)
         .await
         .unwrap();
@@ -1638,10 +1690,7 @@ async fn cimd_authorization_and_token_writes_recheck_after_a_resource_closes() {
     assert!(!authorizing.is_finished());
     assert!(!redeeming.is_finished());
     assert!(!rotating.is_finished());
-    diesel::sql_query("COMMIT")
-        .execute(&mut change)
-        .await
-        .unwrap();
+    commit(&mut change).await;
 
     let response = authorizing.await.unwrap();
     assert_eq!(
@@ -1651,10 +1700,10 @@ async fn cimd_authorization_and_token_writes_recheck_after_a_resource_closes() {
     assert!(h.engine.get_oauth_client(&newcomer).await.is_err());
     assert_eq!(redeeming.await.unwrap().0, StatusCode::BAD_REQUEST);
     assert_eq!(rotating.await.unwrap().0, StatusCode::BAD_REQUEST);
-    assert_eq!(live_tokens(reg).await, 0);
+    assert_eq!(live_tokens(&h, reg).await, 0);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_policy_change_waits_for_issuance_in_flight_and_then_ends_it() {
     let h = harness().await;
@@ -1667,16 +1716,7 @@ async fn a_policy_change_waits_for_issuance_in_flight_and_then_ends_it() {
 
     // An issuance holds the registration's shared lock, as every
     // grant-creating write does, and has not committed yet.
-    let mut issuing = db().await;
-    diesel::sql_query("BEGIN")
-        .execute(&mut issuing)
-        .await
-        .unwrap();
-    diesel::sql_query("SELECT 1 FROM surge.oauth_resource WHERE id = $1 FOR SHARE")
-        .bind::<diesel::sql_types::Uuid, _>(reg)
-        .execute(&mut issuing)
-        .await
-        .unwrap();
+    let mut issuing = hold_issuance_lock(&h, reg).await;
 
     let h = std::sync::Arc::new(h);
     let patching = {
@@ -1693,21 +1733,35 @@ async fn a_policy_change_waits_for_issuance_in_flight_and_then_ends_it() {
         "a policy change ran through an issuance"
     );
     // Shared locks do not block each other: issuance is not serialized
-    // against itself.
-    let (status, _) = refresh(&h, &c, &refresh_token).await;
-    assert_eq!(status, StatusCode::OK);
-    diesel::sql_query("COMMIT")
-        .execute(&mut issuing)
-        .await
-        .unwrap();
+    // against itself on PostgreSQL.
+    #[cfg(feature = "postgres")]
+    {
+        let (status, _) = refresh(&h, &c, &refresh_token).await;
+        assert_eq!(status, StatusCode::OK);
+        commit(&mut issuing).await;
+    }
+    // SQLite serializes every writer, issuance included: this refresh
+    // queues behind the open transaction alongside the change, and runs
+    // before it (and is ended by it) or after it (and is refused).
+    #[cfg(feature = "sqlite")]
+    {
+        let refreshing = {
+            let (h, c) = (h.clone(), c.clone());
+            tokio::spawn(async move { refresh(&h, &c, &refresh_token).await.0 })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        commit(&mut issuing).await;
+        let status = refreshing.await.unwrap();
+        assert!(status == StatusCode::OK || status == StatusCode::BAD_REQUEST, "{status}");
+    }
     assert_eq!(patching.await.unwrap(), StatusCode::OK);
 
     // Everything issued before the change committed (the rotation's
     // successor included) was seen and ended by it.
-    assert_eq!(live_tokens(reg).await, 0);
+    assert_eq!(live_tokens(&h, reg).await, 0);
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn racing_refreshes_against_policy_changes_never_leave_a_violating_grant() {
     let h = std::sync::Arc::new(harness().await);
@@ -1745,18 +1799,26 @@ async fn racing_refreshes_against_policy_changes_never_leave_a_violating_grant()
 
         // Whatever interleaving happened, no live token carries the scope.
         let violating: i64 = oauth_refresh_token::table
-            .filter(oauth_refresh_token::registration_id.eq(reg))
+            .filter(oauth_refresh_token::registration_id.eq(reg.db()))
             .filter(oauth_refresh_token::revoked_at.is_null())
-            .filter(oauth_refresh_token::scopes.contains(vec!["mcp:write".to_string()]))
+            .filter({
+                #[cfg(feature = "postgres")]
+                let carries_write = oauth_refresh_token::scopes.contains(vec!["mcp:write".to_string()]);
+                #[cfg(feature = "sqlite")]
+                let carries_write = diesel::dsl::sql::<diesel::sql_types::Bool>(
+                    "EXISTS (SELECT 1 FROM json_each(oauth_refresh_token.scopes) WHERE value = 'mcp:write')",
+                );
+                carries_write
+            })
             .count()
-            .get_result(&mut db().await)
+            .get_result(&mut db(&h).await)
             .await
             .unwrap();
         assert_eq!(violating, 0, "round {round}");
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn racing_deletion_against_refresh_leaves_no_live_grant() {
     // Deletion needs no extra locking against issuance to be safe: a refresh
@@ -1792,12 +1854,12 @@ async fn racing_deletion_against_refresh_leaves_no_live_grant() {
         };
         assert_eq!(deleter.await.unwrap(), StatusCode::NO_CONTENT);
         refresher.await.unwrap();
-        assert_eq!(live_tokens(reg).await, 0, "round {round}");
+        assert_eq!(live_tokens(&h, reg).await, 0, "round {round}");
         assert!(h.engine.get_oauth_registration(reg).await.is_err());
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_saved_consent_removed_before_the_code_is_minted_is_not_relied_on() {
     let h = std::sync::Arc::new(harness().await);
@@ -1811,7 +1873,7 @@ async fn a_saved_consent_removed_before_the_code_is_minted_is_not_relied_on() {
 
     // The authorize request reads the saved consent, then waits for the
     // registration lock a policy change holds...
-    let mut change = hold_policy_lock(reg).await;
+    let mut change = hold_policy_lock(&h, reg).await;
     let request = {
         let (h, c, rs, session) = (h.clone(), c.clone(), rs.clone(), session.clone());
         tokio::spawn(async move {
@@ -1825,15 +1887,28 @@ async fn a_saved_consent_removed_before_the_code_is_minted_is_not_relied_on() {
     };
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert!(!request.is_finished());
-    // ...during which the user withdraws the consent.
+    // ...during which the user withdraws the consent. On SQLite the held
+    // lock is the database write lock, so the withdrawal is written inside
+    // the held transaction (as `revoke_connection` would write it).
+    #[cfg(feature = "postgres")]
     h.engine
         .revoke_connection(h.identity_id().await, &c)
         .await
         .unwrap();
-    diesel::sql_query("COMMIT")
+    #[cfg(feature = "sqlite")]
+    {
+        use surge_engine::schema::oauth_consent;
+        diesel::update(
+            oauth_consent::table
+                .filter(oauth_consent::client_id.eq(&c))
+                .filter(oauth_consent::revoked_at.is_null()),
+        )
+        .set(oauth_consent::revoked_at.eq(chrono::Utc::now()))
         .execute(&mut change)
         .await
         .unwrap();
+    }
+    commit(&mut change).await;
 
     let resp = request.await.unwrap();
     let target = location(&resp);
@@ -1881,7 +1956,7 @@ async fn the_reservation_window_never_shrinks_below_the_recorded_lifetime() {
     let until: chrono::DateTime<chrono::Utc> = oauth_resource_reservation::table
         .find(&rs)
         .select(oauth_resource_reservation::reserved_until)
-        .first(&mut db().await)
+        .first(&mut db(&h).await)
         .await
         .unwrap();
     assert!((until - chrono::Utc::now()).num_seconds() >= recorded.as_secs() as i64);

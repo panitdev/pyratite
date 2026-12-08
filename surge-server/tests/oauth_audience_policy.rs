@@ -4,23 +4,20 @@
 //! applied at authorization, consent completion, code redemption and refresh.
 //! These tests drive each of those through HTTP, and change the policy
 //! *between* stages to show that no stage trusts the one before it.
-// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
-#![cfg(feature = "postgres")]
 
 mod oauth_support;
 
 use axum::http::StatusCode;
 use diesel::prelude::*;
-use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
+use diesel_async::RunQueryDsl;
 use oauth_support::*;
 use serde_json::{Value, json};
+use surge_engine::db::ToDb;
 use surge_engine::oauth::{NewOauthClient, RegistrationSource};
 use surge_engine::schema::{oauth_client_audience, oauth_resource};
 
-async fn db() -> AsyncPgConnection {
-    AsyncPgConnection::establish(&std::env::var("DATABASE_URL").unwrap())
-        .await
-        .unwrap()
+async fn db(h: &Harness) -> test_db::AsyncConn {
+    h.db().await
 }
 
 /// A second service resource that shares `mcp:read` with the harness's own.
@@ -56,15 +53,15 @@ async fn delegated_resource(h: &Harness, name: &str, scopes: &[&str], dcr: bool)
         .unwrap()
         .service_id
         .unwrap();
-    let mut conn = db().await;
+    let mut conn = db(&h).await;
     diesel::insert_into(oauth_resource::table)
         .values((
-            oauth_resource::id.eq(uuid::Uuid::now_v7()),
+            oauth_resource::id.eq(uuid::Uuid::now_v7().db()),
             oauth_resource::resource_uri.eq(&uri),
             oauth_resource::registration_source.eq("delegated"),
-            oauth_resource::registrar_service_id.eq(Some(registrar)),
-            oauth_resource::scopes.eq(scopes.iter().map(|s| s.to_string()).collect::<Vec<_>>()),
-            oauth_resource::scope_descriptions.eq(json!({})),
+            oauth_resource::registrar_service_id.eq(Some(registrar).db()),
+            oauth_resource::scopes.eq(scopes.to_vec().db()),
+            oauth_resource::scope_descriptions.eq(json!({}).db()),
             oauth_resource::dcr_enabled.eq(dcr),
         ))
         .execute(&mut conn)
@@ -136,8 +133,8 @@ async fn redeem(h: &Harness, client_id: &str, code: &str, pkce: &Pkce) -> (Statu
     (resp.status(), body_json(resp).await)
 }
 
-async fn drop_approvals(client_id: &str) {
-    let mut conn = db().await;
+async fn drop_approvals(h: &Harness, client_id: &str) {
+    let mut conn = db(&h).await;
     diesel::delete(
         oauth_client_audience::table.filter(oauth_client_audience::client_id.eq(client_id)),
     )
@@ -253,7 +250,7 @@ async fn a_code_is_not_redeemable_once_its_client_loses_the_audience() {
     let (pkce, target) = authorize(&h, &client_id, &session, &h.resource_uri).await;
     let code = query_param(&target, "code").expect("authorized while approved");
 
-    drop_approvals(&client_id).await;
+    drop_approvals(&h, &client_id).await;
 
     let (status, body) = redeem(&h, &client_id, &code, &pkce).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -278,7 +275,7 @@ async fn a_refresh_is_refused_once_its_client_loses_the_audience() {
     assert_eq!(status, StatusCode::OK, "{tokens}");
     let refresh = tokens["refresh_token"].as_str().unwrap();
 
-    drop_approvals(&client_id).await;
+    drop_approvals(&h, &client_id).await;
 
     let resp = h
         .post_form(
@@ -317,7 +314,7 @@ async fn consent_cannot_be_completed_once_the_client_loses_the_audience() {
         .unwrap()
         .to_string();
 
-    drop_approvals(&client_id).await;
+    drop_approvals(&h, &client_id).await;
 
     let resp = h
         .post_json(
@@ -489,7 +486,7 @@ async fn an_ineligible_refresh_ends_the_grant() {
     let live = body_json(h.introspect(access, &h.service_token).await).await;
     assert_eq!(live["active"], true);
 
-    drop_approvals(&client_id).await;
+    drop_approvals(&h, &client_id).await;
 
     let resp = h
         .post_form(
@@ -677,11 +674,11 @@ async fn an_ineligible_refresh_ends_every_family_at_that_registration() {
 
     // X alone loses the first resource.
     {
-        let mut conn = db().await;
+        let mut conn = db(&h).await;
         diesel::delete(
             oauth_client_audience::table
                 .filter(oauth_client_audience::client_id.eq(&x))
-                .filter(oauth_client_audience::registration_id.eq(registration)),
+                .filter(oauth_client_audience::registration_id.eq(registration.db())),
         )
         .execute(&mut conn)
         .await

@@ -1,6 +1,4 @@
 //! Directory/address claims must agree across sessions and OAuth surfaces.
-// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
-#![cfg(feature = "postgres")]
 mod oauth_support;
 
 use axum::{
@@ -8,9 +6,10 @@ use axum::{
     http::{Request, StatusCode},
 };
 use diesel::prelude::*;
-use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
+use diesel_async::RunQueryDsl;
 use oauth_support::*;
 use serde_json::{Value, json};
+use surge_engine::db::ToDb;
 use surge_engine::schema::{browser_session, browser_session_account as member, directory};
 use surge_engine::{AuthMethod, NamePolicy, Username};
 use tower::ServiceExt;
@@ -41,20 +40,26 @@ fn assert_access(body: &Value, expected: &Value) {
 #[tokio::test]
 #[cfg_attr(feature = "postgres", ignore = "requires a disposable Postgres via DATABASE_URL")]
 async fn directory_and_address_claims_agree_on_every_surface() {
-    let database = Database::new();
-    let h = harness_at(database.url.clone(), false, |settings| settings).await;
+    // Its own database: keep the shared OAuth suite's single-directory
+    // database untouched.
+    let database = test_db::TestDb::new();
+    let h = harness_at(database.url(), false, |settings| settings).await;
     let client = h.client(true).await;
-    let mut conn = AsyncPgConnection::establish(&database.url).await.unwrap();
+    let mut conn = database.async_conn().await;
     let primary = format!("claims-{}.example", h.suffix);
     for (kind, domain) in [("open", None), ("managed", Some(primary.as_str()))] {
         let directory_id = Uuid::now_v7();
         diesel::insert_into(directory::table)
             .values((
-                directory::id.eq(directory_id),
+                directory::id.eq(directory_id.db()),
                 directory::kind.eq(kind),
                 directory::name_policy.eq(diesel::dsl::sql::<
                     surge_engine::schema::sql_types::NamePolicy,
-                >("'dotted'::surge.name_policy")),
+                >(if cfg!(feature = "postgres") {
+                    "'dotted'::surge.name_policy"
+                } else {
+                    "'dotted'"
+                })),
             ))
             .execute(&mut conn)
             .await
@@ -98,16 +103,16 @@ async fn directory_and_address_claims_agree_on_every_surface() {
         let browser = h.engine.create_browser_session().await.unwrap();
         let account: Uuid = diesel::insert_into(member::table)
             .values((
-                member::browser_session_id.eq(browser.id),
-                member::identity_id.eq(identity.id.into_uuid()),
-                member::session_id.eq(issued.session.id.into_uuid()),
+                member::browser_session_id.eq(browser.id.db()),
+                member::identity_id.eq(identity.id.into_uuid().db()),
+                member::session_id.eq(issued.session.id.into_uuid().db()),
             ))
             .returning(member::account_id)
             .get_result(&mut conn)
             .await
             .unwrap();
-        diesel::update(browser_session::table.find(browser.id))
-            .set(browser_session::default_account_id.eq(account))
+        diesel::update(browser_session::table.find(browser.id.db()))
+            .set(browser_session::default_account_id.eq(account.db()))
             .execute(&mut conn)
             .await
             .unwrap();
@@ -260,41 +265,6 @@ fn decode_claims(token: &str) -> Value {
         .decode(token.split('.').nth(1).unwrap())
         .unwrap();
     serde_json::from_slice(&bytes).unwrap()
-}
-
-// Keep the shared OAuth suite's single-directory database untouched.
-struct Database {
-    admin: diesel::PgConnection,
-    name: String,
-    url: String,
-}
-
-impl Database {
-    fn new() -> Self {
-        use diesel::connection::SimpleConnection;
-        let base = std::env::var("DATABASE_URL").unwrap();
-        let mut admin = diesel::PgConnection::establish(&base).unwrap();
-        let name = format!("surge_claims_{}", Uuid::now_v7().simple());
-        admin
-            .batch_execute(&format!("CREATE DATABASE {name}"))
-            .unwrap();
-        let mut url = url::Url::parse(&base).unwrap();
-        url.set_path(&format!("/{name}"));
-        Self {
-            admin,
-            name,
-            url: url.to_string(),
-        }
-    }
-}
-
-impl Drop for Database {
-    fn drop(&mut self) {
-        use diesel::connection::SimpleConnection;
-        self.admin
-            .batch_execute(&format!("DROP DATABASE {} WITH (FORCE)", self.name))
-            .unwrap();
-    }
 }
 
 async fn service_post(h: &Harness, uri: &str, body: Value) -> axum::response::Response {

@@ -1,11 +1,13 @@
 //! DATABASE_URL=postgres://surge_test@127.0.0.1:55449/postgres cargo test -p surge-server --test provider_identifiers -- --ignored
+//! cargo test -p surge-server --no-default-features --features sqlite --test provider_identifiers
 //!
 //! The AuthProvider trait resolves identifiers across directories the same
 //! way in-process (EmbeddedProvider) and over the service API (RemoteProvider).
-// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
-#![cfg(feature = "postgres")]
+
+#[path = "../../surge-engine/tests/support/test_db.rs"]
+mod test_db;
+
 use axum::Router;
-use diesel::{Connection, PgConnection, connection::SimpleConnection};
 use std::{sync::Arc, time::Duration};
 use surge::{
     AuthError, AuthProvider, EmbeddedConfig, EmbeddedProvider, LinkSeed, Password,
@@ -15,17 +17,6 @@ use surge_engine::ServiceToken;
 use surge_server::api::{AppState, service_v1};
 use uuid::Uuid;
 
-struct Database {
-    admin: PgConnection,
-    name: String,
-}
-impl Drop for Database {
-    fn drop(&mut self) {
-        self.admin
-            .batch_execute(&format!("DROP DATABASE {} WITH (FORCE)", self.name))
-            .unwrap();
-    }
-}
 
 fn password(value: &str) -> Password {
     Password::new(value.to_owned().into()).unwrap()
@@ -200,31 +191,20 @@ async fn exercise_links(provider: &dyn AuthProvider, tag: &str, open: Uuid, mana
 #[tokio::test]
 #[cfg_attr(feature = "postgres", ignore = "requires PostgreSQL with CREATE DATABASE")]
 async fn providers_resolve_identifiers_across_directories() {
-    let base = std::env::var("DATABASE_URL").unwrap();
-    let mut admin = PgConnection::establish(&base).unwrap();
-    let name = format!("surge_provider_{}", Uuid::now_v7().simple());
-    admin
-        .batch_execute(&format!("CREATE DATABASE {name}"))
-        .unwrap();
-    let _db = Database {
-        admin,
-        name: name.clone(),
-    };
-    let mut url = url::Url::parse(&base).unwrap();
-    url.set_path(&format!("/{name}"));
+    let db = test_db::TestDb::new();
+    let url = db.url();
 
     // Without a bare-identifier directory, bare names resolve nowhere.
-    let strict = embedded(url.as_str(), None).await;
+    let strict = embedded(&url, None).await;
     let engine = strict.engine();
     let open = engine.list_directories().await.unwrap()[0].id;
     let managed = Uuid::now_v7();
     let pending = Uuid::now_v7();
-    let mut conn = PgConnection::establish(url.as_str()).unwrap();
-    conn.batch_execute(&format!(
+    let mut conn = db.conn();
+    test_db::exec(&mut conn, &format!(
         "INSERT INTO surge.directory (id, kind, name_policy) VALUES \
          ('{managed}', 'managed', 'slug'), ('{pending}', 'managed', 'slug')"
-    ))
-    .unwrap();
+    ));
     for (id, domain, verified) in [
         (open, "open.test", true),
         (managed, "managed.test", true),
@@ -233,7 +213,7 @@ async fn providers_resolve_identifiers_across_directories() {
         engine.attach_domain(id, domain, verified).await.unwrap();
     }
 
-    let provider = embedded(url.as_str(), Some(open)).await;
+    let provider = embedded(&url, Some(open)).await;
     exercise(provider.as_ref(), "embedded", open, managed).await;
     exercise_links(provider.as_ref(), "embedded", open, managed).await;
 

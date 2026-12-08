@@ -1,7 +1,5 @@
 //! Signing keys, JWKS, discovery and introspection
 //! (internal/oauth-as.md §4, §5.4, §11).
-// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
-#![cfg(feature = "postgres")]
 
 mod oauth_support;
 
@@ -177,17 +175,18 @@ async fn introspection_answers_the_delegated_owner_and_nobody_else() {
     assert_eq!(body_json(resp).await["service_id"], json!(owner.id));
     {
         use diesel::prelude::*;
-        use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
+        use diesel_async::RunQueryDsl;
         use surge_engine::schema::audit_log;
-        let mut conn = AsyncPgConnection::establish(&std::env::var("DATABASE_URL").unwrap())
-            .await
-            .unwrap();
+        let mut conn = h.db().await;
+        // Matched on the subject in Rust: JSON containment is PostgreSQL-only.
         let (actor, subject) = audit_log::table
             .filter(audit_log::action.eq("create_oauth_resource"))
-            .filter(audit_log::subject.contains(json!({"resource_uri": h.resource_uri})))
             .select((audit_log::actor, audit_log::subject))
-            .first::<(serde_json::Value, serde_json::Value)>(&mut conn)
+            .load::<(serde_json::Value, serde_json::Value)>(&mut conn)
             .await
+            .unwrap()
+            .into_iter()
+            .find(|(_, subject)| subject["resource_uri"] == json!(h.resource_uri))
             .unwrap();
         assert_eq!(actor["id"], json!(caller));
         assert_eq!(actor["type"], "service");

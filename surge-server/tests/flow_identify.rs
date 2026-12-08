@@ -1,12 +1,19 @@
+//! Identifier-first login flows across directories.
+//!
+//! ```sh
 //! DATABASE_URL=postgres://surge_test@127.0.0.1:55444/postgres cargo test -p surge-server --test flow_identify -- --ignored
-// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
-#![cfg(feature = "postgres")]
+//! cargo test -p surge-server --no-default-features --features sqlite --test flow_identify
+//! ```
+
+#[path = "../../surge-engine/tests/support/test_db.rs"]
+mod test_db;
+
 use axum::{
     Router,
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
-use diesel::{Connection, PgConnection, connection::SimpleConnection};
+use diesel::{ExpressionMethods, QueryDsl, RunQueryDsl};
 use serde_json::{Value, json};
 use std::{
     sync::{Arc, Mutex},
@@ -40,21 +47,14 @@ impl RateLimiter for Limits {
 struct Harness {
     app: Router,
     engine: Arc<Engine>,
-    conn: PgConnection,
-    admin: PgConnection,
-    name: String,
+    conn: test_db::Conn,
     open: Uuid,
     managed: Uuid,
     unverified: Uuid,
     limits: Arc<Limits>,
     provider: Arc<EmbeddedProvider>,
-}
-impl Drop for Harness {
-    fn drop(&mut self) {
-        self.admin
-            .batch_execute(&format!("DROP DATABASE {} WITH (FORCE)", self.name))
-            .unwrap();
-    }
+    // Dropped last, after the engine's pool.
+    _db: test_db::TestDb,
 }
 fn router(
     provider: &Arc<EmbeddedProvider>,
@@ -79,17 +79,10 @@ fn router(
 }
 impl Harness {
     async fn new() -> Self {
-        let base = std::env::var("DATABASE_URL").unwrap();
-        let mut admin = PgConnection::establish(&base).unwrap();
-        let name = format!("surge_flows_{}", Uuid::now_v7().simple());
-        admin
-            .batch_execute(&format!("CREATE DATABASE {name}"))
-            .unwrap();
-        let mut url = url::Url::parse(&base).unwrap();
-        url.set_path(&format!("/{name}"));
+        let db = test_db::TestDb::new();
         let provider = Arc::new(
             EmbeddedProvider::new(EmbeddedConfig {
-                database_url: url.to_string().into(),
+                database_url: db.url().into(),
                 pepper: "flow-test-pepper".to_string().into(),
                 session_ttl: Duration::from_secs(3600),
                 bare_identifier_directory: None,
@@ -101,8 +94,8 @@ impl Harness {
         let open = engine.list_directories().await.unwrap()[0].id;
         let managed = Uuid::now_v7();
         let unverified = Uuid::now_v7();
-        let mut conn = PgConnection::establish(url.as_str()).unwrap();
-        conn.batch_execute(&format!("INSERT INTO surge.directory (id, kind) VALUES ('{managed}', 'managed'), ('{unverified}', 'managed')")).unwrap();
+        let mut conn = db.conn();
+        test_db::exec(&mut conn, &format!("INSERT INTO surge.directory (id, kind) VALUES ('{managed}', 'managed'), ('{unverified}', 'managed')"));
         for (directory, domain, verified) in [
             (open, "open.test", true),
             (managed, "managed.test", true),
@@ -131,13 +124,12 @@ impl Harness {
             app,
             engine,
             conn,
-            admin,
-            name,
             open,
             managed,
             unverified,
             limits,
             provider,
+            _db: db,
         }
     }
     /// The same database behind a router with another bare-identifier binding.
@@ -440,12 +432,13 @@ async fn credentials_and_signup_use_only_the_immutable_binding() {
         Err(AuthError::InvalidCredentials)
     ));
     let flow = h.identify("another@open.test").await;
-    h.conn
-        .batch_execute(&format!(
+    test_db::exec(
+        &mut h.conn,
+        &format!(
             "UPDATE surge.directory SET signup_policy='admin_only' WHERE id='{}'",
             h.open
-        ))
-        .unwrap();
+        ),
+    );
     assert_eq!(
         h.post(
             &flow,
@@ -468,12 +461,13 @@ async fn credentials_and_signup_use_only_the_immutable_binding() {
         .0,
         StatusCode::FORBIDDEN
     );
-    h.conn
-        .batch_execute(&format!(
-            "UPDATE surge.login_flow SET expires_at=now()-interval '1 minute' WHERE id='{}'",
-            flow.id
-        ))
-        .unwrap();
+    {
+        use surge_engine::schema::login_flow;
+        diesel::update(login_flow::table.find(&flow.id))
+            .set(login_flow::expires_at.eq(chrono::Utc::now() - chrono::Duration::minutes(1)))
+            .execute(&mut h.conn)
+            .unwrap();
+    }
     assert_eq!(
         h.post(&flow, "identify", json!({"identifier":"alice"}))
             .await

@@ -1,7 +1,5 @@
 //! Who may register and see audiences: administrators, and registrar
 //! services confined to the delegated resources they created.
-// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
-#![cfg(feature = "postgres")]
 
 mod oauth_support;
 
@@ -370,17 +368,18 @@ async fn registrar_client_registration_is_bounded_to_its_own_resources() {
     // The audit record names the registrar and the resources it was created for.
     {
         use diesel::prelude::*;
-        use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
+        use diesel_async::RunQueryDsl;
         use surge_engine::schema::audit_log;
-        let mut conn = AsyncPgConnection::establish(&std::env::var("DATABASE_URL").unwrap())
-            .await
-            .unwrap();
+        let mut conn = h.db().await;
+        // Matched on the subject in Rust: JSON containment is PostgreSQL-only.
         let (actor, subject) = audit_log::table
             .filter(audit_log::action.eq("create_oauth_client"))
-            .filter(audit_log::subject.contains(json!({ "client_id": client_id })))
             .select((audit_log::actor, audit_log::subject))
-            .first::<(Value, Value)>(&mut conn)
+            .load::<(Value, Value)>(&mut conn)
             .await
+            .unwrap()
+            .into_iter()
+            .find(|(_, subject)| subject["client_id"] == json!(client_id))
             .unwrap();
         assert_eq!(actor["id"], json!(registrar_id));
         assert_eq!(subject["registrar_service_id"], json!(registrar_id));
@@ -505,16 +504,14 @@ async fn a_registrar_client_cannot_bind_a_registration_it_no_longer_holds() {
     // The reservation is lapsed by hand: this test is about the race.
     {
         use diesel::prelude::*;
-        use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
-        let mut conn = AsyncPgConnection::establish(&std::env::var("DATABASE_URL").unwrap())
+        use diesel_async::RunQueryDsl;
+        use surge_engine::schema::oauth_resource_reservation as reservation;
+        let mut conn = h.db().await;
+        diesel::update(reservation::table.filter(reservation::resource_uri.eq(&uri)))
+            .set(reservation::reserved_until.eq(chrono::Utc::now() - chrono::Duration::seconds(1)))
+            .execute(&mut conn)
             .await
             .unwrap();
-        diesel::sql_query(
-            "UPDATE surge.oauth_resource_reservation SET reserved_until = now() - interval '1 second'",
-        )
-        .execute(&mut conn)
-        .await
-        .unwrap();
     }
     // The URI is re-registered by an administrator after the check passed.
     h.engine

@@ -1,47 +1,33 @@
+//! Domain claims and verification.
+//!
+//! ```sh
 //! DATABASE_URL=postgres://surge_test@127.0.0.1:55444/postgres cargo test -p surge-server --test domains -- --ignored
-// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
-#![cfg(feature = "postgres")]
+//! cargo test -p surge-server --no-default-features --features sqlite --test domains
+//! ```
+
+#[path = "../../surge-engine/tests/support/test_db.rs"]
+mod test_db;
+
 use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
-use diesel::{Connection, PgConnection, RunQueryDsl, connection::SimpleConnection};
+use diesel::{QueryDsl, RunQueryDsl};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use surge::{EmbeddedConfig, EmbeddedProvider};
+use surge_engine::db::ToDb;
 use surge_engine::{AuthError, ServiceToken};
 use surge_server::api::{AppState, service_v1};
+use test_db::{TestDb, exec};
 use tower::ServiceExt;
 use uuid::Uuid;
 
-struct Database {
-    admin: PgConnection,
-    name: String,
-}
-impl Drop for Database {
-    fn drop(&mut self) {
-        self.admin
-            .batch_execute(&format!("DROP DATABASE {} WITH (FORCE)", self.name))
-            .unwrap();
-    }
-}
-
-async fn fresh_database() -> (Database, url::Url, Arc<EmbeddedProvider>) {
-    let base = std::env::var("DATABASE_URL").unwrap();
-    let mut admin = PgConnection::establish(&base).unwrap();
-    let name = format!("surge_domains_{}", Uuid::now_v7().simple());
-    admin
-        .batch_execute(&format!("CREATE DATABASE {name}"))
-        .unwrap();
-    let db = Database {
-        admin,
-        name: name.clone(),
-    };
-    let mut url = url::Url::parse(&base).unwrap();
-    url.set_path(&format!("/{name}"));
+async fn fresh_database() -> (TestDb, Arc<EmbeddedProvider>) {
+    let db = TestDb::new();
     let embedded = Arc::new(
         EmbeddedProvider::new(EmbeddedConfig {
-            database_url: url.to_string().into(),
+            database_url: db.url().into(),
             pepper: "domain-test-pepper".to_string().into(),
             session_ttl: Duration::from_secs(3600),
             bare_identifier_directory: None,
@@ -49,21 +35,20 @@ async fn fresh_database() -> (Database, url::Url, Arc<EmbeddedProvider>) {
         .await
         .unwrap(),
     );
-    (db, url, embedded)
+    (db, embedded)
 }
 
 #[tokio::test]
 #[cfg_attr(feature = "postgres", ignore = "requires Postgres with CREATE DATABASE via DATABASE_URL")]
 async fn ownership_operator_verification_and_read_grant() {
-    let (_db, url, embedded) = fresh_database().await;
+    let (db, embedded) = fresh_database().await;
     let engine = embedded.engine();
     let directory = engine.list_directories().await.unwrap()[0].id;
     let other = Uuid::now_v7();
-    let mut conn = PgConnection::establish(url.as_str()).unwrap();
-    conn.batch_execute(&format!(
+    let mut conn = db.conn();
+    exec(&mut conn, &format!(
         "INSERT INTO surge.directory (id, kind) VALUES ('{other}', 'managed')"
-    ))
-    .unwrap();
+    ));
     let claim = engine
         .attach_domain(directory, "BÜCHER.test", false)
         .await
@@ -97,17 +82,13 @@ async fn ownership_operator_verification_and_read_grant() {
         Err(AuthError::NotFound)
     ));
     // The claim and primary_domain must agree; unverified claims aren't canonical.
-    #[derive(diesel::QueryableByName)]
-    struct Primary {
-        #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
-        primary_domain: Option<String>,
-    }
-    let primary = |conn: &mut PgConnection| {
-        diesel::sql_query("SELECT primary_domain::text FROM surge.directory WHERE id = $1")
-            .bind::<diesel::sql_types::Uuid, _>(directory)
-            .get_result::<Primary>(conn)
+    let primary = |conn: &mut test_db::Conn| {
+        use surge_engine::schema::directory;
+        directory::table
+            .find(directory.db())
+            .select(directory::primary_domain)
+            .get_result::<Option<String>>(conn)
             .unwrap()
-            .primary_domain
     };
     assert_eq!(primary(&mut conn), None);
 
@@ -210,7 +191,7 @@ async fn ownership_operator_verification_and_read_grant() {
     // Races across directories are arbitrated by the database's unique key.
     let third = Uuid::now_v7();
     let fourth = Uuid::now_v7();
-    conn.batch_execute(&format!("INSERT INTO surge.directory (id, kind) VALUES ('{third}', 'managed'), ('{fourth}', 'managed')")).unwrap();
+    exec(&mut conn, &format!("INSERT INTO surge.directory (id, kind) VALUES ('{third}', 'managed'), ('{fourth}', 'managed')"));
     let (a, b) = tokio::join!(
         engine.attach_domain(third, "race.test", true),
         engine.attach_domain(fourth, "RACE.TEST", true)
@@ -224,17 +205,16 @@ async fn ownership_operator_verification_and_read_grant() {
 #[tokio::test]
 #[cfg_attr(feature = "postgres", ignore = "requires Postgres with CREATE DATABASE via DATABASE_URL")]
 async fn list_directory_domains_under_read_grant() {
-    let (_db, url, embedded) = fresh_database().await;
+    let (db, embedded) = fresh_database().await;
     let engine = embedded.engine();
     let empty = engine.list_directories().await.unwrap()[0].id;
     let verified_dir = Uuid::now_v7();
     let unverified_dir = Uuid::now_v7();
-    let mut conn = PgConnection::establish(url.as_str()).unwrap();
-    conn.batch_execute(&format!(
+    let mut conn = db.conn();
+    exec(&mut conn, &format!(
         "INSERT INTO surge.directory (id, kind) VALUES \
          ('{verified_dir}', 'managed'), ('{unverified_dir}', 'managed')"
-    ))
-    .unwrap();
+    ));
     let verified = engine
         .attach_domain(verified_dir, "Verified.test", true)
         .await

@@ -5,8 +5,6 @@
 //! Documents are served by an injected in-memory fetcher; nothing here
 //! reaches the network. The fetcher's own SSRF defences are unit-tested in
 //! `surge::router::oauth_as::cimd`.
-// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
-#![cfg(feature = "postgres")]
 
 mod oauth_support;
 
@@ -14,18 +12,17 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use diesel::prelude::*;
-use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
+use diesel_async::RunQueryDsl;
 use oauth_support::*;
 use serde_json::{Value, json};
 use surge_engine::oauth::{CimdMetadata, ConsentFlowRequest};
-use surge_engine::schema::oauth_client;
+use surge_engine::db::ToDb;
+use surge_engine::schema::{oauth_client, oauth_consent_flow};
 use tower::ServiceExt;
 use uuid::Uuid;
 
-async fn db() -> AsyncPgConnection {
-    AsyncPgConnection::establish(&std::env::var("DATABASE_URL").unwrap())
-        .await
-        .unwrap()
+async fn db(h: &Harness) -> test_db::AsyncConn {
+    h.db().await
 }
 
 fn cimd_url(h: &Harness, name: &str) -> String {
@@ -90,7 +87,7 @@ struct Row {
     redirects: Vec<String>,
 }
 
-async fn row(id: &str) -> Option<Row> {
+async fn row(h: &Harness, id: &str) -> Option<Row> {
     type Columns = (
         String,
         String,
@@ -113,7 +110,7 @@ async fn row(id: &str) -> Option<Row> {
             oauth_client::revoked_at.is_not_null(),
             oauth_client::redirect_uris,
         ))
-        .first(&mut db().await)
+        .first(&mut db(&h).await)
         .await
         .optional()
         .unwrap();
@@ -223,12 +220,12 @@ async fn an_unlisted_open_client_gets_consent_with_its_publisher_hostname() {
         }),
     );
     open(&h).await;
-    assert!(row(&id).await.is_none());
+    assert!(row(&h, &id).await.is_none());
 
     let resp = authorize(&h, &id, Some(&session)).await;
     let flow = query_param(&location(&resp), "consent_flow").expect("consent flow");
 
-    let r = row(&id)
+    let r = row(&h, &id)
         .await
         .expect("row is created with the consent flow");
     assert_eq!(r.source, "cimd");
@@ -273,7 +270,7 @@ async fn only_an_exactly_allowed_url_is_fetched() {
     ] {
         let resp = authorize(&h, &id, Some(&session)).await;
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{id}");
-        assert!(row(&id).await.is_none(), "{id}");
+        assert!(row(&h, &id).await.is_none(), "{id}");
     }
     assert_eq!(
         docs.fetches(),
@@ -345,7 +342,7 @@ async fn delegated_resources_require_an_exact_entry_too() {
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
     assert!(query_param(&location(&go().await), "consent_flow").is_some());
-    assert_eq!(row(&id).await.unwrap().source, "cimd");
+    assert_eq!(row(&h, &id).await.unwrap().source, "cimd");
 }
 
 #[tokio::test]
@@ -469,7 +466,7 @@ async fn documents_that_do_not_validate_are_refused_and_leave_no_row() {
             resp.status()
         );
         assert!(resp.headers().get("location").is_none(), "{id}");
-        assert!(row(id).await.is_none(), "{id}");
+        assert!(row(&h, id).await.is_none(), "{id}");
     }
 }
 
@@ -508,7 +505,7 @@ async fn the_redirect_uri_must_be_one_the_document_declares_and_pkce_is_required
         query_param(&location(&resp), "error").as_deref(),
         Some("invalid_request")
     );
-    assert!(row(&id).await.is_none());
+    assert!(row(&h, &id).await.is_none());
 }
 
 #[tokio::test]
@@ -524,7 +521,7 @@ async fn a_row_is_written_only_after_the_session_and_scope_checks_pass() {
     // No session: sent to log in, nothing stored.
     let resp = authorize(&h, &id, None).await;
     assert!(location(&resp).contains("/v1/login"));
-    assert!(row(&id).await.is_none());
+    assert!(row(&h, &id).await.is_none());
 
     // A scope the resource does not offer.
     let resp = h
@@ -537,7 +534,7 @@ async fn a_row_is_written_only_after_the_session_and_scope_checks_pass() {
         query_param(&location(&resp), "error").as_deref(),
         Some("invalid_scope")
     );
-    assert!(row(&id).await.is_none());
+    assert!(row(&h, &id).await.is_none());
 
     // prompt=none cannot reach the consent step either.
     let uri = h.authorize_uri(
@@ -551,11 +548,11 @@ async fn a_row_is_written_only_after_the_session_and_scope_checks_pass() {
         query_param(&location(&resp), "error").as_deref(),
         Some("consent_required")
     );
-    assert!(row(&id).await.is_none());
+    assert!(row(&h, &id).await.is_none());
 
     let resp = authorize(&h, &id, Some(&session)).await;
     assert!(query_param(&location(&resp), "consent_flow").is_some());
-    assert!(row(&id).await.is_some());
+    assert!(row(&h, &id).await.is_some());
 }
 
 #[tokio::test]
@@ -576,7 +573,7 @@ async fn concurrent_requests_converge_on_one_row() {
     let n: i64 = oauth_client::table
         .filter(oauth_client::client_id.eq(&id))
         .count()
-        .get_result(&mut db().await)
+        .get_result(&mut db(&h).await)
         .await
         .unwrap();
     assert_eq!(n, 1);
@@ -645,7 +642,7 @@ async fn a_revoked_row_stays_a_tombstone() {
     assert_eq!(redeem(&h, &id, &code, &pkce).await.0, StatusCode::OK);
 
     h.engine.revoke_oauth_client(&id).await.unwrap();
-    assert!(row(&id).await.unwrap().revoked);
+    assert!(row(&h, &id).await.unwrap().revoked);
 
     let fetched = docs.fetches();
     let resp = authorize(&h, &id, Some(&session)).await;
@@ -687,27 +684,27 @@ async fn a_revoked_row_stays_a_tombstone() {
         .await
         .unwrap_err();
     assert!(matches!(err, surge_engine::AuthError::Forbidden), "{err:?}");
-    let r = row(&id).await.unwrap();
+    let r = row(&h, &id).await.unwrap();
     assert!(r.revoked);
     assert_eq!(r.name, "CIMD app");
 
     // The sweep never deletes a tombstone, however old.
-    backdate(&id).await;
+    backdate(&h, &id).await;
     h.engine
         .gc_unused_cimd_clients(Duration::from_secs(3600))
         .await
         .unwrap();
-    assert!(row(&id).await.is_some());
+    assert!(row(&h, &id).await.is_some());
 }
 
-async fn backdate(id: &str) {
+async fn backdate(h: &Harness, id: &str) {
     let old = chrono::Utc::now() - chrono::Duration::hours(2);
     diesel::update(oauth_client::table.find(id))
         .set((
             oauth_client::created_at.eq(old),
             oauth_client::last_used_at.eq(old),
         ))
-        .execute(&mut db().await)
+        .execute(&mut db(&h).await)
         .await
         .unwrap();
 }
@@ -735,37 +732,36 @@ async fn the_sweep_removes_stale_unused_rows_and_keeps_everything_referenced() {
     // code; `stale` and `fresh` have their flows removed so nothing refers
     // to them; `live_flow` keeps its pending flow.
     let (_code, _pkce) = code_for(&h, &granted, &session).await;
-    diesel::sql_query("DELETE FROM surge.oauth_consent_flow WHERE client_id = ANY($1)")
-        .bind::<diesel::sql_types::Array<diesel::sql_types::Text>, _>(vec![
-            stale.clone(),
-            fresh.clone(),
-        ])
-        .execute(&mut db().await)
+    diesel::delete(
+        oauth_consent_flow::table
+            .filter(oauth_consent_flow::client_id.eq_any([stale.clone(), fresh.clone()])),
+    )
+    .execute(&mut db(&h).await)
         .await
         .unwrap();
     for id in [&stale, &live_flow, &granted] {
-        backdate(id).await;
+        backdate(&h, id).await;
     }
 
     h.engine
         .gc_unused_cimd_clients(Duration::from_secs(3600))
         .await
         .unwrap();
-    assert!(row(&stale).await.is_none(), "stale and unreferenced: swept");
-    assert!(row(&fresh).await.is_some(), "recent: kept");
+    assert!(row(&h, &stale).await.is_none(), "stale and unreferenced: swept");
+    assert!(row(&h, &fresh).await.is_some(), "recent: kept");
     assert!(
-        row(&live_flow).await.is_some(),
+        row(&h, &live_flow).await.is_some(),
         "a live consent flow keeps its client"
     );
     assert!(
-        row(&granted).await.is_some(),
+        row(&h, &granted).await.is_some(),
         "a referenced grant keeps its client"
     );
 
     // A swept client simply comes back on its next authorization.
     let resp = authorize(&h, &stale, Some(&session)).await;
     assert!(query_param(&location(&resp), "consent_flow").is_some());
-    assert!(row(&stale).await.is_some());
+    assert!(row(&h, &stale).await.is_some());
 }
 
 #[tokio::test]
@@ -773,19 +769,21 @@ async fn the_sweep_removes_stale_unused_rows_and_keeps_everything_referenced() {
 async fn the_database_refuses_a_first_party_or_confidential_cimd_row() {
     let h = harness().await;
     let id = cimd_url(&h, "constraint");
+    let h = &h;
     let insert = |first_party: bool, auth: &'static str, source: &'static str, id: String| async move {
-        diesel::sql_query(
-            "INSERT INTO surge.oauth_client \
-             (client_id, client_name, redirect_uris, token_endpoint_auth_method, \
-              registration_source, first_party, trust_state, scope_ceiling_explicit) \
-             VALUES ($1, 'x', ARRAY['https://a.test/cb'], $2, $3, $4, 'untrusted', true)",
-        )
-        .bind::<diesel::sql_types::Text, _>(id)
-        .bind::<diesel::sql_types::Text, _>(auth)
-        .bind::<diesel::sql_types::Text, _>(source)
-        .bind::<diesel::sql_types::Bool, _>(first_party)
-        .execute(&mut db().await)
-        .await
+        diesel::insert_into(oauth_client::table)
+            .values((
+                oauth_client::client_id.eq(id),
+                oauth_client::client_name.eq("x"),
+                oauth_client::redirect_uris.eq(vec!["https://a.test/cb"].db()),
+                oauth_client::token_endpoint_auth_method.eq(auth),
+                oauth_client::registration_source.eq(source),
+                oauth_client::first_party.eq(first_party),
+                oauth_client::trust_state.eq("untrusted"),
+                oauth_client::scope_ceiling_explicit.eq(true),
+            ))
+            .execute(&mut db(h).await)
+            .await
     };
     assert!(insert(true, "none", "cimd", id.clone()).await.is_err());
     assert!(

@@ -1,12 +1,14 @@
 //! DATABASE_URL=postgres://surge_test@127.0.0.1:55449/postgres cargo test -p surge-server --test service_identifiers -- --ignored
-// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
-#![cfg(feature = "postgres")]
+//! cargo test -p surge-server --no-default-features --features sqlite --test service_identifiers
+
+#[path = "../../surge-engine/tests/support/test_db.rs"]
+mod test_db;
+
 use axum::{
     Router,
     body::{Body, to_bytes},
     http::{Request, StatusCode},
 };
-use diesel::{Connection, PgConnection, connection::SimpleConnection};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use surge::{EmbeddedConfig, EmbeddedProvider};
@@ -15,17 +17,6 @@ use surge_server::api::{AppState, service_v1};
 use tower::ServiceExt;
 use uuid::Uuid;
 
-struct Database {
-    admin: PgConnection,
-    name: String,
-}
-impl Drop for Database {
-    fn drop(&mut self) {
-        self.admin
-            .batch_execute(&format!("DROP DATABASE {} WITH (FORCE)", self.name))
-            .unwrap();
-    }
-}
 async fn request(app: &Router, token: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
     let mut req = Request::builder()
         .uri(uri)
@@ -51,21 +42,11 @@ async fn request(app: &Router, token: &str, uri: &str, body: Option<Value>) -> (
 #[tokio::test]
 #[cfg_attr(feature = "postgres", ignore = "requires PostgreSQL with CREATE DATABASE")]
 async fn service_identifiers_are_scoped_and_legacy_username_requests_fail() {
-    let base = std::env::var("DATABASE_URL").unwrap();
-    let mut admin = PgConnection::establish(&base).unwrap();
-    let name = format!("surge_service_{}", Uuid::now_v7().simple());
-    admin
-        .batch_execute(&format!("CREATE DATABASE {name}"))
-        .unwrap();
-    let _db = Database {
-        admin,
-        name: name.clone(),
-    };
-    let mut url = url::Url::parse(&base).unwrap();
-    url.set_path(&format!("/{name}"));
+    let db = test_db::TestDb::new();
+    let url = db.url();
     let provider = Arc::new(
         EmbeddedProvider::new(EmbeddedConfig {
-            database_url: url.to_string().into(),
+            database_url: url.clone().into(),
             pepper: "test-pepper".to_string().into(),
             session_ttl: Duration::from_secs(3600),
             bare_identifier_directory: None,
@@ -77,8 +58,8 @@ async fn service_identifiers_are_scoped_and_legacy_username_requests_fail() {
     let open = engine.list_directories().await.unwrap()[0].id;
     let managed = Uuid::now_v7();
     let pending = Uuid::now_v7();
-    let mut conn = PgConnection::establish(url.as_str()).unwrap();
-    conn.batch_execute(&format!("INSERT INTO surge.directory (id, kind, name_policy) VALUES ('{managed}', 'managed', 'dotted'), ('{pending}', 'managed', 'slug')")).unwrap();
+    let mut conn = db.conn();
+    test_db::exec(&mut conn, &format!("INSERT INTO surge.directory (id, kind, name_policy) VALUES ('{managed}', 'managed', 'dotted'), ('{pending}', 'managed', 'slug')"));
     for (id, domain, verified) in [
         (open, "open.test", true),
         (managed, "bücher.test", true),

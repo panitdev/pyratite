@@ -1,5 +1,3 @@
-// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
-#![cfg(feature = "postgres")]
 mod oauth_support;
 
 use axum::{
@@ -306,7 +304,7 @@ async fn legacy_picker_preserves_legacy_cookie_and_adopts_only_on_successful_add
 #[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn explicit_empty_picker_expires_and_third_party_choice_reaches_consent() {
     use diesel::prelude::*;
-    use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
+    use diesel_async::RunQueryDsl;
     use surge_engine::schema::oauth_authorization_request as stored;
     let h = harness_mode(true, |s| s).await;
     let client = h.client(false).await;
@@ -322,9 +320,7 @@ async fn explicit_empty_picker_expires_and_third_party_choice_reaches_consent() 
     let screen = h.get(&uri, None).await;
     let cookie = browser_cookie(&screen);
     let id = query_param(&location(&screen), "request_id").unwrap();
-    let mut conn = AsyncPgConnection::establish(&std::env::var("DATABASE_URL").unwrap())
-        .await
-        .unwrap();
+    let mut conn = h.db().await;
     diesel::update(stored::table.find(&id))
         .set(stored::expires_at.eq(chrono::Utc::now()))
         .execute(&mut conn)
