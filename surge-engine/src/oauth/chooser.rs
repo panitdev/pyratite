@@ -18,6 +18,8 @@ pub enum ChooserCredential {
 
 /// Serialize choices before checking wall-clock expiry. PostgreSQL transaction
 /// time can predate a wait on another choice or cleanup.
+/// Call only inside `crate::db::transaction`: on SQLite the row lock is a
+/// no-op and that transaction's write lock (`BEGIN IMMEDIATE`) stands in for it.
 async fn lock_request(
     conn: &mut DbConn,
     id: &str,
@@ -67,6 +69,8 @@ impl Engine {
         })
     }
 
+    /// Call only inside `crate::db::transaction`: on SQLite the row lock is a
+    /// no-op and that transaction's write lock (`BEGIN IMMEDIATE`) stands in for it.
     async fn chooser_owner(
         conn: &mut DbConn,
         credential: &ChooserCredential,

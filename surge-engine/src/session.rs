@@ -115,6 +115,8 @@ impl Engine {
 
                 // All membership mutations take the browser lock first. Restrict
                 // the sweep to these IDs even if another row becomes stale later.
+                // On SQLite nothing is locked or skipped: this transaction holds
+                // the write lock, so no membership mutation runs during the sweep.
                 let stale_members = member::table
                     .inner_join(session::table.inner_join(identity::table))
                     .filter(session::expires_at.le(now)

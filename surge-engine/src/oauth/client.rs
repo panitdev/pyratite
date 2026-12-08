@@ -364,7 +364,8 @@ struct RegistrarBinding {
 /// by URI. Every one must admit the registrar
 /// ([`super::registrar_may_bind_resource`]), or the whole request is
 /// `Forbidden`: a missing id, one that does not admit the registrar, and an
-/// administrator's look the same.
+/// administrator's look the same. Call only inside `crate::db::transaction`: on SQLite the row lock is a
+/// no-op and that transaction's write lock (`BEGIN IMMEDIATE`) stands in for it.
 async fn lock_registrar_resources(
     conn: &mut crate::db::DbConn,
     binding: &RegistrarBinding,
@@ -448,7 +449,8 @@ fn canonical_audiences(uris: &[String]) -> Result<Vec<String>, AuthError> {
 /// Records approvals against the registrations that hold `uris` right now.
 /// Every URI must resolve, and the client must be eligible for each under the
 /// shared rule; the approval names the registration id, so a URI that is
-/// later deleted and registered again is not approved.
+/// later deleted and registered again is not approved. Call only inside `crate::db::transaction`: on SQLite the row lock is a
+/// no-op and that transaction's write lock (`BEGIN IMMEDIATE`) stands in for it.
 async fn approve_audiences(
     conn: &mut crate::db::DbConn,
     client: &OauthClient,

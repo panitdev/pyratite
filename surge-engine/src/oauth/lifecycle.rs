@@ -33,6 +33,14 @@
 //! and then asked for the registration would deadlock against a policy change
 //! holding the registration and reaching for the grant row.
 //!
+//! **On SQLite** there are no row locks; `crate::db::lock!` drops them.
+//! Every function here that takes one runs inside `crate::db::transaction`,
+//! which on SQLite is `BEGIN IMMEDIATE`: it holds the database's single write
+//! lock from its first statement to commit. A policy change and an issuance
+//! therefore never overlap at all (the strongest form of the two cases
+//! above); issuance also serializes against itself, and the lock order cannot
+//! deadlock because there is only one lock.
+//!
 //! Policy changes never touch client rows, so the client's own state
 //! (audience list, revocation) is read under the registration lock but is not
 //! serialized by it; those changes have their own invalidation
@@ -252,7 +260,8 @@ pub(crate) async fn admit(
     Ok(resource)
 }
 
-/// `FOR SHARE` on a registration: see the module docs.
+/// `FOR SHARE` on a registration: see the module docs. Call it only inside
+/// `crate::db::transaction`; on SQLite that transaction is the lock.
 pub(crate) async fn lock_registration_shared(
     conn: &mut DbConn,
     registration_id: Uuid,
@@ -379,7 +388,8 @@ fn resource_subject(resource: &OauthResource) -> serde_json::Value {
     })
 }
 
-/// `FOR UPDATE` on the registration holding `canonical`, if any.
+/// `FOR UPDATE` on the registration holding `canonical`, if any. Call it
+/// only inside `crate::db::transaction`; on SQLite that transaction is the lock.
 async fn lock_registration_exclusive(
     conn: &mut DbConn,
     canonical: &str,
@@ -1108,7 +1118,9 @@ async fn already_deleted(
 /// clears one that has lapsed. Called *after* the registration row is
 /// inserted, inside the same transaction: the insert waits for any
 /// concurrent delete of the URI to commit, so the reservation that delete
-/// leaves behind is visible to this check.
+/// leaves behind is visible to this check. (On SQLite the whole creating
+/// transaction waits at `BEGIN IMMEDIATE` for the delete to commit, with the
+/// same result.)
 pub(super) async fn check_reservation(
     conn: &mut DbConn,
     canonical: &str,

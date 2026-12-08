@@ -148,7 +148,10 @@ impl Engine {
         // never finds the gap and generates a key of its own. The row lock
         // serializes rival rotations: the loser waits, then re-evaluates
         // `retired_at IS NULL` against the committed row, finds no active
-        // key, and rotates nothing.
+        // key, and rotates nothing. On SQLite the loser waits at `BEGIN
+        // IMMEDIATE` instead and then reads the winner's new key, which is
+        // younger than `rotate_after` unless that is zero (then it rotates
+        // again, still leaving exactly one active key).
         crate::db::transaction(&mut *conn, |conn| {
             async move {
                 let Some(active) = crate::db::lock!(for_update, oauth_signing_key::table

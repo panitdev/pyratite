@@ -193,6 +193,8 @@ impl Engine {
         crate::db::transaction(&mut *conn, |conn| self.verify_totp_conn(conn, identity_id, code).scope_boxed()).await
     }
 
+    /// Call only inside `crate::db::transaction`: on SQLite the row lock is a
+    /// no-op and that transaction's write lock (`BEGIN IMMEDIATE`) stands in for it.
     pub(crate) async fn verify_totp_conn(
         &self,
         conn: &mut crate::db::DbConn,

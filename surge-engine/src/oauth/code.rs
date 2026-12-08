@@ -54,7 +54,9 @@ impl AuthorizationSession {
             .filter(session::revoked_at.is_null())
             .select(session::expires_at);
         // Browser mutations lock the browser before touching its members.
-        // Keep those shared locks through the consent/code write.
+        // Keep those shared locks through the consent/code write. Every
+        // caller runs this inside `crate::db::transaction`, which on SQLite
+        // holds the write lock instead, so no browser mutation interleaves.
         let expires_at = match self {
             Self::Legacy(token) => crate::db::lock!(for_share, live_session
                 .filter(session::token_hash.eq(token.hash()))

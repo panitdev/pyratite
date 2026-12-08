@@ -73,6 +73,8 @@ pub(super) async fn record_approval(
     })
 }
 
+/// Marks a consent flow decided, once. Call only inside `crate::db::transaction`: on SQLite the row lock is a
+/// no-op and that transaction's write lock (`BEGIN IMMEDIATE`) stands in for it.
 pub(super) async fn consume_flow(
     conn: &mut crate::db::DbConn,
     id: &str,

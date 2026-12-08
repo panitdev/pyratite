@@ -12,6 +12,8 @@ use crate::schema::{
 };
 use crate::{AuthError, BrowserSessionToken, Engine, SessionId};
 
+/// Locks a live browser session by token. Call only inside `crate::db::transaction`: on SQLite the row lock is a
+/// no-op and that transaction's write lock (`BEGIN IMMEDIATE`) stands in for it.
 async fn lock_browser(
     conn: &mut DbConn,
     token: &BrowserSessionToken,
