@@ -1,46 +1,19 @@
-//! Single-use guarantees under parallel requests on the SQLite backend,
-//! where `FOR UPDATE` compiles to nothing and `BEGIN IMMEDIATE` is what
-//! serializes redemptions and rotations. Each test runs on its own temporary
-//! database file and needs no server:
+//! Single-use guarantees under parallel requests. On PostgreSQL the row
+//! locks serialize redemptions and rotations; on SQLite, where `FOR UPDATE`
+//! compiles to nothing, `BEGIN IMMEDIATE` does. Each request is its own task
+//! on a multi-threaded runtime, so they really overlap. Each test runs on its
+//! own database:
 //!
 //! ```sh
-//! cargo test -p surge-server --no-default-features --features sqlite --test sqlite_concurrency
+//! cargo test -p surge-server --no-default-features --features sqlite --test token_concurrency
+//! DATABASE_URL=postgres://localhost/postgres cargo test -p surge-server --test token_concurrency -- --ignored
 //! ```
-#![cfg(feature = "sqlite")]
 
 mod oauth_support;
 
 use axum::http::StatusCode;
 use futures_util::future::join_all;
 use oauth_support::*;
-
-/// A database file in the system temp directory, removed (with its WAL
-/// files) when dropped.
-struct TempDb(std::path::PathBuf);
-
-impl TempDb {
-    fn new() -> Self {
-        let name = format!(
-            "surge-sqlite-concurrency-{}.db",
-            uuid::Uuid::new_v4().simple()
-        );
-        Self(std::env::temp_dir().join(name))
-    }
-
-    fn url(&self) -> String {
-        format!("sqlite://{}", self.0.display())
-    }
-}
-
-impl Drop for TempDb {
-    fn drop(&mut self) {
-        for suffix in ["", "-wal", "-shm"] {
-            let mut path = self.0.clone().into_os_string();
-            path.push(suffix);
-            let _ = std::fs::remove_file(path);
-        }
-    }
-}
 
 const PARALLEL: usize = 8;
 
@@ -110,8 +83,9 @@ async fn code_grant(h: &Harness) -> (String, String, Pkce) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(feature = "postgres", ignore = "requires a PostgreSQL DATABASE_URL that can create databases")]
 async fn parallel_redemptions_of_one_code_issue_one_token() {
-    let db = TempDb::new();
+    let db = test_db::TestDb::new();
     let h = harness_at(db.url(), false, |settings| settings).await;
     let (client_id, code, pkce) = code_grant(&h).await;
 
@@ -132,8 +106,9 @@ async fn parallel_redemptions_of_one_code_issue_one_token() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[cfg_attr(feature = "postgres", ignore = "requires a PostgreSQL DATABASE_URL that can create databases")]
 async fn parallel_refreshes_of_one_token_rotate_once_and_kill_the_family() {
-    let db = TempDb::new();
+    let db = test_db::TestDb::new();
     let h = harness_at(db.url(), false, |settings| settings).await;
     let (client_id, code, pkce) = code_grant(&h).await;
     let (status, first) = token(
