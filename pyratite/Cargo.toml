@@ -3,6 +3,12 @@ name = "pyratite"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Authentication for Axum applications: run Pyratite in-process or call a pyratite-server through one AuthProvider trait"
+repository.workspace = true
+rust-version.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
 
 [features]
 # The storage backend, forwarded to pyratite-engine. Exactly one must be enabled.
@@ -45,7 +51,7 @@ tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
 
-pyratite-engine = { path = "../pyratite-engine", default-features = false }
+pyratite-engine = { path = "../pyratite-engine", version = "=0.1.0", default-features = false }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full", "test-util"] }

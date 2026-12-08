@@ -3,6 +3,12 @@ name = "pyratite-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "A standalone Pyratite authentication server shared by several applications, with an admin CLI"
+repository.workspace = true
+rust-version.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
 
 # The storage backend, forwarded to pyratite-engine. Exactly one must be enabled.
 [features]
@@ -30,8 +36,8 @@ secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-pyratite-engine = { path = "../pyratite-engine", default-features = false }
-pyratite = { path = "../pyratite", default-features = false, features = ["embedded", "router", "oauth-as"] }
+pyratite-engine = { path = "../pyratite-engine", version = "=0.1.0", default-features = false }
+pyratite = { path = "../pyratite", version = "=0.1.0", default-features = false, features = ["embedded", "router", "oauth-as"] }
 thiserror.workspace = true
 time.workspace = true
 tokio.workspace = true
@@ -49,7 +55,7 @@ diesel-async.workspace = true
 base64.workspace = true
 # The resource-server half, exercised end to end by `oauth_resource_server.rs`
 # against a real listening authorization server.
-pyratite = { path = "../pyratite", default-features = false, features = ["embedded", "router", "oauth-as", "resource-server"] }
+pyratite = { path = "../pyratite", version = "=0.1.0", default-features = false, features = ["embedded", "router", "oauth-as", "resource-server"] }
 jsonwebtoken.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true

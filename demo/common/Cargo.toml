@@ -3,6 +3,7 @@ name = "pyratite-demo-common"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 # The storage backend, forwarded to pyratite-engine. Exactly one must be enabled.
 [features]
@@ -15,6 +16,6 @@ axum.workspace = true
 axum-extra.workspace = true
 secrecy.workspace = true
 serde.workspace = true
-pyratite = { path = "../../pyratite", default-features = false }
+pyratite = { path = "../../pyratite", version = "=0.1.0", default-features = false }
 time.workspace = true
 tracing.workspace = true

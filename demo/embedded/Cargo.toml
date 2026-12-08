@@ -3,6 +3,7 @@ name = "pyratite-demo-embedded"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish = false
 
 # The storage backend, forwarded to pyratite-engine. Exactly one must be enabled.
 [features]
@@ -14,8 +15,8 @@ sqlite = ["pyratite/sqlite", "pyratite-demo-common/sqlite"]
 anyhow.workspace = true
 axum.workspace = true
 secrecy.workspace = true
-pyratite = { path = "../../pyratite", default-features = false, features = ["embedded"] }
-pyratite-demo-common = { path = "../common", default-features = false }
+pyratite = { path = "../../pyratite", version = "=0.1.0", default-features = false, features = ["embedded"] }
+pyratite-demo-common = { path = "../common", version = "=0.1.0", default-features = false }
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter"] }

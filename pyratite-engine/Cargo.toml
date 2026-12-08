@@ -3,6 +3,12 @@ name = "pyratite-engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "The storage and logic core of Pyratite: identities, credentials, sessions, login flows and OAuth on PostgreSQL or SQLite"
+repository.workspace = true
+rust-version.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
 
 # The storage backend, chosen at compile time. Exactly one must be enabled.
 [features]
