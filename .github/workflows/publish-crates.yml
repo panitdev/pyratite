@@ -40,6 +40,9 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - uses: obi1kenobi/cargo-semver-checks-action@v2
+        with: { package: 'pyratite,pyratite-engine' }
+
       - name: Validate tag version
         run: |
           if [ "$GITHUB_REF_TYPE" != "tag" ]; then
