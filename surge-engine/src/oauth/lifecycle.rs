@@ -816,7 +816,7 @@ macro_rules! scopes_overlap {
             ") WHERE value IN (SELECT value FROM json_each("
         ))
         .bind::<Array<Text>, _>(TextArray::from($removed.to_vec()))
-        .sql("))");
+        .sql(")))");
         expr
     }};
 }
