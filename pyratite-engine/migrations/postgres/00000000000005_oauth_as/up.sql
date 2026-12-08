@@ -1,7 +1,7 @@
--- Surge as a native OAuth 2.1 / OIDC authorization server (internal/oauth-as.md).
+-- Pyratite as a native OAuth 2.1 / OIDC authorization server (internal/oauth-as.md).
 --
 -- The reason this lives in the engine rather than behind a separate service:
--- what an OAuth token must be scoped to is a *resource server*, and Surge
+-- what an OAuth token must be scoped to is a *resource server*, and Pyratite
 -- already owns the registry of those (`pyratite.service`). Consent, revocation
 -- and audience validation each need the client half and the identity/service
 -- half in one query; splitting them across two datastores is what makes an
@@ -44,7 +44,7 @@ CREATE TABLE pyratite.oauth_client (
 );
 
 -- The audience registry: the piece that does not exist when an external AS
--- owns clients and Surge owns services. A `resource` parameter is valid iff
+-- owns clients and Pyratite owns services. A `resource` parameter is valid iff
 -- it resolves here, and the service owning the row is the one that may
 -- introspect tokens for it.
 CREATE TABLE pyratite.oauth_resource (

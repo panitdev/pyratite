@@ -62,7 +62,7 @@ pub enum RegistrationSource {
     /// (registrar revoke is future work).
     Registrar,
     /// Published by the client itself as a client-ID metadata document at its
-    /// client ID URL (surge-bcc). Its name, logo and redirect URIs are
+    /// client ID URL. Its name, logo and redirect URIs are
     /// self-declared, so it is untrusted and never first-party; the row is a
     /// cache of the last document validated for a consent flow, and is
     /// admitted by the resource's CIMD policy.
@@ -105,7 +105,7 @@ impl RegistrationSource {
 }
 
 /// A registered OAuth client. Never carries the client secret: like every
-/// other credential in Surge, that leaves the engine exactly once, at
+/// other credential in Pyratite, that leaves the engine exactly once, at
 /// creation, in the return value of [`crate::Engine::create_oauth_client`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -166,7 +166,7 @@ pub struct NewOauthClient {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResourceSource {
-    /// Surge’s built-in audience for UserInfo access tokens.
+    /// Pyratite’s built-in audience for UserInfo access tokens.
     #[serde(skip_deserializing)]
     UserInfo,
     /// A first-party resource server owned by a registered service, which is
@@ -202,7 +202,7 @@ impl ResourceSource {
     }
 }
 
-/// Reserved audience for Surge’s UserInfo endpoint. Resource registration
+/// Reserved audience for Pyratite’s UserInfo endpoint. Resource registration
 /// accepts only HTTP(S) URLs, so external resource servers cannot claim it.
 pub const USERINFO_AUDIENCE: &str = "urn:pyratite:oauth:userinfo";
 

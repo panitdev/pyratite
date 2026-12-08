@@ -2,7 +2,7 @@
 //! other audience) needs in order to *accept* tokens this authorization
 //! server issues.
 //!
-//! Three things are the same code in every service, so `surge` ships them
+//! Three things are the same code in every service, so `pyratite` ships them
 //! rather than having each one reimplement them:
 //!
 //! 1. publish RFC 9728 protected-resource metadata,
@@ -80,14 +80,14 @@ pub struct ResourceClaims {
     /// Absent on access tokens issued before the directory cutover.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directory_id: Option<uuid::Uuid>,
-    /// Stable Surge address row UUID, even when the directory has no domain.
+    /// Stable Pyratite address row UUID, even when the directory has no domain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address_id: Option<uuid::Uuid>,
     /// Canonical address. Absent when there is no primary domain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
     pub iss: String,
-    /// The Surge identity UUID.
+    /// The Pyratite identity UUID.
     pub sub: String,
     pub aud: String,
     pub client_id: String,

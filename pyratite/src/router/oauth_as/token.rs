@@ -1,7 +1,7 @@
 //! `POST /oauth2/token` — the back channel.
 //!
 //! Two grant types, and no others. No client credentials (there is no user to
-//! scope a token to), no password grant (OAuth 2.1 removed it, and Surge
+//! scope a token to), no password grant (OAuth 2.1 removed it, and Pyratite
 //! already has a first-party login surface for that shape), no device code
 //! until something actually needs it.
 

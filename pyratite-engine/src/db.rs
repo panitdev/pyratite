@@ -519,7 +519,7 @@ pub fn check_database_url(database_url: &str) -> Result<(), anyhow::Error> {
     let scheme = url_scheme(database_url).map(str::to_ascii_lowercase);
     let built_for = |backend: &str, feature: &str| {
         anyhow::anyhow!(
-            "DATABASE_URL names a {backend} database, but this surge build supports \
+            "DATABASE_URL names a {backend} database, but this pyratite build supports \
              {BACKEND} only; rebuild with the `{feature}` feature or point DATABASE_URL \
              at a {BACKEND} database"
         )
@@ -530,12 +530,12 @@ pub fn check_database_url(database_url: &str) -> Result<(), anyhow::Error> {
             Some("postgres" | "postgresql") => Ok(()),
             Some("sqlite" | "file") => Err(built_for("SQLite", "sqlite")),
             Some(other) => anyhow::bail!(
-                "DATABASE_URL has the unsupported scheme `{other}:`; this surge build \
+                "DATABASE_URL has the unsupported scheme `{other}:`; this pyratite build \
                  supports {BACKEND} only (postgres://...)"
             ),
             None if database_url.contains('=') => Ok(()),
             None => anyhow::bail!(
-                "DATABASE_URL looks like a SQLite file path, but this surge build supports \
+                "DATABASE_URL looks like a SQLite file path, but this pyratite build supports \
                  {BACKEND} only; rebuild with the `sqlite` feature or set DATABASE_URL to \
                  postgres://..."
             ),
@@ -547,7 +547,7 @@ pub fn check_database_url(database_url: &str) -> Result<(), anyhow::Error> {
             Some("sqlite") | None => {}
             Some("postgres" | "postgresql") => return Err(built_for("PostgreSQL", "postgres")),
             Some(other) => anyhow::bail!(
-                "DATABASE_URL has the unsupported scheme `{other}:`; this surge build \
+                "DATABASE_URL has the unsupported scheme `{other}:`; this pyratite build \
                  supports {BACKEND} only (sqlite://path, sqlite:path or a file path)"
             ),
         }
@@ -570,7 +570,7 @@ pub fn check_database_url(database_url: &str) -> Result<(), anyhow::Error> {
         {
             anyhow::bail!(
                 "the directory of the SQLite database {} does not exist; create it \
-                 (surge creates the database file, not its directory)",
+                 (pyratite creates the database file, not its directory)",
                 path.display()
             );
         }

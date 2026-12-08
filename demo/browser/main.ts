@@ -1,7 +1,7 @@
 import { PyratiteClient } from "../../packages/pyratite-client/src/index";
 
 const { origin: baseUrl, clientId, resource, scope } = await (await fetch("/config")).json();
-// Surge fills the opt-in callback fragment with the completed membership.
+// Pyratite fills the opt-in callback fragment with the completed membership.
 const returned = new URLSearchParams(location.hash.slice(1)).get("pyratite_account");
 if (returned && location.pathname === "/") {
   history.replaceState(null, "", `/u/${encodeURIComponent(returned)}/`);

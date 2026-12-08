@@ -24,7 +24,7 @@ pub(crate) fn narrow(origin: &str) -> CorsLayer {
 }
 
 /// Credentialed CORS over the union of registered return origins — the
-/// opt-in browser->Surge session-management zone (§8.2b).
+/// opt-in browser->Pyratite session-management zone (§8.2b).
 pub(crate) fn union(origins: &[String]) -> CorsLayer {
     let parsed = origins
         .iter()

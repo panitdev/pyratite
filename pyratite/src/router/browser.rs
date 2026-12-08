@@ -244,7 +244,7 @@ pub fn spawn_maintenance(
         loop {
             tokio::time::sleep(interval).await;
             if let Err(e) = provider.run_maintenance().await {
-                warn!(error = %e, "surge maintenance sweep failed");
+                warn!(error = %e, "pyratite maintenance sweep failed");
             }
         }
     })
@@ -1172,7 +1172,7 @@ async fn submit_register(
     Ok(response)
 }
 
-/// Browser->Surge session resolution: the frontend's "am I logged in, and
+/// Browser->Pyratite session resolution: the frontend's "am I logged in, and
 /// who am I?" call. Read-only, so no CSRF gate — it only inspects the
 /// session cookie. Cross-origin callers need `session_cors_origins`
 /// (§8.2b); same-origin frontends work with it empty.

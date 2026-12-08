@@ -1,5 +1,5 @@
 /**
- * Wire types for the Surge browser API (v1). Field names match the JSON
+ * Wire types for the Pyratite browser API (v1). Field names match the JSON
  * returned by the server exactly (snake_case) — see docs/api/browser.
  */
 
@@ -162,7 +162,7 @@ export interface IdentifyResult {
   /**
    * `password` is the currently supported step. `sso_redirect` is reserved for
    * future directory-specific external SSO (OIDC/SAML); its redirect contract
-   * is not yet defined. Surge's Auth UI redirect mode uses loginUrl() independently.
+   * is not yet defined. Pyratite's Auth UI redirect mode uses loginUrl() independently.
    */
   next: "password" | "sso_redirect";
   identifier_display: string;

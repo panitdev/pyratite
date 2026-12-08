@@ -36,7 +36,7 @@ const FORWARDED_REQUEST_HEADERS: &[&str] = &[
     crate::extract::ACCOUNT_HEADER,
 ];
 
-/// Only Surge's own cookies cross the boundary — the embedding
+/// Only Pyratite's own cookies cross the boundary — the embedding
 /// application's session, analytics, and consent cookies are none of
 /// upstream's business, and the browser sends the whole jar regardless.
 const FORWARDED_COOKIES: &[&str] = &["pyratite_session", crate::extract::BROWSER_COOKIE];
@@ -139,8 +139,8 @@ async fn proxy_handler(
     method: Method,
     // Deliberately the post-nesting URI, not `OriginalUri`: when the
     // application mounts this router under a prefix of its own
-    // (`.nest("/api/surge", ..)`), that prefix is local addressing.
-    // Upstream serves `/v1/...` and would 404 on `/api/surge/v1/...`.
+    // (`.nest("/api/pyratite", ..)`), that prefix is local addressing.
+    // Upstream serves `/v1/...` and would 404 on `/api/pyratite/v1/...`.
     uri: Uri,
     PeerIp(peer_ip): PeerIp,
     headers: HeaderMap,
@@ -212,7 +212,7 @@ async fn proxy_handler(
     let upstream_resp = match upstream_req.send().await {
         Ok(r) => r,
         Err(e) => {
-            warn!(error = %e, url = %upstream_url, "surge browser proxy request failed");
+            warn!(error = %e, url = %upstream_url, "pyratite browser proxy request failed");
             return StatusCode::BAD_GATEWAY.into_response();
         }
     };
@@ -276,14 +276,14 @@ fn warn_missing_connect_info() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         warn!(
-            "surge browser proxy cannot see the client address: the server was not \
+            "pyratite browser proxy cannot see the client address: the server was not \
              bound with `into_make_service_with_connect_info::<SocketAddr>()`. Upstream \
              will rate-limit every user of this service under one bucket."
         );
     });
 }
 
-/// Narrows a `Cookie` header to Surge's own cookies. `None` when none are
+/// Narrows a `Cookie` header to Pyratite's own cookies. `None` when none are
 /// present, so the header is dropped entirely rather than sent empty.
 fn pyratite_cookies(cookie_header: &str) -> Option<String> {
     let kept: Vec<&str> = cookie_header
@@ -413,12 +413,12 @@ mod tests {
         use tower::ServiceExt;
 
         let (upstream, captured) = spawn_upstream().await;
-        let app = Router::new().nest("/api/surge", test_router(upstream));
+        let app = Router::new().nest("/api/pyratite", test_router(upstream));
 
         let response = app
             .oneshot(
                 axum::http::Request::builder()
-                    .uri("/api/surge/v1/login?return_to=https://app.example.com/")
+                    .uri("/api/pyratite/v1/login?return_to=https://app.example.com/")
                     .body(Body::empty())
                     .unwrap(),
             )

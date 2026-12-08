@@ -92,7 +92,7 @@ pub trait AuthProvider: Send + Sync {
     /// that does not resolve (unknown or unverified domain, or a bare name
     /// with bare identifiers disabled) is `NotFound` and creates nothing.
     ///
-    /// Only *verified* links authenticate. Surge cannot check an external
+    /// Only *verified* links authenticate. Pyratite cannot check an external
     /// account itself, so reaching this method is the caller's assertion that
     /// it already established proof of control — the OAuth code exchange
     /// completed, or the emailed token came back.

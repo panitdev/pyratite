@@ -383,7 +383,7 @@ async fn audit_authentication(
 const MAX_LINK_REF_LEN: usize = 255;
 
 /// `provider` and `subject` together address an external account. Neither is
-/// interpreted here — the pair is opaque to Surge — but an empty or unbounded
+/// interpreted here — the pair is opaque to Pyratite — but an empty or unbounded
 /// value is never a real account reference, and `subject` is matched verbatim
 /// against a primary key.
 fn validate_link_ref(provider: &str, subject: &str) -> Result<(), AuthError> {

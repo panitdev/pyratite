@@ -18,7 +18,7 @@ pub struct ServerConfig {
     /// Never blocks login/registration; surfaced to the frontend so it can
     /// prompt for enrollment.
     pub factor_policy: FactorPolicy,
-    /// Non-empty enables the opt-in browser->Surge session-management CORS
+    /// Non-empty enables the opt-in browser->Pyratite session-management CORS
     /// zone (credentialed, over this union). Empty keeps the narrow,
     /// same-origin-only default.
     pub session_cors_origins: Vec<String>,
@@ -229,7 +229,7 @@ fn is_loopback(bind_addr: &str) -> bool {
 ///
 /// The issuer must be a bare origin. RFC 8414 §3.1 puts a path-ful issuer's
 /// metadata at `/.well-known/oauth-authorization-server/<path>` and its
-/// endpoints under `<path>`, but Surge mounts both at the origin root, and
+/// endpoints under `<path>`, but Pyratite mounts both at the origin root, and
 /// return-origin matching compares origins only. A path-ful issuer would
 /// therefore advertise endpoints that do not exist, so it is refused here
 /// rather than half-supported. RFC 8414 §2 forbids a query or fragment.

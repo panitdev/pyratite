@@ -10,30 +10,30 @@ All commands use `DATABASE_URL` and run pending migrations before executing. Mut
 Migration 22 seeds directory `00000000-0000-0000-0000-000000000001` with kind `open`, signup policy `self_service`, name policy `slug`, and no domain. Existing identities belong to it.
 
 ```sh
-surge-server directory list
-surge-server directory update 00000000-0000-0000-0000-000000000001 --signup-policy admin_only
-surge-server directory create --kind managed --signup-policy admin_only --name-policy dotted
+pyratite-server directory list
+pyratite-server directory update 00000000-0000-0000-0000-000000000001 --signup-policy admin_only
+pyratite-server directory create --kind managed --signup-policy admin_only --name-policy dotted
 ```
 
 New directories default to `managed`, `admin_only`, and `slug`. `--name-policy dotted` permits existing company names such as `jane.doe`; `slug` accepts 3–32 lowercase letters, digits and hyphens. Choose the name policy when creating a directory. `directory update <id>` accepts `--kind open|managed` and/or `--signup-policy self_service|invite_only|admin_only`.
 
 `self_service` enables browser registration. `admin_only` closes browser registration; trusted administrative provisioning remains available. `invite_only` also refuses self-service registration; invitation redemption is not implemented yet.
 
-`SURGE_REGISTRATION` is ignored, including old or invalid values. Its value is not migrated. Operators who previously closed signup must set the directory's policy to `admin_only` before restoring traffic.
+`PYRATITE_REGISTRATION` is ignored, including old or invalid values. Its value is not migrated. Operators who previously closed signup must set the directory's policy to `admin_only` before restoring traffic.
 
 ## Bare identifiers
 
-`SURGE_BARE_IDENTIFIER_DIRECTORY` selects the directory used for bare login names. When the environment variable is absent, it defaults to the seeded UUID above. Set it to another directory UUID to route bare names there. Set it to an empty string to disable bare-name sign-in:
+`PYRATITE_BARE_IDENTIFIER_DIRECTORY` selects the directory used for bare login names. When the environment variable is absent, it defaults to the seeded UUID above. Set it to another directory UUID to route bare names there. Set it to an empty string to disable bare-name sign-in:
 
 ```sh
-SURGE_BARE_IDENTIFIER_DIRECTORY='' surge-server serve
+PYRATITE_BARE_IDENTIFIER_DIRECTORY='' pyratite-server serve
 ```
 
 Full identifiers such as `alice@example.com` resolve through the domain's verified owner independently of this setting. Browser flow metadata reflects the configured bare-identifier directory's current signup policy; it reports registration closed when bare identifiers are disabled.
 
 ## Sign-in, sessions and tokens
 
-Browser sign-in starts with `POST /v1/flows/{id}/identify` and a body of `{ identifier, csrf_token }`. Surge binds the flow to a directory and username and answers `{ next, identifier_display }`. The answer is the same for known accounts, unknown accounts and unknown or unverified domains. The password, passphrase and register steps take no username; they use the flow's binding and reject an unbound flow.
+Browser sign-in starts with `POST /v1/flows/{id}/identify` and a body of `{ identifier, csrf_token }`. Pyratite binds the flow to a directory and username and answers `{ next, identifier_display }`. The answer is the same for known accounts, unknown accounts and unknown or unverified domains. The password, passphrase and register steps take no username; they use the flow's binding and reject an unbound flow.
 
 Sessions (`whoami` and `/v1/sessions/verify`) carry these fields beside `identity`:
 
@@ -51,24 +51,24 @@ OAuth access tokens add `directory_id`, `address_id` and `email` (the canonical 
 
 `GET /v1/identities` takes `?identifier=local@domain`, or `?directory_id=<uuid>&username=<name>`. `POST /v1/register` and `POST /v1/authenticate/password` take an `identifier`. Requests that still send a bare `username` field fail.
 
-The `domain_read` grant allows `GET /v1/domains/{name}`, which returns `{ name, directory_id, verified_at }`. A service that binds mail or other resources to a domain uses it to check that Surge has verified the domain for the right directory. Grant it when creating the service:
+The `domain_read` grant allows `GET /v1/domains/{name}`, which returns `{ name, directory_id, verified_at }`. A service that binds mail or other resources to a domain uses it to check that Pyratite has verified the domain for the right directory. Grant it when creating the service:
 
 ```sh
-surge-server svc create --name herald --grant introspect identity_read domain_read
+pyratite-server svc create --name herald --grant introspect identity_read domain_read
 ```
 
-`svc` has no command to change an existing service's grants. Create a new service and rotate its token, or update `surge.service.grants` (`service.grants` on SQLite) directly while the service is stopped.
+`svc` has no command to change an existing service's grants. Create a new service and rotate its token, or update `pyratite.service.grants` (`service.grants` on SQLite) directly while the service is stopped.
 
 ## Inline sign-in
 
-By default a served Surge accepts credential entry (identify, password, passphrase, register) only from `SURGE_AUTH_UI_ORIGIN`, so apps redirect to the Auth UI. To let an app sign in inline with its own dialog, set `SURGE_ALLOW_SERVED_INLINE=1`. The app then proxies credential requests through its own origin, and Surge sees the app's address rather than the browser's for rate limiting. Pass a trusted `X-Forwarded-For` or accept coarser limits. Add the app's origin to `SURGE_SESSION_CORS_ORIGINS` so it can call `whoami` and `logout`.
+By default a served Pyratite accepts credential entry (identify, password, passphrase, register) only from `PYRATITE_AUTH_UI_ORIGIN`, so apps redirect to the Auth UI. To let an app sign in inline with its own dialog, set `PYRATITE_ALLOW_SERVED_INLINE=1`. The app then proxies credential requests through its own origin, and Pyratite sees the app's address rather than the browser's for rate limiting. Pass a trusted `X-Forwarded-For` or accept coarser limits. Add the app's origin to `PYRATITE_SESSION_CORS_ORIGINS` so it can call `whoami` and `logout`.
 
 ## Domains and roles
 
 ```sh
-surge-server directory domain add <directory-id> example.com
-surge-server directory domain verify <directory-id> example.com
-surge-server directory role grant <directory-id> <identity-id> admin
+pyratite-server directory domain add <directory-id> example.com
+pyratite-server directory domain verify <directory-id> example.com
+pyratite-server directory role grant <directory-id> <identity-id> admin
 ```
 
 `domain add` initially creates an unverified claim. `domain verify` is an **operator assertion of control**, not a DNS lookup. Operators can also attach and assert control in one command with `domain add <directory-id> example.com --verified`. Customer DNS TXT verification is future work. Verification makes the domain the directory's primary domain. Only verified domains resolve full sign-in identifiers. Domains are globally unique, and each directory may hold one domain.
@@ -80,11 +80,11 @@ Role grants are idempotent. The identity must belong to the specified directory.
 After stopping traffic and migrating, turn the seeded directory into the employee directory and create an empty public directory:
 
 ```sh
-surge-server directory update 00000000-0000-0000-0000-000000000001 --kind managed --signup-policy admin_only
-surge-server directory domain add 00000000-0000-0000-0000-000000000001 panit.dev --verified
-surge-server directory create --kind open --signup-policy self_service
+pyratite-server directory update 00000000-0000-0000-0000-000000000001 --kind managed --signup-policy admin_only
+pyratite-server directory domain add 00000000-0000-0000-0000-000000000001 panit.dev --verified
+pyratite-server directory create --kind open --signup-policy self_service
 # Substitute the id returned by create:
-surge-server directory domain add <new-directory-id> panit.so --verified
+pyratite-server directory domain add <new-directory-id> panit.so --verified
 ```
 
-Set `SURGE_BARE_IDENTIFIER_DIRECTORY` to the new directory UUID before restarting. Migration 22 does not revoke sessions; if you want everyone to sign in again, revoke them in SQL while traffic is stopped (see your deployment runbook). Existing identities and addresses remain in the seeded directory. The domain names in this example are deployment choices; self-hosted operators supply their own.
+Set `PYRATITE_BARE_IDENTIFIER_DIRECTORY` to the new directory UUID before restarting. Migration 22 does not revoke sessions; if you want everyone to sign in again, revoke them in SQL while traffic is stopped (see your deployment runbook). Existing identities and addresses remain in the seeded directory. The domain names in this example are deployment choices; self-hosted operators supply their own.

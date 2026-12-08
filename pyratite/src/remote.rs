@@ -91,7 +91,7 @@ impl RemoteProvider {
                 status = %status.as_u16(),
                 error_code,
                 body = %body,
-                "surge server returned error"
+                "pyratite server returned error"
             );
         }
         err
@@ -105,10 +105,10 @@ impl RemoteProvider {
 
     fn map_reqwest_err(e: reqwest::Error) -> AuthError {
         if e.is_timeout() {
-            warn!(error = %e, "surge server request timed out");
+            warn!(error = %e, "pyratite server request timed out");
             AuthError::Timeout
         } else {
-            error!(error = %e, "surge server unreachable");
+            error!(error = %e, "pyratite server unreachable");
             AuthError::Unavailable
         }
     }

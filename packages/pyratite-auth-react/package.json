@@ -1,7 +1,7 @@
 {
   "name": "@panit/pyratite-auth-react",
   "version": "0.3.0",
-  "description": "Headless Surge sign-in controller and unstyled React parts.",
+  "description": "Headless Pyratite sign-in controller and unstyled React parts.",
   "license": "MIT",
   "type": "module",
   "exports": {

@@ -169,7 +169,7 @@ fn postgres_and_sqlite_schemas_define_the_same_tables_and_columns() {
 fn a_mismatch_is_reported() {
     let table = |columns: &[(&str, &str)]| {
         parse_table(&format!(
-            "use crate::db::sql_types::*;\nsurge.t (id) {{\n{}\n}}",
+            "use crate::db::sql_types::*;\npyratite.t (id) {{\n{}\n}}",
             columns
                 .iter()
                 .map(|(c, t)| format!("    {c} -> {t},"))

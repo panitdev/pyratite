@@ -28,7 +28,7 @@ impl Engine {
     /// **Only a verified link authenticates.** An unverified row is a pending
     /// claim — someone typed an address into account settings and nobody has
     /// proven control of it yet — so it resolves to `NotFound` here rather
-    /// than to a session. Surge cannot itself verify an external account; the
+    /// than to a session. Pyratite cannot itself verify an external account; the
     /// caller asserts proof of control by holding the grant that reaches this
     /// method, and links minted through it are verified by construction.
     ///

@@ -3,7 +3,7 @@ import Link from "next/link"
 export default function HomePage() {
   return (
     <main className="flex flex-1 flex-col items-center justify-center gap-4 px-4 text-center">
-      <h1 className="text-3xl font-semibold">Surge</h1>
+      <h1 className="text-3xl font-semibold">Pyratite</h1>
       <p className="max-w-xl text-fd-muted-foreground">
         Login flows, sessions, and service-to-service auth for your Rust app,
         embedded in-process or run centrally as SSO.

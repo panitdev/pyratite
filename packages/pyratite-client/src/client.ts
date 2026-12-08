@@ -26,7 +26,7 @@ import type {
 
 export interface PyratiteClientOptions {
   /**
-   * Origin the Surge server is reachable at, e.g. `https://auth.example.com`.
+   * Origin the Pyratite server is reachable at, e.g. `https://auth.example.com`.
    * A trailing slash is tolerated.
    */
   baseUrl: string;
@@ -40,7 +40,7 @@ export interface PyratiteClientOptions {
 }
 
 /**
- * Browser client for the Surge authentication API (v1).
+ * Browser client for the Pyratite authentication API (v1).
  *
  * Every request is sent with `credentials: "include"` so the browser attaches
  * and stores the `pyratite_session` cookie. For cross-origin use, the frontend's
@@ -61,7 +61,7 @@ export class PyratiteClient {
 
   /**
    * URL for redirect-mode login (`GET /v1/login`). Navigate the browser to
-   * it (e.g. `window.location.assign(client.loginUrl(returnTo))`) and Surge
+   * it (e.g. `window.location.assign(client.loginUrl(returnTo))`) and Pyratite
    * will redirect to the auth UI with a fresh flow.
    *
    * @param returnTo Absolute URL to redirect to after successful login. Its
@@ -81,7 +81,7 @@ export class PyratiteClient {
   /**
    * Starts a login flow in inline mode (`GET /v1/login` with
    * `Accept: application/json`). Requires `allow_inline` on the server —
-   * without it Surge responds with a redirect instead of JSON, which this
+   * without it Pyratite responds with a redirect instead of JSON, which this
    * method surfaces as a `PyratiteError` with code `unexpected_response`.
    *
    * @param returnTo Absolute URL to redirect to after successful login.

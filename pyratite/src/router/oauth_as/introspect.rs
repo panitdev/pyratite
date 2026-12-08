@@ -1,7 +1,7 @@
 //! `POST /oauth2/introspect` (RFC 7662).
 //!
 //! Authenticated by **service token**, not by client credentials. The caller
-//! here is a resource server asking about a token presented to it, and Surge
+//! here is a resource server asking about a token presented to it, and Pyratite
 //! already has a mechanism for authenticating those — the `introspect` grant
 //! on `pyratite.service`. Reusing it means a resource server needs no second
 //! credential, and it lets the answer be scoped: a service may only ask about
@@ -51,7 +51,7 @@ async fn run(
     let raw = jwt::bearer_token(headers).ok_or_else(|| {
         OauthError::bearer(
             OauthErrorCode::InvalidClient,
-            "introspection requires a Surge service token with the `introspect` grant",
+            "introspection requires a Pyratite service token with the `introspect` grant",
         )
     })?;
     let service_token = ServiceToken::from_raw(raw).ok_or_else(|| {

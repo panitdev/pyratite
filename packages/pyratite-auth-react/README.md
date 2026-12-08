@@ -1,34 +1,34 @@
-# @panit/surge-auth-react
+# @panit/pyratite-auth-react
 
-Shared sign-in for the Auth UI and embedded apps, built on `@panit/surge-client`
-0.3.1 or later. A framework-independent controller owns flow transitions; React parts render
+Shared sign-in for the Auth UI and embedded apps, built on `@panit/pyratite-client`
+0.4.0 or later. A framework-independent controller owns flow transitions; React parts render
 native elements without styles, routing, animation, icons, or translation dependencies.
 
-Install from JSR with `bunx jsr add @panit/surge-auth-react`. For npm-compatible
+Install from JSR with `bunx jsr add @panit/pyratite-auth-react`. For npm-compatible
 installs, configure `@jsr:registry=https://npm.jsr.io` in `.npmrc` and use
-`"@panit/surge-auth-react": "npm:@jsr/panit__surge-auth-react@^0.2.0"`.
+`"@panit/pyratite-auth-react": "npm:@jsr/panit__pyratite-auth-react@^0.3.0"`.
 React is a peer dependency (18.3 or 19). The controller is also exported separately
-from `@panit/surge-auth-react/controller`.
+from `@panit/pyratite-auth-react/controller`.
 
 ## Inline sign-in
 
 Create one controller per mounted sign-in experience. An Auth UI can pass its
 `?flow=` value as `flowId`; otherwise the controller creates an inline flow.
-The app's origin needs Surge's credential-entry CORS permission and inline flow
+The app's origin needs Pyratite's credential-entry CORS permission and inline flow
 init needs `allow_inline`. CORS permission for session reads alone is insufficient.
 
 ```tsx
 import { useEffect, useState } from "react";
-import { PyratiteClient } from "@panit/surge-client";
+import { PyratiteClient } from "@panit/pyratite-client";
 import {
   AuthController, AuthRoot, AuthStage, AuthForm, AuthError,
   IdentifierInput, IdentifierDisplay, PasswordInput, TotpInput,
   PassphraseInput, UsernameInput, MethodButton, RestartButton, useAuth,
-} from "@panit/surge-auth-react";
+} from "@panit/pyratite-auth-react";
 
-function Login({ surgeUrl, onComplete }) {
+function Login({ pyratiteUrl, onComplete }) {
   const [controller] = useState(() => new AuthController({
-    client: new PyratiteClient({ baseUrl: surgeUrl }),
+    client: new PyratiteClient({ baseUrl: pyratiteUrl }),
     mode: "inline",
     // Optional: flowId: new URLSearchParams(location.search).get("flow") ?? undefined,
     // A single-directory deployment can provide its known policy here.
@@ -113,14 +113,14 @@ For a dedicated registration page, replace the identifier-stage form above with:
 </AuthForm>
 ```
 
-The domain comes from Surge (`GET /v1/registration`): the signup directory's
+The domain comes from Pyratite (`GET /v1/registration`): the signup directory's
 verified primary domain. `RegistrationDomain` loads it on mount; hosts without the
 React parts call `controller.loadRegistration()` and read `registration` from the
 state. Pass the `registrationDomain` option only to override it.
 Submitting calls `identify("<username>@<domain>")`, or `identify("<username>")`
 when the signup directory has no domain, then enters the register stage only when
-the host policy allows it. When Surge reports signup closed, it fails with
-`signup_not_allowed` without identifying. If Surge cannot be read, the error is
+the host policy allows it. When Pyratite reports signup closed, it fails with
+`signup_not_allowed` without identifying. If Pyratite cannot be read, the error is
 shown, sign-in keeps working, and the next attempt reads it again. Slugs require 3–32 letters, digits or hyphens;
 login identifiers permit shorter managed-directory names according to server policy.
 The later registration request sends only password and CSRF token. A
@@ -135,19 +135,19 @@ neither directory permissions nor an external SSO destination. Until that API is
 extended, the host supplies `capabilities(result)` from deployment policy. Both
 optional paths default to hidden. Do not infer permissions from account existence,
 or enable registration for a managed directory. These flags control UI only;
-Surge must authorize every submission. An unknown identifier must follow the same
+Pyratite must authorize every submission. An unknown identifier must follow the same
 policy and UI path as a known one in the same directory.
 
 `next: "sso_redirect"` is reserved for future directory-specific external OIDC/SAML.
 It currently yields a host-translatable `unexpected_response` error and does not
 navigate. There is no invented endpoint or destination. This is separate from
-Surge's existing redirect mode below.
+Pyratite's existing redirect mode below.
 
-## Surge redirect mode
+## Pyratite redirect mode
 
 ```ts
 const controller = new AuthController({
-  client: new PyratiteClient({ baseUrl: "https://surge.example.com" }),
+  client: new PyratiteClient({ baseUrl: "https://pyratite.example.com" }),
   mode: "redirect",
   returnTo: "https://app.example.com/after-login",
   loginOptions: { intent: "add_account" }, // optional
@@ -155,7 +155,7 @@ const controller = new AuthController({
 await controller.start();
 ```
 
-This navigates through `client.loginUrl(returnTo)` to Surge, which redirects to the
+This navigates through `client.loginUrl(returnTo)` to Pyratite, which redirects to the
 Auth UI. It performs no inline credential requests. Navigation can be injected with
 `navigate(url)` for a router or tests; the default is `window.location.assign`.
 
@@ -194,5 +194,5 @@ npx jsr publish --dry-run
 ```
 
 The release workflow runs these checks and publishes to JSR from a release tag
-`@panit/surge-auth-react@0.1.0` on `main`. Configure the JSR package's GitHub Actions
-publishing connection to `panitdev/surge` before the first release.
+`@panit/pyratite-auth-react@0.3.0` on `main`. Configure the JSR package's GitHub Actions
+publishing connection to `panitdev/pyratite` before the first release.

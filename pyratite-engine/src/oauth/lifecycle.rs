@@ -88,7 +88,7 @@ use crate::types::*;
 use crate::Engine;
 
 /// Clock skew resource servers are assumed to accept on `exp`
-/// (`jsonwebtoken`'s default leeway, which Surge's own verifiers use).
+/// (`jsonwebtoken`'s default leeway, which Pyratite's own verifiers use).
 pub const ACCESS_TOKEN_CLOCK_SKEW: Duration = Duration::from_secs(60);
 
 /// How long a deleted registration's URI stays reserved: the longest an

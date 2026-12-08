@@ -1,9 +1,9 @@
-export const appName = "Surge"
+export const appName = "Pyratite"
 
-export const siteUrl = "https://docs.surge.panit.dev"
+export const siteUrl = "https://docs.pyratite.panit.dev"
 
 export const gitConfig = {
   user: "panitdev",
-  repo: "surge",
+  repo: "pyratite",
   branch: "main",
 }

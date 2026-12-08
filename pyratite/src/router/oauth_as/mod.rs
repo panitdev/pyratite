@@ -1,4 +1,4 @@
-//! Surge as a native OAuth 2.1 / OIDC authorization server
+//! Pyratite as a native OAuth 2.1 / OIDC authorization server
 //! (internal/oauth-as.md).
 //!
 //! # Why these paths are not versioned
@@ -9,7 +9,7 @@
 //! paths at the origin root — they cannot live under `/v1` — and every other
 //! endpoint here is discovered *from* that metadata document, so a `/vN`
 //! prefix would buy nothing: no client hardcodes `/oauth2/token`, it reads
-//! `token_endpoint`. The OAuth spec version, not Surge's, is the
+//! `token_endpoint`. The OAuth spec version, not Pyratite's, is the
 //! compatibility contract for this surface.
 //!
 //! The substrate invariant is untouched. An access token is a new kind of
@@ -132,10 +132,10 @@ impl AsState {
 /// The root-mounted half: everything on the OAuth wire.
 ///
 /// CORS here is deliberately *not* the credentialed narrow zone the rest of
-/// Surge uses. These endpoints authenticate with a code, a client secret or a
+/// Pyratite uses. These endpoints authenticate with a code, a client secret or a
 /// bearer token, never with a cookie, so allowing any origin without
 /// credentials is both required (browser-based OAuth clients live on origins
-/// Surge has never heard of) and safe (no ambient authority to ride on).
+/// Pyratite has never heard of) and safe (no ambient authority to ride on).
 pub(crate) fn root_router(state: Arc<AsState>) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(Any)
@@ -181,8 +181,8 @@ pub(crate) fn root_router(state: Arc<AsState>) -> Router {
     oauth2.layer(cors).with_state(state)
 }
 
-/// The `/v1` half: Surge's own browser API for the consent screen and account
-/// settings, consumed by Surge's own auth UI.
+/// The `/v1` half: Pyratite's own browser API for the consent screen and account
+/// settings, consumed by Pyratite's own auth UI.
 ///
 /// These are under `/v1` and not `/oauth2/*` on purpose. They are not part of
 /// the OAuth wire protocol — no third-party client ever calls them — so they
@@ -246,7 +246,7 @@ pub(crate) fn spawn_oauth_maintenance(
                 .run_oauth_maintenance(config.key_rotation, config.access_ttl, config.dcr_ttl)
                 .await
             {
-                tracing::warn!(error = %e, "surge oauth maintenance sweep failed");
+                tracing::warn!(error = %e, "pyratite oauth maintenance sweep failed");
             }
         }
     })

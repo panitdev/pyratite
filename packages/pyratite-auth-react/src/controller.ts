@@ -22,7 +22,7 @@ export interface AuthState {
   error: unknown;
   result: FlowResult | null;
   /**
-   * Self-service registration as Surge reports it, or as the host overrides it;
+   * Self-service registration as Pyratite reports it, or as the host overrides it;
    * null until loadRegistration() runs. A null domain registers a bare name.
    */
   registration: Readonly<RegistrationInfo> | null;
@@ -30,14 +30,14 @@ export interface AuthState {
 export interface AuthOptions {
   client: AuthClient;
   mode?: "inline" | "redirect";
-  /** Required in redirect mode. Must be registered with Surge. */
+  /** Required in redirect mode. Must be registered with Pyratite. */
   returnTo?: string;
   loginOptions?: LoginOptions;
   /** Existing Auth UI flow from the `flow` query parameter. */
   flowId?: string;
   /**
    * Optional override for the registration domain. Without it the controller
-   * reads Surge's GET /v1/registration. Never derived from user input.
+   * reads Pyratite's GET /v1/registration. Never derived from user input.
    */
   registrationDomain?: string;
   /**
@@ -91,7 +91,7 @@ export class AuthController {
     else window.location.assign(url);
   }
 
-  /** Loads an Auth UI flow, creates an inline flow, or starts Surge redirect mode. */
+  /** Loads an Auth UI flow, creates an inline flow, or starts Pyratite redirect mode. */
   start = async (): Promise<void> => {
     if (this.state.busy || this.state.stage !== "idle") return;
     await this.load(this.initialFlow);
@@ -159,7 +159,7 @@ export class AuthController {
    * controller. A registration page calls this on mount to show the domain
    * suffix; identifyRegistration calls it when needed. The registrationDomain
    * option, when given, replaces the domain and skips the request. Returns null
-   * and sets error when Surge cannot be read; sign-in is unaffected.
+   * and sets error when Pyratite cannot be read; sign-in is unaffected.
    */
   loadRegistration = (): Promise<Readonly<RegistrationInfo> | null> => {
     this.registrationLoad ??= this.readRegistration();
@@ -172,7 +172,7 @@ export class AuthController {
         ? { enabled: true, domain: this.options.registrationDomain }
         : await this.options.client.getRegistration();
       if (info.domain !== null && !domainPattern.test(info.domain)) {
-        throw new PyratiteError("unexpected_response", 0, "Surge returned an invalid registration domain");
+        throw new PyratiteError("unexpected_response", 0, "Pyratite returned an invalid registration domain");
       }
       const registration = Object.freeze({ enabled: info.enabled, domain: info.domain });
       this.update({ registration });

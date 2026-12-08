@@ -1,5 +1,5 @@
 //! The audience registry. This table is the whole reason the AS lives inside
-//! Surge: a `resource` parameter is valid iff it resolves to a row here, and
+//! Pyratite: a `resource` parameter is valid iff it resolves to a row here, and
 //! the row points at the `service` that owns the resource server — a join no
 //! external authorization server can perform.
 

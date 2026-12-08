@@ -7,7 +7,7 @@ const completion = { return_to: null, session: { id: "session" }, policy: {} };
 function setup(options: Partial<AuthOptions> = {}) {
   const requests: { url: string; body: Record<string, string> | null }[] = [];
   const replies: (() => Promise<Response> | Response)[] = [];
-  const client = new PyratiteClient({ baseUrl: "https://surge.example", fetch: (async (input, init) => {
+  const client = new PyratiteClient({ baseUrl: "https://pyratite.example", fetch: (async (input, init) => {
     requests.push({ url: String(input), body: init?.body ? JSON.parse(String(init.body)) : null });
     const next = replies.shift();
     if (!next) throw new Error("Unexpected request " + input);
@@ -82,11 +82,11 @@ describe("sign-in transitions", () => {
     expect(f.controller.getSnapshot().stage).toBe("register");
   });
 
-  test("registration reads the domain from Surge once and binds <name>@<domain>", async () => {
+  test("registration reads the domain from Pyratite once and binds <name>@<domain>", async () => {
     const f = setup(enabled); await f.start();
     f.reply({ enabled: true, domain: "panit.so" });
     expect(await f.controller.loadRegistration()).toEqual({ enabled: true, domain: "panit.so" });
-    expect(f.requests.at(-1)?.url).toBe("https://surge.example/v1/registration");
+    expect(f.requests.at(-1)?.url).toBe("https://pyratite.example/v1/registration");
     expect(f.controller.getSnapshot().registration).toEqual({ enabled: true, domain: "panit.so" });
     f.reply({ next: "password", identifier_display: "alice@panit.so" });
     await f.controller.identifyRegistration("Alice");
@@ -95,13 +95,13 @@ describe("sign-in transitions", () => {
     expect(f.controller.getSnapshot().stage).toBe("register");
   });
 
-  test("registration loads Surge's domain on demand", async () => {
+  test("registration loads Pyratite's domain on demand", async () => {
     const f = setup(enabled); await f.start();
     f.reply({ enabled: true, domain: "panit.so" });
     f.reply({ next: "password", identifier_display: "alice@panit.so" });
     await f.controller.identifyRegistration("alice");
     expect(f.requests.map((r) => r.url).slice(1)).toEqual([
-      "https://surge.example/v1/registration", "https://surge.example/v1/flows/flow/identify"]);
+      "https://pyratite.example/v1/registration", "https://pyratite.example/v1/flows/flow/identify"]);
     expect(f.controller.getSnapshot().stage).toBe("register");
   });
 
@@ -136,7 +136,7 @@ describe("sign-in transitions", () => {
     expect(f.controller.getSnapshot().stage).toBe("password");
   });
 
-  test("an invalid domain from Surge is refused", async () => {
+  test("an invalid domain from Pyratite is refused", async () => {
     const f = setup(enabled); await f.start();
     f.reply({ enabled: true, domain: "evil.com/path" });
     await f.controller.identifyRegistration("alice");
@@ -144,7 +144,7 @@ describe("sign-in transitions", () => {
     expect(f.controller.getSnapshot().error).toMatchObject({ code: "unexpected_response" });
   });
 
-  test("the registrationDomain override skips the Surge request", async () => {
+  test("the registrationDomain override skips the Pyratite request", async () => {
     const f = setup({ ...enabled, registrationDomain: "example.com" }); await f.start();
     expect(await f.controller.loadRegistration()).toEqual({ enabled: true, domain: "example.com" });
     expect(f.requests).toHaveLength(1);
@@ -205,12 +205,12 @@ describe("sign-in transitions", () => {
     expect(urls).toEqual([]);
   });
 
-  test("Surge redirect mode uses loginUrl and preserves add_account", async () => {
+  test("Pyratite redirect mode uses loginUrl and preserves add_account", async () => {
     const urls: string[] = [];
     const f = setup({ mode: "redirect", returnTo: "https://app.example/done", loginOptions: { intent: "add_account" }, navigate: url => { urls.push(url); } });
     await f.controller.start();
     expect(f.controller.getSnapshot().stage).toBe("redirecting");
-    expect(urls).toEqual(["https://surge.example/v1/login?return_to=https%3A%2F%2Fapp.example%2Fdone&intent=add_account"]);
+    expect(urls).toEqual(["https://pyratite.example/v1/login?return_to=https%3A%2F%2Fapp.example%2Fdone&intent=add_account"]);
     expect(f.requests).toEqual([]);
   });
 

@@ -27,11 +27,11 @@ export function AuthStage({ stage, children }: { stage: Stage; children: ReactNo
   return useAuth().stage === stage ? children : null;
 }
 
-/** Display text comes from Surge, not from the identifier the user typed. */
+/** Display text comes from Pyratite, not from the identifier the user typed. */
 export function IdentifierDisplay(): ReactNode { return useAuth().identifierDisplay; }
 
 /**
- * The registration domain from Surge (or the host's registrationDomain override),
+ * The registration domain from Pyratite (or the host's registrationDomain override),
  * for the suffix beside UsernameInput. Loads it on mount; renders nothing while
  * loading, when signup is closed, or when the signup directory has no domain.
  */

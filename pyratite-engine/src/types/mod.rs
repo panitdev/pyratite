@@ -80,7 +80,7 @@ impl std::str::FromStr for IdentityState {
     }
 }
 
-/// Directory and address metadata resolved by Surge, never by consuming services.
+/// Directory and address metadata resolved by Pyratite, never by consuming services.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IdentityClaims {
     pub directory_id: uuid::Uuid,
@@ -189,9 +189,9 @@ pub struct RegisterRequest {
     pub display_name: String,
 }
 
-/// A binding between an external namespace's subject and a Surge identity.
+/// A binding between an external namespace's subject and a Pyratite identity.
 ///
-/// `provider` and `subject` are opaque: Surge stores and matches them but
+/// `provider` and `subject` are opaque: Pyratite stores and matches them but
 /// never parses either, which is what lets one table carry email, OAuth, SAML
 /// or anything else. `("email", "alice@example.com")` and
 /// `("google", "117...")` are both just links.

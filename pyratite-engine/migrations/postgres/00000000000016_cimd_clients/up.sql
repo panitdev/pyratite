@@ -1,7 +1,7 @@
 -- Clients identified by a client-ID metadata document (CIMD).
 --
 -- The client ID is the HTTPS URL of a document the client itself publishes.
--- Surge fetches and validates that document when an authorization request
+-- Pyratite fetches and validates that document when an authorization request
 -- needs it, and writes one row here only when a consent flow is created, so
 -- the grant tables (consent, flows, codes, refresh tokens) can reference the
 -- client like any other. The row carries the last validated document; every

@@ -1,6 +1,6 @@
 -- An identity_link is an assertion that some external namespace's subject
--- belongs to a Surge identity: ('email', 'alice@example.com'),
--- ('google', '117...'). The pair is opaque to Surge — it never parses either
+-- belongs to a Pyratite identity: ('email', 'alice@example.com'),
+-- ('google', '117...'). The pair is opaque to Pyratite — it never parses either
 -- column — which is what makes the table provider-agnostic.
 --
 -- verified_at is load-bearing, not decorative: only a verified link may

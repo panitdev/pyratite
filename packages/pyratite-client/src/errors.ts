@@ -1,5 +1,5 @@
 /**
- * Machine-readable error codes returned by the Surge API (docs/api/errors).
+ * Machine-readable error codes returned by the Pyratite API (docs/api/errors).
  * Stable across releases — branch on these, not on `message`.
  */
 export type PyratiteErrorCode =
@@ -20,7 +20,7 @@ export type PyratiteErrorCode =
   // Client-side codes (never sent by the server):
   | "unexpected_response";
 
-/** An error response from the Surge API, or a malformed/unexpected response. */
+/** An error response from the Pyratite API, or a malformed/unexpected response. */
 export class PyratiteError extends Error {
   /** Machine-readable code — use this for branching logic. */
   readonly code: PyratiteErrorCode;
@@ -64,7 +64,7 @@ export async function errorFromResponse(response: Response): Promise<PyratiteErr
     return new PyratiteError(
       "unexpected_response",
       response.status,
-      `Surge returned ${response.status} with a non-JSON body`,
+      `Pyratite returned ${response.status} with a non-JSON body`,
     );
   }
 
@@ -85,6 +85,6 @@ export async function errorFromResponse(response: Response): Promise<PyratiteErr
   return new PyratiteError(
     "unexpected_response",
     response.status,
-    `Surge returned ${response.status} with an unrecognized error body`,
+    `Pyratite returned ${response.status} with an unrecognized error body`,
   );
 }

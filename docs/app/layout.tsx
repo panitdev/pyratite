@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: { default: appName, template: `%s | ${appName}` },
   description:
-    "Surge is an authentication engine you embed in your Rust app or run as a standalone SSO server.",
+    "Pyratite is an authentication engine you embed in your Rust app or run as a standalone SSO server.",
 }
 
 // Each route tree adds its own Provider, which carries its language.

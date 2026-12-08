@@ -4,7 +4,7 @@ import { PyratiteClient } from "@panit/pyratite-client";
 import { AuthController, AuthRoot, AuthStage, AuthForm, IdentifierInput, UsernameInput, PasswordInput, MethodButton, IdentifierDisplay, RegistrationDomain } from "../src/index.js";
 
 test("unstyled parts render localized labels and native autocomplete without starting during SSR", () => {
-  const controller = new AuthController({ client: new PyratiteClient({ baseUrl: "https://surge.example" }) });
+  const controller = new AuthController({ client: new PyratiteClient({ baseUrl: "https://pyratite.example" }) });
   const html = renderToStaticMarkup(<AuthRoot controller={controller}>
     <AuthForm><label>Username or email<IdentifierInput /></label><button>Continue</button></AuthForm>
     <AuthStage stage="password"><PasswordInput /></AuthStage>
@@ -25,7 +25,7 @@ test("registration input enforces slug minimum and can show a host-supplied suff
 
 test("bound display is escaped; optional method buttons follow capabilities", async () => {
   const responses = [{ flow_id: "flow", csrf_token: "csrf" }, { next: "password", identifier_display: "<alice>@example.com" }];
-  const controller = new AuthController({ client: new PyratiteClient({ baseUrl: "https://surge.example", fetch: (async () => Response.json(responses.shift())) as unknown as typeof fetch }),
+  const controller = new AuthController({ client: new PyratiteClient({ baseUrl: "https://pyratite.example", fetch: (async () => Response.json(responses.shift())) as unknown as typeof fetch }),
     capabilities: () => ({ registration: false, passphrase: true }) });
   await controller.start(); await controller.identify("alice");
   const html = renderToStaticMarkup(<AuthRoot controller={controller}>
@@ -38,10 +38,10 @@ test("bound display is escaped; optional method buttons follow capabilities", as
   expect(html).toContain("Recover");
 });
 
-test("registration suffix renders Surge's domain and nothing without one", async () => {
+test("registration suffix renders Pyratite's domain and nothing without one", async () => {
   for (const [info, expected] of [[{ enabled: true, domain: "panit.so" }, "@panit.so"], [{ enabled: true, domain: null }, ""],
     [{ enabled: false, domain: "panit.so" }, ""]] as const) {
-    const controller = new AuthController({ client: new PyratiteClient({ baseUrl: "https://surge.example",
+    const controller = new AuthController({ client: new PyratiteClient({ baseUrl: "https://pyratite.example",
       fetch: (async () => Response.json(info)) as unknown as typeof fetch }) });
     await controller.loadRegistration();
     const html = renderToStaticMarkup(<AuthRoot controller={controller}>

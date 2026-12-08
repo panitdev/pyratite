@@ -1,4 +1,4 @@
-//! Recoverable-secret encryption at rest, for the material Surge cannot
+//! Recoverable-secret encryption at rest, for the material Pyratite cannot
 //! one-way hash: TOTP seeds (a code must be verifiable against the seed) and
 //! OAuth signing keys (a token must be signable). We encrypt with
 //! XChaCha20-Poly1305 under a 32-byte key derived (HKDF-SHA256) from the

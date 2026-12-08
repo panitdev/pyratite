@@ -2,7 +2,7 @@
 //! (non-inline) logins but optional in inline mode (`allow_inline` +
 //! `Accept: application/json`) — an embedded caller on that path manages
 //! its own post-login navigation. See rfc discussion in
-//! `surge/src/router/browser.rs`'s `start_login`.
+//! `pyratite/src/router/browser.rs`'s `start_login`.
 //!
 //! These are real end-to-end tests against a live Postgres and are
 //! `#[ignore]`d by default so a plain `cargo test` never touches a

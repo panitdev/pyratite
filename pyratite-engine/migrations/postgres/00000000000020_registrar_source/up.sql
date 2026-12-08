@@ -1,5 +1,5 @@
 -- A client created by a service holding `oauth_client_register` is a
--- 'registrar' client. Surge names the role, not any service that holds it,
+-- 'registrar' client. Pyratite names the role, not any service that holds it,
 -- so the source value and its constraints are renamed from their original
 -- spelling (migration 13).
 ALTER TABLE pyratite.oauth_client
