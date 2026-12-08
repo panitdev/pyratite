@@ -1,0 +1,67 @@
+name: Publish crates
+
+# Publishes pyratite-engine, pyratite and pyratite-server to crates.io.
+# Cargo publishes them in dependency order and waits for each to reach the
+# index before the next.
+#
+# Authentication is crates.io trusted publishing: the job trades its GitHub
+# OIDC token for a short-lived crates.io token. No registry secret is stored.
+
+on:
+  push:
+    tags:
+      - "pyratite@v*"
+  # Run against a tag (choose it as the ref) to retry a release. A run from a
+  # branch fails before publishing.
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      # pyratite-server links libpq in the default (PostgreSQL) build, and the
+      # dry run builds it.
+      - name: Install libpq
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libpq-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Validate tag version
+        run: |
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            echo "Publishing needs a pyratite@v<version> tag; $GITHUB_REF_NAME is a $GITHUB_REF_TYPE"
+            exit 1
+          fi
+          TAG="${GITHUB_REF_NAME#pyratite@v}"
+          VERSION=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "pyratite") | .version')
+          if [ "$VERSION" != "$TAG" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match workspace version $VERSION"
+            exit 1
+          fi
+
+      - name: Dry run
+        run: cargo publish --workspace --dry-run --locked
+
+      - name: Authenticate with crates.io
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish
+        run: cargo publish --workspace --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
