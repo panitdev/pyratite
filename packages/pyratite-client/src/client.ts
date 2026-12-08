@@ -1,4 +1,4 @@
-import { errorFromResponse, SurgeError } from "./errors.js";
+import { errorFromResponse, PyratiteError } from "./errors.js";
 import type {
   BrowserAccountList,
   ConsentDecision,
@@ -24,7 +24,7 @@ import type {
   TotpSubmit,
 } from "./types.js";
 
-export interface SurgeClientOptions {
+export interface PyratiteClientOptions {
   /**
    * Origin the Surge server is reachable at, e.g. `https://auth.example.com`.
    * A trailing slash is tolerated.
@@ -48,12 +48,12 @@ export interface SurgeClientOptions {
  * (session endpoints) and inline flow init requires `allow_inline` on the
  * server.
  */
-export class SurgeClient {
+export class PyratiteClient {
   readonly baseUrl: string;
   private readonly accountId?: string;
   private readonly fetch: typeof fetch;
 
-  constructor(options: SurgeClientOptions) {
+  constructor(options: PyratiteClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.accountId = options.accountId;
     this.fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
@@ -82,7 +82,7 @@ export class SurgeClient {
    * Starts a login flow in inline mode (`GET /v1/login` with
    * `Accept: application/json`). Requires `allow_inline` on the server —
    * without it Surge responds with a redirect instead of JSON, which this
-   * method surfaces as a `SurgeError` with code `unexpected_response`.
+   * method surfaces as a `PyratiteError` with code `unexpected_response`.
    *
    * @param returnTo Absolute URL to redirect to after successful login.
    *   Optional in inline mode — omit it if the caller manages its own
@@ -97,7 +97,7 @@ export class SurgeClient {
     });
     if (!response.ok) throw await errorFromResponse(response);
     if (!isJson(response)) {
-      throw new SurgeError(
+      throw new PyratiteError(
         "unexpected_response",
         response.status,
         "expected inline JSON but got a non-JSON response — is `allow_inline` enabled on the server?",
@@ -322,7 +322,7 @@ export class SurgeClient {
   /**
    * Returns the current session (`GET /v1/whoami`), or `null` when not
    * authenticated (any 401 — no cookie, expired, or revoked session).
-   * Other errors are thrown as `SurgeError`.
+   * Other errors are thrown as `PyratiteError`.
    */
   async whoami(): Promise<Session | null> {
     return (await this.whoamiWithAccount())?.session ?? null;

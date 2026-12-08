@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { SurgeClient, SurgeError } from "../src/index.js";
+import { PyratiteClient, PyratiteError } from "../src/index.js";
 import type { ConsentFlow, FlowResult, IdentifyResult, PolicyBlock, Session } from "../src/index.js";
 
 const session: Session = {
@@ -39,7 +39,7 @@ function json(body: unknown, status = 200): Response {
 /** Returns a client whose fetch records every request and replays `responses` in order. */
 function mockClient(...responses: Response[]) {
   const requests: { url: string; init: RequestInit | undefined }[] = [];
-  const client = new SurgeClient({
+  const client = new PyratiteClient({
     baseUrl: "https://auth.example.com/",
     fetch: (async (url: string | URL | Request, init?: RequestInit) => {
       requests.push({ url: String(url), init });
@@ -89,7 +89,7 @@ describe("OAuth consent", () => {
   test("posts the flow CSRF token and selected scopes and returns the redirect", async () => {
     const result = { redirect_to: "https://app.example.com/callback?code=example" };
     const requests: { url: string; init: RequestInit | undefined }[] = [];
-    const consentClient = new SurgeClient({
+    const consentClient = new PyratiteClient({
       baseUrl: "https://auth.example.com",
       accountId: "pinned-account",
       fetch: ((url, init) => {
@@ -130,7 +130,7 @@ describe("initLoginFlow", () => {
       new Response("<html></html>", { status: 200, headers: { "Content-Type": "text/html" } }),
     );
     const err = await client.initLoginFlow("https://app.example.com/").catch((e) => e);
-    expect(err).toBeInstanceOf(SurgeError);
+    expect(err).toBeInstanceOf(PyratiteError);
     expect(err.code).toBe("unexpected_response");
   });
 
@@ -139,7 +139,7 @@ describe("initLoginFlow", () => {
       json({ error: "validation_error", message: "invalid URL" }, 422),
     );
     const err = await client.initLoginFlow("not-a-url").catch((e) => e);
-    expect(err).toBeInstanceOf(SurgeError);
+    expect(err).toBeInstanceOf(PyratiteError);
     expect(err.code).toBe("validation_error");
     expect(err.status).toBe(422);
     expect(err.message).toBe("invalid URL");
@@ -246,7 +246,7 @@ describe("submitPassword", () => {
     });
   });
 
-  test("maps invalid_credentials to a non-retryable SurgeError", async () => {
+  test("maps invalid_credentials to a non-retryable PyratiteError", async () => {
     const { client } = mockClient(json({ error: "invalid_credentials" }, 401));
     const err = await client
       .submitPassword("aeg_f_x", { password: "b", csrf_token: "t" })
@@ -475,7 +475,7 @@ describe("logout", () => {
   test("tolerates the plain-text 401 body from a CSRF rejection", async () => {
     const { client } = mockClient(new Response("missing csrf header", { status: 401 }));
     const err = await client.logout().catch((e) => e);
-    expect(err).toBeInstanceOf(SurgeError);
+    expect(err).toBeInstanceOf(PyratiteError);
     expect(err.code).toBe("unexpected_response");
     expect(err.status).toBe(401);
   });
@@ -484,7 +484,7 @@ describe("logout", () => {
 describe("browser accounts", () => {
   test("concurrent clients pin reads, writes and logout independently", async () => {
     await Promise.all(["work", "personal", undefined].map(async (accountId) => {
-      const client = new SurgeClient({
+      const client = new PyratiteClient({
         baseUrl: "https://auth.example.com",
         accountId,
         fetch: (async (url, init) => {

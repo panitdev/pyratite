@@ -112,7 +112,7 @@ export interface FlowResult {
   /**
    * The URL to navigate to after authentication (the flow's `return_to`).
    * `null` if the flow was started without a `return_to` (only possible in
-   * inline mode — see {@link SurgeClient.initLoginFlow}).
+   * inline mode — see {@link PyratiteClient.initLoginFlow}).
    */
   return_to: string | null;
   session: Session;
@@ -123,7 +123,7 @@ export interface FlowResult {
 /**
  * Returned by `POST /v1/flows/{id}/password` when the user has a confirmed
  * TOTP: no session is issued yet: complete the flow with
- * {@link SurgeClient.submitTotp}.
+ * {@link PyratiteClient.submitTotp}.
  */
 export interface TotpRequired {
   status: "totp_required";

@@ -2,7 +2,7 @@ import { errorFromResponse } from "./errors.js";
 import type { Identity, Session } from "./types.js";
 
 /** Server-only credentials. Never pass a service token to browser code. */
-export interface SurgeServiceClientOptions {
+export interface PyratiteServiceClientOptions {
   baseUrl: string;
   serviceToken: string;
   fetch?: typeof fetch;
@@ -42,12 +42,12 @@ export interface DirectoryDomain {
 }
 
 /** Server-side client for directory-aware service API calls. */
-export class SurgeServiceClient {
+export class PyratiteServiceClient {
   readonly baseUrl: string;
   private readonly serviceToken: string;
   private readonly fetch: typeof fetch;
 
-  constructor(options: SurgeServiceClientOptions) {
+  constructor(options: PyratiteServiceClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.serviceToken = options.serviceToken;
     this.fetch = options.fetch ?? globalThis.fetch.bind(globalThis);

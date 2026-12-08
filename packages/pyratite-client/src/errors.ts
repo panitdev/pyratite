@@ -2,7 +2,7 @@
  * Machine-readable error codes returned by the Surge API (docs/api/errors).
  * Stable across releases — branch on these, not on `message`.
  */
-export type SurgeErrorCode =
+export type PyratiteErrorCode =
   | "invalid_service_token"
   | "missing_service_token"
   | "invalid_credentials"
@@ -21,22 +21,22 @@ export type SurgeErrorCode =
   | "unexpected_response";
 
 /** An error response from the Surge API, or a malformed/unexpected response. */
-export class SurgeError extends Error {
+export class PyratiteError extends Error {
   /** Machine-readable code — use this for branching logic. */
-  readonly code: SurgeErrorCode;
+  readonly code: PyratiteErrorCode;
   /** HTTP status of the response, or 0 when no response was decodable. */
   readonly status: number;
   /** Present only on `rate_limited` — seconds until the next request is allowed. */
   readonly retryAfter?: number;
 
   constructor(
-    code: SurgeErrorCode,
+    code: PyratiteErrorCode,
     status: number,
     message?: string,
     retryAfter?: number,
   ) {
     super(message ?? code);
-    this.name = "SurgeError";
+    this.name = "PyratiteError";
     this.code = code;
     this.status = status;
     this.retryAfter = retryAfter;
@@ -53,15 +53,15 @@ export class SurgeError extends Error {
 }
 
 /**
- * Builds a SurgeError from a non-2xx response, tolerating non-JSON bodies
+ * Builds a PyratiteError from a non-2xx response, tolerating non-JSON bodies
  * (e.g. the plain-text 401 from a missing `X-Surge-CSRF` header).
  */
-export async function errorFromResponse(response: Response): Promise<SurgeError> {
+export async function errorFromResponse(response: Response): Promise<PyratiteError> {
   let body: unknown;
   try {
     body = await response.json();
   } catch {
-    return new SurgeError(
+    return new PyratiteError(
       "unexpected_response",
       response.status,
       `Surge returned ${response.status} with a non-JSON body`,
@@ -74,15 +74,15 @@ export async function errorFromResponse(response: Response): Promise<SurgeError>
       message?: string;
       retry_after?: number;
     };
-    return new SurgeError(
-      error as SurgeErrorCode,
+    return new PyratiteError(
+      error as PyratiteErrorCode,
       response.status,
       message,
       retry_after,
     );
   }
 
-  return new SurgeError(
+  return new PyratiteError(
     "unexpected_response",
     response.status,
     `Surge returned ${response.status} with an unrecognized error body`,

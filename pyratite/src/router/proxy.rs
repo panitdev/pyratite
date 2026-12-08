@@ -181,7 +181,7 @@ async fn proxy_handler(
         let Ok(value) = cookie.to_str() else {
             return StatusCode::BAD_REQUEST.into_response();
         };
-        if let Some(cookies) = surge_cookies(value) {
+        if let Some(cookies) = pyratite_cookies(value) {
             upstream_req = upstream_req.header(axum::http::header::COOKIE, cookies);
         }
     }
@@ -285,7 +285,7 @@ fn warn_missing_connect_info() {
 
 /// Narrows a `Cookie` header to Surge's own cookies. `None` when none are
 /// present, so the header is dropped entirely rather than sent empty.
-fn surge_cookies(cookie_header: &str) -> Option<String> {
+fn pyratite_cookies(cookie_header: &str) -> Option<String> {
     let kept: Vec<&str> = cookie_header
         .split(';')
         .map(str::trim)
@@ -345,14 +345,14 @@ mod tests {
     }
 
     #[test]
-    fn cookie_jar_narrowed_to_surge_cookies() {
+    fn cookie_jar_narrowed_to_pyratite_cookies() {
         let jar = "app_session=secret; surge_session=abc123; _ga=GA1.2.3";
-        assert_eq!(surge_cookies(jar).as_deref(), Some("surge_session=abc123"));
+        assert_eq!(pyratite_cookies(jar).as_deref(), Some("surge_session=abc123"));
     }
 
     #[test]
-    fn cookie_header_dropped_when_no_surge_cookies() {
-        assert!(surge_cookies("app_session=secret; _ga=GA1.2.3").is_none());
+    fn cookie_header_dropped_when_no_pyratite_cookies() {
+        assert!(pyratite_cookies("app_session=secret; _ga=GA1.2.3").is_none());
     }
 
     /// What upstream actually received, captured by a stand-in server.

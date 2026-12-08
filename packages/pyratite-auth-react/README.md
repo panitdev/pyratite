@@ -19,7 +19,7 @@ init needs `allow_inline`. CORS permission for session reads alone is insufficie
 
 ```tsx
 import { useEffect, useState } from "react";
-import { SurgeClient } from "@panit/surge-client";
+import { PyratiteClient } from "@panit/surge-client";
 import {
   AuthController, AuthRoot, AuthStage, AuthForm, AuthError,
   IdentifierInput, IdentifierDisplay, PasswordInput, TotpInput,
@@ -28,7 +28,7 @@ import {
 
 function Login({ surgeUrl, onComplete }) {
   const [controller] = useState(() => new AuthController({
-    client: new SurgeClient({ baseUrl: surgeUrl }),
+    client: new PyratiteClient({ baseUrl: surgeUrl }),
     mode: "inline",
     // Optional: flowId: new URLSearchParams(location.search).get("flow") ?? undefined,
     // A single-directory deployment can provide its known policy here.
@@ -147,7 +147,7 @@ Surge's existing redirect mode below.
 
 ```ts
 const controller = new AuthController({
-  client: new SurgeClient({ baseUrl: "https://surge.example.com" }),
+  client: new PyratiteClient({ baseUrl: "https://surge.example.com" }),
   mode: "redirect",
   returnTo: "https://app.example.com/after-login",
   loginOptions: { intent: "add_account" }, // optional

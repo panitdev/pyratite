@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { SurgeServiceClient } from "../src/index.js";
+import { PyratiteServiceClient } from "../src/index.js";
 import type { Identity, IssuedSession } from "../src/index.js";
 
 const identity: Identity = {
@@ -9,7 +9,7 @@ const identity: Identity = {
 
 function mockClient(body: unknown, status = 200) {
   const requests: { url: string; init?: RequestInit }[] = [];
-  const client = new SurgeServiceClient({
+  const client = new PyratiteServiceClient({
     baseUrl: "https://auth.example.com/",
     serviceToken: "test-service-token",
     fetch: (async (url, init) => {

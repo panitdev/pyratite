@@ -1,4 +1,4 @@
-import { SurgeClient } from "../../packages/pyratite-client/src/index";
+import { PyratiteClient } from "../../packages/pyratite-client/src/index";
 
 const { origin: baseUrl, clientId, resource, scope } = await (await fetch("/config")).json();
 // Surge fills the opt-in callback fragment with the completed membership.
@@ -7,7 +7,7 @@ if (returned && location.pathname === "/") {
   history.replaceState(null, "", `/u/${encodeURIComponent(returned)}/`);
 }
 const accountId = /^\/u\/([^/]+)\/?$/.exec(location.pathname)?.[1];
-const client = new SurgeClient({ baseUrl, accountId });
+const client = new PyratiteClient({ baseUrl, accountId });
 const path = (id: string) => `/u/${encodeURIComponent(id)}/`;
 const element = (id: string) => document.getElementById(id)!;
 const run = (action: () => Promise<void>) => action().catch((err: Error) => {

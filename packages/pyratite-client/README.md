@@ -5,7 +5,7 @@ Browser client for the [Surge](https://docs.surge.panit.dev) authentication API.
 Version 0.3 targets the directory-aware Watershed server API and is incompatible with
 0.2 servers. Existing deployments should keep `^0.2.0` until their server cutover.
 
-`SurgeClient` uses browser cookies. `SurgeServiceClient` is for server-side use
+`PyratiteClient` uses browser cookies. `PyratiteServiceClient` is for server-side use
 with a service token; never ship service tokens to a browser.
 
 ## Install
@@ -34,9 +34,9 @@ For npm-compatible consumers, use `npm:@jsr/panit__surge-client@^0.3.0`.
 ## Usage
 
 ```ts
-import { SurgeClient, SurgeError } from "@panit/surge-client";
+import { PyratiteClient, PyratiteError } from "@panit/surge-client";
 
-const surge = new SurgeClient({ baseUrl: "https://auth.example.com" });
+const surge = new PyratiteClient({ baseUrl: "https://auth.example.com" });
 ```
 
 All requests use `credentials: "include"` so the browser sends and stores the deployment’s session cookie. For cross-origin calls, your frontend's origin must be in the server's `SURGE_SESSION_CORS_ORIGINS`.
@@ -141,7 +141,7 @@ await surge.logout(); // Sign out of the default account.
 In multi-account mode, `logout()` signs out the client’s pinned account or the browser default. Other accounts stay signed in. An unavailable selection or default returns HTTP 401. Signing out the default leaves the browser without a default until one is selected.
 
 ```ts
-const work = new SurgeClient({ baseUrl: surge.baseUrl, accountId: workAccountId });
+const work = new PyratiteClient({ baseUrl: surge.baseUrl, accountId: workAccountId });
 await work.logout();     // Sign out of this account.
 await surge.logoutAll(); // Sign out of all accounts.
 ```
@@ -168,9 +168,9 @@ Use this client only in backend code. Each request authenticates with a bearer
 service token, omits browser cookies, and rejects redirects.
 
 ```ts
-import { SurgeServiceClient } from "@panit/surge-client";
+import { PyratiteServiceClient } from "@panit/surge-client";
 
-const service = new SurgeServiceClient({
+const service = new PyratiteServiceClient({
   baseUrl: "https://auth.example.com",
   serviceToken, // read from your server's secret configuration
 });
@@ -191,13 +191,13 @@ An unverified domain has `verified_at: null` and must not be treated as verified
 
 ## Error handling
 
-Every non-2xx response throws a `SurgeError` with the server's stable machine-readable `code` (plus `status`, and `retryAfter` on `rate_limited`):
+Every non-2xx response throws a `PyratiteError` with the server's stable machine-readable `code` (plus `status`, and `retryAfter` on `rate_limited`):
 
 ```ts
 try {
   await surge.submitPassword(flowId, body);
 } catch (e) {
-  if (e instanceof SurgeError) {
+  if (e instanceof PyratiteError) {
     switch (e.code) {
       case "invalid_credentials": // wrong username or password — show a generic message
       case "rate_limited":        // wait e.retryAfter seconds

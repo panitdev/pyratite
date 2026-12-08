@@ -1,8 +1,8 @@
-import { SurgeError } from "@panit/pyratite-client";
-import type { FlowInit, FlowResult, IdentifyResult, LoginOptions, RegistrationInfo, SurgeClient } from "@panit/pyratite-client";
+import { PyratiteError } from "@panit/pyratite-client";
+import type { FlowInit, FlowResult, IdentifyResult, LoginOptions, RegistrationInfo, PyratiteClient } from "@panit/pyratite-client";
 
 /** The browser API used by the controller; injectable for tests and custom transports. */
-export type AuthClient = Pick<SurgeClient,
+export type AuthClient = Pick<PyratiteClient,
   "loginUrl" | "initLoginFlow" | "getFlow" | "identify" | "submitPassword" |
   "submitTotp" | "submitPassphrase" | "recoverPassword" | "register" | "getRegistration">;
 export type Stage = "idle" | "identifier" | "password" | "totp" | "passphrase" |
@@ -119,7 +119,7 @@ export class AuthController {
         if (flow.state !== "created") { await this.load(); return; }
         this.update({ stage: "identifier", busy: false,
           flow: Object.freeze({ id: flow.id, csrfToken: flow.csrf_token }),
-          error: flow.error ? new SurgeError(flow.error as SurgeError["code"], 400) : null });
+          error: flow.error ? new PyratiteError(flow.error as PyratiteError["code"], 400) : null });
       } else {
         const flow = await (this.options.createFlow?.() ??
           this.options.client.initLoginFlow(this.options.returnTo, this.options.loginOptions));
@@ -146,7 +146,7 @@ export class AuthController {
       if (generation !== this.generation) return;
       if (isExpiredFlow(error)) { await this.restart(); return; }
       this.update({ busy: false, error,
-        ...(error instanceof SurgeError && error.code === "signup_not_allowed"
+        ...(error instanceof PyratiteError && error.code === "signup_not_allowed"
           ? { stage: "password" as const, capabilities: Object.freeze({ ...this.state.capabilities, registration: false }) }
           : {}) });
     }
@@ -172,7 +172,7 @@ export class AuthController {
         ? { enabled: true, domain: this.options.registrationDomain }
         : await this.options.client.getRegistration();
       if (info.domain !== null && !domainPattern.test(info.domain)) {
-        throw new SurgeError("unexpected_response", 0, "Surge returned an invalid registration domain");
+        throw new PyratiteError("unexpected_response", 0, "Surge returned an invalid registration domain");
       }
       const registration = Object.freeze({ enabled: info.enabled, domain: info.domain });
       this.update({ registration });
@@ -192,13 +192,13 @@ export class AuthController {
   identifyRegistration = async (username: string): Promise<void> => {
     if (this.state.busy || !this.state.flow || this.state.stage !== "identifier") return;
     if (!/^[a-z0-9-]{3,32}$/i.test(username)) {
-      this.update({ error: new SurgeError("validation_error", 400, "Choose a username of 3–32 letters, digits or hyphens.") });
+      this.update({ error: new PyratiteError("validation_error", 400, "Choose a username of 3–32 letters, digits or hyphens.") });
       return;
     }
     const registration = await this.loadRegistration();
     if (!registration) return;
     if (!registration.enabled) {
-      this.update({ error: new SurgeError("signup_not_allowed", 403) });
+      this.update({ error: new PyratiteError("signup_not_allowed", 403) });
       return;
     }
     const name = username.toLowerCase();
@@ -207,16 +207,16 @@ export class AuthController {
 
   private async bind(identifier: string, registration: boolean): Promise<void> {
     await this.run(["identifier"], async (flow) => {
-      if (!identifier.trim()) throw new SurgeError("validation_error", 400);
+      if (!identifier.trim()) throw new PyratiteError("validation_error", 400);
       const result = await this.options.client.identify(flow.id, { identifier: identifier.trim(), csrf_token: flow.csrfToken });
       if (result.next !== "password") {
         // Reserved for external OIDC/SAML; no redirect destination is defined yet.
-        throw new SurgeError("unexpected_response", 0, "Unsupported sign-in step: " + result.next);
+        throw new PyratiteError("unexpected_response", 0, "Unsupported sign-in step: " + result.next);
       }
       const capabilities = Object.freeze({ ...(this.options.capabilities?.(result) ?? denied) });
       return { identifierDisplay: result.identifier_display, capabilities,
         stage: registration && capabilities.registration ? "register" : "password",
-        error: registration && !capabilities.registration ? new SurgeError("signup_not_allowed", 403) : null };
+        error: registration && !capabilities.registration ? new PyratiteError("signup_not_allowed", 403) : null };
     });
   }
 
@@ -234,7 +234,7 @@ export class AuthController {
       ? { stage: "totp" } : { stage: "complete", result: result as FlowResult };
   });
   submitTotp = async (code: string): Promise<void> => this.run(["totp"], async (flow) => {
-    if (!/^\d{6}$/.test(code)) throw new SurgeError("validation_error", 400);
+    if (!/^\d{6}$/.test(code)) throw new PyratiteError("validation_error", 400);
     return { stage: "complete", result: await this.options.client.submitTotp(flow.id, { code, csrf_token: flow.csrfToken }) };
   });
   submitPassphrase = async (passphrase: string): Promise<void> => this.run(["passphrase"], async (flow) => ({
@@ -249,5 +249,5 @@ export class AuthController {
 }
 
 export function isExpiredFlow(error: unknown): boolean {
-  return error instanceof SurgeError && ["invalid_token", "session_expired", "not_found"].includes(error.code);
+  return error instanceof PyratiteError && ["invalid_token", "session_expired", "not_found"].includes(error.code);
 }

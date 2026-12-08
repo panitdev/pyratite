@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { SurgeClient } from "@panit/pyratite-client";
+import { PyratiteClient } from "@panit/pyratite-client";
 import type { AuthOptions } from "../src/controller.js";
 import { AuthController } from "../src/controller.js";
 
@@ -7,7 +7,7 @@ const completion = { return_to: null, session: { id: "session" }, policy: {} };
 function setup(options: Partial<AuthOptions> = {}) {
   const requests: { url: string; body: Record<string, string> | null }[] = [];
   const replies: (() => Promise<Response> | Response)[] = [];
-  const client = new SurgeClient({ baseUrl: "https://surge.example", fetch: (async (input, init) => {
+  const client = new PyratiteClient({ baseUrl: "https://surge.example", fetch: (async (input, init) => {
     requests.push({ url: String(input), body: init?.body ? JSON.parse(String(init.body)) : null });
     const next = replies.shift();
     if (!next) throw new Error("Unexpected request " + input);

@@ -1,5 +1,5 @@
-export { SurgeClient, type SurgeClientOptions } from "./client.js";
-export { SurgeError, type SurgeErrorCode } from "./errors.js";
+export { PyratiteClient, type PyratiteClientOptions } from "./client.js";
+export { PyratiteError, type PyratiteErrorCode } from "./errors.js";
 export type {
   AuthenticatedVia,
   BrowserAccount,
@@ -35,8 +35,8 @@ export type {
 } from "./types.js";
 
 export {
-  SurgeServiceClient,
-  type SurgeServiceClientOptions,
+  PyratiteServiceClient,
+  type PyratiteServiceClientOptions,
   type IdentityLookup,
   type ServiceRegisterSubmit,
   type ServicePasswordSubmit,
