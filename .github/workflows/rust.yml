@@ -1,0 +1,96 @@
+name: Rust
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "surge/**"
+      - "surge-engine/**"
+      - "surge-server/**"
+      - "demo/**"
+      - ".github/workflows/rust.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "surge/**"
+      - "surge-engine/**"
+      - "surge-server/**"
+      - "demo/**"
+      - ".github/workflows/rust.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  sqlite:
+    name: Test (SQLite)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: sqlite
+
+      # Both schema files describe the same tables; fails fast, needs no database.
+      - name: Schema parity
+        run: cargo test -p surge-engine --no-default-features --features sqlite --test schema_parity
+
+      - name: Build
+        run: cargo build --workspace --all-targets --no-default-features --features sqlite
+
+      # Every database test runs on its own temporary SQLite file: no
+      # DATABASE_URL, nothing ignored.
+      - name: Test
+        run: cargo test --workspace --no-default-features --features sqlite
+
+  postgres:
+    name: Test (PostgreSQL 16)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: surge
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:surge@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install libpq
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libpq-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: postgres
+
+      - name: Build
+        run: cargo build --workspace --all-targets
+
+      # The database tests are #[ignore]d on PostgreSQL builds so a plain
+      # `cargo test` needs no server; here they run against the service.
+      - name: Test
+        run: cargo test --workspace -- --include-ignored --test-threads=4
