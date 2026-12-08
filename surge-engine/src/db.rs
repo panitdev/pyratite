@@ -448,6 +448,12 @@ where
 /// Runs `f` in a read-only transaction that sees one snapshot throughout:
 /// repeatable read on PostgreSQL, and a deferred (read) transaction on SQLite,
 /// whose snapshot in WAL mode is fixed at its first read.
+///
+/// On SQLite nothing enforces "read only": a write inside it (or a
+/// [`transaction`] nested in it, which becomes a savepoint of this deferred
+/// transaction) would upgrade to a writer midway and can fail with
+/// `SQLITE_BUSY_SNAPSHOT`, which `busy_timeout` does not retry. Only read
+/// inside it.
 pub(crate) async fn read_only_transaction<'a, R, E, F>(conn: &mut DbConn, f: F) -> Result<R, E>
 where
     F: for<'r> FnOnce(&'r mut DbConn) -> ScopedBoxFuture<'a, 'r, Result<R, E>> + Send + 'a,
@@ -514,7 +520,52 @@ pub(crate) fn build_pool(database_url: &str) -> Result<DbPool, anyhow::Error> {
     });
     let manager =
         AsyncDieselConnectionManager::<DbConn>::new_with_config(sqlite_path(database_url), config);
-    Ok(Pool::builder(manager).build()?)
+    Ok(Pool::builder(manager)
+        .pre_recycle(deadpool::managed::Hook::async_fn(|conn, _| {
+            Box::pin(sqlite_recyclable(conn))
+        }))
+        .build()?)
+}
+
+/// How long a checkout waits for a returned connection to finish work left
+/// over from a cancelled future before discarding it instead.
+#[cfg(feature = "sqlite")]
+const SQLITE_RECYCLE_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Decides whether a SQLite connection returned to the pool may be handed out
+/// again. Runs before diesel-async's own recycle check, which it makes safe.
+///
+/// A query future dropped mid-flight (a request cancelled by its client, a
+/// timeout) returns its connection to the pool at once, while the blocking
+/// task running the statement still holds the connection; a cancelled
+/// `BEGIN IMMEDIATE` may wait there for up to `busy_timeout`. diesel-async's
+/// check, `is_broken`, needs exclusive access to the connection and panics
+/// ("Cannot access shared transaction state") when it is still shared, which
+/// would panic the next caller of `Pool::get`. So this hook first waits
+/// briefly for leftover work and discards the connection if it does not
+/// finish, then checks `is_broken` itself, treating a panic from the
+/// remaining race as broken.
+///
+/// A connection left inside a transaction (cancelled between `BEGIN` and
+/// `COMMIT`) is broken by that check and discarded; closing it rolls the
+/// transaction back and releases the write lock. It is never reused.
+#[cfg(feature = "sqlite")]
+async fn sqlite_recyclable(
+    conn: &mut DbConn,
+) -> deadpool::managed::HookResult<diesel_async::pooled_connection::PoolError> {
+    use deadpool::managed::HookError;
+    use diesel_async::pooled_connection::PoolableConnection;
+
+    let idle = tokio::time::timeout(SQLITE_RECYCLE_WAIT, conn.spawn_blocking(|_| Ok(()))).await;
+    if !matches!(idle, Ok(Ok(()))) {
+        return Err(HookError::message("connection still busy after a cancelled query"));
+    }
+    let broken = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| conn.is_broken()))
+        .unwrap_or(true);
+    if broken {
+        return Err(HookError::message("connection left inside a transaction"));
+    }
+    Ok(())
 }
 
 /// Runs pending migrations on a dedicated blocking connection, holding a
@@ -557,4 +608,67 @@ pub(crate) async fn run_migrations(database_url: String) -> Result<(), anyhow::E
     })
     .await??;
     Ok(())
+}
+
+#[cfg(all(test, feature = "sqlite"))]
+mod sqlite_tests {
+    use super::*;
+    use diesel_async::scoped_futures::ScopedFutureExt;
+    use diesel_async::{RunQueryDsl, SimpleAsyncConnection};
+
+    async fn count(conn: &mut DbConn) -> i64 {
+        diesel::select(diesel::dsl::sql::<sql_types::BigInt>("(SELECT count(*) FROM t)"))
+            .get_result(conn)
+            .await
+            .unwrap()
+    }
+
+    /// A transaction future dropped between statements leaves its
+    /// connection inside `BEGIN IMMEDIATE`. The pool must not hand that
+    /// connection out again: its writes are rolled back and the write lock
+    /// is released for the next writer.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_transaction_dropped_midway_is_rolled_back_and_not_reused() {
+        let path = std::env::temp_dir().join(format!(
+            "surge-db-cancel-{}.db",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let pool = build_pool(path.to_str().unwrap()).unwrap();
+        pool.get()
+            .await
+            .unwrap()
+            .batch_execute("CREATE TABLE t (x INTEGER)")
+            .await
+            .unwrap();
+        {
+            let mut conn = pool.get().await.unwrap();
+            let stuck = transaction::<(), diesel::result::Error, _>(&mut conn, |conn| {
+                async move {
+                    conn.batch_execute("INSERT INTO t VALUES (1)").await?;
+                    std::future::pending::<()>().await;
+                    Ok(())
+                }
+                .scope_boxed()
+            });
+            let timed_out =
+                tokio::time::timeout(std::time::Duration::from_millis(100), stuck).await;
+            assert!(timed_out.is_err());
+        }
+
+        let mut conn = pool.get().await.unwrap();
+        transaction::<_, diesel::result::Error, _>(&mut conn, |conn| {
+            async move { conn.batch_execute("INSERT INTO t VALUES (2)").await }.scope_boxed()
+        })
+        .await
+        .expect("the write lock was released");
+        assert_eq!(count(&mut conn).await, 1, "the dropped transaction's insert is gone");
+
+        drop(conn);
+        drop(pool);
+        for suffix in ["", "-wal", "-shm"] {
+            let mut file = path.clone().into_os_string();
+            file.push(suffix);
+            let _ = std::fs::remove_file(file);
+        }
+    }
 }
