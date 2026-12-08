@@ -6,6 +6,13 @@ use tokio::net::TcpListener;
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
+/// A local PostgreSQL database, or a SQLite file in the working directory
+/// when built with `--no-default-features --features sqlite`.
+#[cfg(feature = "postgres")]
+const DEFAULT_DATABASE_URL: &str = "postgres://localhost/surge_demo_embedded";
+#[cfg(feature = "sqlite")]
+const DEFAULT_DATABASE_URL: &str = "sqlite://./surge-demo-embedded.db";
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -13,8 +20,8 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let bind = std::env::var("DEMO_BIND").unwrap_or_else(|_| "127.0.0.1:3100".into());
-    let database_url = std::env::var("DATABASE_URL")
-        .unwrap_or_else(|_| "postgres://localhost/surge_demo_embedded".into());
+    let database_url =
+        std::env::var("DATABASE_URL").unwrap_or_else(|_| DEFAULT_DATABASE_URL.into());
     let pepper =
         std::env::var("SURGE_PEPPER").unwrap_or_else(|_| "local-demo-pepper-change-me".into());
 

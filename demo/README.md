@@ -6,11 +6,25 @@ The demo has one shared Axum UI and two provider binaries:
 - `embedded` runs Surge in-process and defaults to `127.0.0.1:3100`.
 - `served` connects to `surge-server` and defaults to `127.0.0.1:3200`.
 
-Both modes require PostgreSQL.
+Both modes run on SQLite with no database server, or on PostgreSQL. The
+backend is a build feature: PostgreSQL is the default, and
+`--no-default-features --features sqlite` selects SQLite. One binary serves
+one backend, and a `DATABASE_URL` for the other one is refused at startup.
 
 ## Embedded mode
 
-Create a database, then run:
+On SQLite, run:
+
+```sh
+SURGE_PEPPER=replace-this-for-real-use \
+  cargo run -p surge-demo-embedded --no-default-features --features sqlite
+```
+
+The database is `surge-demo-embedded.db` in the working directory, created on
+first start; set `DATABASE_URL=sqlite://path/to/file.db` to put it elsewhere
+(the directory must exist).
+
+On PostgreSQL, create a database, then run:
 
 ```sh
 createdb surge_demo_embedded
@@ -24,11 +38,24 @@ Open <http://127.0.0.1:3100>.
 Sign-up and sign-in take an identifier: `local@domain` on a verified domain, or
 a bare name. Bare names resolve only when `SURGE_BARE_IDENTIFIER_DIRECTORY`
 names a directory, as with `surge-server`; find its ID with
-`cargo run -p surge-server -- directory list` against the same database.
+`cargo run -p surge-server -- directory list` against the same database (add
+`--no-default-features --features sqlite` before `--` on SQLite).
 
 ## Served mode
 
-Start the auth server and create a service token with the grants used by the demo:
+Start the auth server and create a service token with the grants used by the
+demo. The demo itself has no database; `surge-server` does. On SQLite:
+
+```sh
+export DATABASE_URL=sqlite://./surge-demo-served.db
+export SURGE_PEPPER=replace-this-for-real-use
+cargo run -p surge-server --no-default-features --features sqlite -- svc create \
+  --name demo \
+  --grant introspect direct_auth revoke
+cargo run -p surge-server --no-default-features --features sqlite -- serve
+```
+
+On PostgreSQL:
 
 ```sh
 createdb surge_demo_served
@@ -47,6 +74,10 @@ SURGE_URL=http://127.0.0.1:3000 \
   SURGE_SERVICE_TOKEN=aeg_svc_REPLACE_ME \
   cargo run -p surge-demo-served
 ```
+
+The served demo never opens a database, but it is built with the same backend
+feature as the rest of the workspace: add `--no-default-features --features
+sqlite` to build it without libpq.
 
 Open <http://127.0.0.1:3200>.
 
