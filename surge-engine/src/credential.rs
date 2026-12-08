@@ -139,8 +139,7 @@ impl Engine {
         .map_err(|e| AuthError::Internal(anyhow::anyhow!("argon2 init: {e}")))?;
 
         let salt = SaltString::generate(argon2::password_hash::rand_core::OsRng);
-        let hash = argon2
-            .hash_password(secret.as_bytes(), &salt)
+        let hash = off_async_worker(|| argon2.hash_password(secret.as_bytes(), &salt))
             .map_err(|e| AuthError::Internal(anyhow::anyhow!("argon2 hash: {e}")))?;
 
         Ok(format!("v{}${}", self.pepper.current_version, hash))
@@ -179,9 +178,28 @@ impl Engine {
         )
         .map_err(|e| AuthError::Internal(anyhow::anyhow!("argon2 init: {e}")))?;
 
-        argon2
-            .verify_password(secret.as_bytes(), &parsed)
+        off_async_worker(|| argon2.verify_password(secret.as_bytes(), &parsed))
             .map_err(|_| AuthError::InvalidCredentials)
+    }
+}
+
+/// Runs CPU-bound Argon2 work (64 MiB, three passes) without stalling the
+/// async worker thread it is called on: on a multi-threaded Tokio runtime the
+/// worker's other tasks move to another thread first (`block_in_place`).
+///
+/// Without this, a burst of sign-ins can occupy every worker while some other
+/// task sits between two statements of a write transaction, unpolled. On
+/// SQLite that transaction holds the database's only write lock, so every
+/// other writer waits behind it and fails with "database is locked" once
+/// `busy_timeout` runs out. Elsewhere (a current-thread runtime, no runtime)
+/// it runs `f` in place.
+fn off_async_worker<R>(f: impl FnOnce() -> R) -> R {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(f)
+        }
+        _ => f(),
     }
 }
 
