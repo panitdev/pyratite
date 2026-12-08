@@ -5,18 +5,17 @@
 //! a client registers is a ceiling only if the registration asked for one;
 //! either way what it may be granted is judged against the target's *current*
 //! scopes, at authorization and at every refresh.
-// PostgreSQL only until the SQLite test harness lands (surge-xkl, phase 3).
-#![cfg(feature = "postgres")]
 
 mod oauth_support;
 
 use axum::http::StatusCode;
 use diesel::prelude::*;
-use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl};
+use diesel_async::RunQueryDsl;
 use oauth_support::*;
 use serde_json::{Value, json};
+use surge_engine::db::ToDb;
 use surge_engine::oauth::{NewOauthClient, RegistrationSource, ResourcePatch};
-use surge_engine::schema::oauth_resource;
+use surge_engine::schema::{oauth_client, oauth_resource};
 
 async fn dcr_harness() -> Harness {
     harness_with(|mut settings| {
@@ -35,17 +34,15 @@ async fn delegated_resource(h: &Harness, name: &str, scopes: &[&str], dcr: bool)
         .unwrap()
         .service_id
         .unwrap();
-    let mut conn = AsyncPgConnection::establish(&std::env::var("DATABASE_URL").unwrap())
-        .await
-        .unwrap();
+    let mut conn = h.db().await;
     diesel::insert_into(oauth_resource::table)
         .values((
-            oauth_resource::id.eq(uuid::Uuid::now_v7()),
+            oauth_resource::id.eq(uuid::Uuid::now_v7().db()),
             oauth_resource::resource_uri.eq(&uri),
             oauth_resource::registration_source.eq("delegated"),
-            oauth_resource::registrar_service_id.eq(Some(registrar)),
-            oauth_resource::scopes.eq(scopes.iter().map(|s| s.to_string()).collect::<Vec<_>>()),
-            oauth_resource::scope_descriptions.eq(json!({})),
+            oauth_resource::registrar_service_id.eq(Some(registrar).db()),
+            oauth_resource::scopes.eq(scopes.to_vec().db()),
+            oauth_resource::scope_descriptions.eq(json!({}).db()),
             oauth_resource::dcr_enabled.eq(dcr),
         ))
         .execute(&mut conn)
@@ -307,23 +304,28 @@ async fn adding_write_never_widens_an_explicit_read_client_and_refresh_cannot_wi
 async fn an_omitted_ceiling_client_gets_scopes_the_resource_gains_later() {
     let h = dcr_harness().await;
     let session = h.sign_in().await;
-    let rs = delegated_resource(&h, "gain", &["dlg:a"], true).await;
-    // Registered before `dlg:b` existed anywhere.
+    // Scope names no earlier run can have left behind: anonymous
+    // registration offers every opted-in scope on the database, so a fixed
+    // `dlg:b` from a previous run on a shared database would already exist.
+    let run = uuid::Uuid::new_v4().simple();
+    let (kept, gained) = (format!("dlg:a-{run}"), format!("dlg:b-{run}"));
+    let rs = delegated_resource(&h, "gain", &[kept.as_str()], true).await;
+    // Registered before `gained` existed anywhere.
     let (_, reg) = register(&h, json!({ "resources": [rs] })).await;
     let id = reg["client_id"].as_str().unwrap();
-    assert!(!scope_set(&reg).contains(&"dlg:b".to_string()));
+    assert!(!scope_set(&reg).contains(&gained));
 
     patch(
         &h,
         &rs,
         ResourcePatch {
-            scopes: Some(vec!["dlg:a".into(), "dlg:b".into()]),
+            scopes: Some(vec![kept.clone(), gained.clone()]),
             ..Default::default()
         },
     )
     .await;
-    let tokens = full_grant(&h, id, &session, &rs, Some("dlg:b")).await;
-    assert_eq!(scope_set(&tokens), vec!["dlg:b"]);
+    let tokens = full_grant(&h, id, &session, &rs, Some(&gained)).await;
+    assert_eq!(scope_set(&tokens), vec![gained]);
 }
 
 #[tokio::test]
@@ -546,22 +548,27 @@ async fn only_self_registered_clients_may_omit_a_ceiling() {
     );
 
     // ...and so does the database, and it has no default to fall back on.
-    let mut conn = AsyncPgConnection::establish(&std::env::var("DATABASE_URL").unwrap())
-        .await
-        .unwrap();
+    let mut conn = h.db().await;
     let id = format!("aeg_cid_w8t_{}", h.suffix);
-    let admin_false = diesel::sql_query(format!(
-        "INSERT INTO surge.oauth_client (client_id, client_name, redirect_uris, registration_source, scope_ceiling_explicit) \
-         VALUES ('{id}a', 'x', ARRAY['https://c.test/cb'], 'admin', false)"
-    ))
-    .execute(&mut conn)
-    .await;
+    let admin_false = diesel::insert_into(oauth_client::table)
+        .values((
+            oauth_client::client_id.eq(format!("{id}a")),
+            oauth_client::client_name.eq("x"),
+            oauth_client::redirect_uris.eq(vec!["https://c.test/cb"].db()),
+            oauth_client::registration_source.eq("admin"),
+            oauth_client::scope_ceiling_explicit.eq(false),
+        ))
+        .execute(&mut conn)
+        .await;
     assert!(admin_false.is_err());
-    let unstated = diesel::sql_query(format!(
-        "INSERT INTO surge.oauth_client (client_id, client_name, redirect_uris, registration_source) \
-         VALUES ('{id}b', 'x', ARRAY['https://c.test/cb'], 'dynamic')"
-    ))
-    .execute(&mut conn)
-    .await;
+    let unstated = diesel::insert_into(oauth_client::table)
+        .values((
+            oauth_client::client_id.eq(format!("{id}b")),
+            oauth_client::client_name.eq("x"),
+            oauth_client::redirect_uris.eq(vec!["https://c.test/cb"].db()),
+            oauth_client::registration_source.eq("dynamic"),
+        ))
+        .execute(&mut conn)
+        .await;
     assert!(unstated.is_err());
 }
