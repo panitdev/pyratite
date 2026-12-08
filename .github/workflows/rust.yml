@@ -6,18 +6,18 @@ on:
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
-      - "surge/**"
-      - "surge-engine/**"
-      - "surge-server/**"
+      - "pyratite/**"
+      - "pyratite-engine/**"
+      - "pyratite-server/**"
       - "demo/**"
       - ".github/workflows/rust.yml"
   pull_request:
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
-      - "surge/**"
-      - "surge-engine/**"
-      - "surge-server/**"
+      - "pyratite/**"
+      - "pyratite-engine/**"
+      - "pyratite-server/**"
       - "demo/**"
       - ".github/workflows/rust.yml"
   workflow_dispatch:
@@ -48,7 +48,7 @@ jobs:
 
       # Both schema files describe the same tables; fails fast, needs no database.
       - name: Schema parity
-        run: cargo test -p surge-engine --no-default-features --features sqlite --test schema_parity
+        run: cargo test -p pyratite-engine --no-default-features --features sqlite --test schema_parity
 
       - name: Build
         run: cargo build --workspace --all-targets --no-default-features --features sqlite
@@ -65,7 +65,7 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_PASSWORD: surge
+          POSTGRES_PASSWORD: pyratite
         ports:
           - 5432:5432
         options: >-
@@ -74,7 +74,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_URL: postgres://postgres:surge@localhost:5432/postgres
+      DATABASE_URL: postgres://postgres:pyratite@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
 

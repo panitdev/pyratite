@@ -1,9 +1,9 @@
-name: Publish @panit/surge-client
+name: Publish @panit/pyratite-auth-react
 
 on:
   push:
     tags:
-      - "@panit/surge-client@*"
+      - "@panit/pyratite-auth-react@*"
   workflow_dispatch:
 
 concurrency:
@@ -20,6 +20,11 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Require a release from main
+        run: git merge-base --is-ancestor HEAD origin/main
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -33,7 +38,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Validate package version
-        working-directory: packages/surge-client
+        working-directory: packages/pyratite-auth-react
         run: |
           VERSION=$(node -p "require('./jsr.json').version")
           PACKAGE_VERSION=$(node -p "require('./package.json').version")
@@ -44,25 +49,35 @@ jobs:
           if [ "$GITHUB_REF_TYPE" != "tag" ]; then
             exit 0
           fi
-          TAG="${GITHUB_REF_NAME#@panit/surge-client@}"
+          TAG="${GITHUB_REF_NAME#@panit/pyratite-auth-react@}"
 
           if [ "$VERSION" != "$TAG" ]; then
-            echo "Tag @panit/surge-client@$TAG does not match jsr.json version $VERSION"
+            echo "Tag @panit/pyratite-auth-react@$TAG does not match jsr.json version $VERSION"
             exit 1
           fi
 
+      # auth-react links @panit/pyratite-client through the workspace, whose
+      # types resolve from the client's build output.
+      - name: Build @panit/pyratite-client
+        run: bun run build
+        working-directory: packages/pyratite-client
+
       - name: Typecheck
         run: bun run typecheck
-        working-directory: packages/surge-client
+        working-directory: packages/pyratite-auth-react
 
       - name: Build
         run: bun run build
-        working-directory: packages/surge-client
+        working-directory: packages/pyratite-auth-react
 
       - name: Run tests
         run: bun test
-        working-directory: packages/surge-client
+        working-directory: packages/pyratite-auth-react
+
+      - name: Validate JSR package
+        working-directory: packages/pyratite-auth-react
+        run: npx --yes jsr publish --dry-run
 
       - name: Publish to JSR
-        working-directory: packages/surge-client
-        run: npx jsr publish
+        working-directory: packages/pyratite-auth-react
+        run: npx --yes jsr publish

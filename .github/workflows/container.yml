@@ -55,8 +55,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=surge
-          cache-to: type=gha,mode=max,scope=surge
+          cache-from: type=gha,scope=pyratite
+          cache-to: type=gha,mode=max,scope=pyratite
           provenance: mode=max
           sbom: true
 
@@ -87,7 +87,7 @@ jobs:
           push: true
           tags: ${{ steps.meta-sqlite.outputs.tags }}
           labels: ${{ steps.meta-sqlite.outputs.labels }}
-          cache-from: type=gha,scope=surge-sqlite
-          cache-to: type=gha,mode=max,scope=surge-sqlite
+          cache-from: type=gha,scope=pyratite-sqlite
+          cache-to: type=gha,mode=max,scope=pyratite-sqlite
           provenance: mode=max
           sbom: true
