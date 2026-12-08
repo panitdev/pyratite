@@ -435,6 +435,16 @@ CREATE TABLE oauth_access_ttl_high_water (
 INSERT INTO directory (id, kind, signup_policy, name_policy)
 VALUES (X'00000000000000000000000000000001', 'open', 'self_service', 'slug');
 
+-- The reserved names of the default directory (PostgreSQL migration 22).
+INSERT INTO address (directory_id, local_part, state)
+SELECT X'00000000000000000000000000000001', value, 'reserved'
+FROM json_each('[
+    "abuse", "admin", "administrator", "autoconfig", "autodiscover", "ftp",
+    "hostmaster", "info", "mailer-daemon", "marketing", "no-reply", "noc",
+    "noreply", "postmaster", "root", "sales", "security", "spam", "support",
+    "surge", "sysadmin", "usenet", "uucp", "webmaster", "www"
+]');
+
 INSERT INTO oauth_resource
     (id, resource_uri, registration_source, scope_descriptions, created_at)
 VALUES (
