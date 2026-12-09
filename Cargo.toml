@@ -61,3 +61,8 @@ unicode-normalization = "0.1"
 url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 zeroize = "1"
+
+# Release binaries ship without symbols, which keeps the npm packages and
+# container images that carry them small.
+[profile.release]
+strip = true

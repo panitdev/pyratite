@@ -1,0 +1,45 @@
+{
+  "$comment": "What the npm pipeline (.github/workflows/publish-npm.yml) builds. Each kind is one artifact (an executable or an addon) shipped as @pyratite/<kind>-<platform> packages behind the @pyratite/<kind> wrapper in npm/<kind>. A platform says how to build for it and which os/cpu/libc its packages declare.",
+  "platforms": {
+    "linux-x64": {
+      "os": "linux",
+      "cpu": "x64",
+      "runner": "ubuntu-latest",
+      "target": "x86_64-unknown-linux-musl",
+      "build": "zigbuild"
+    },
+    "linux-arm64": {
+      "os": "linux",
+      "cpu": "arm64",
+      "runner": "ubuntu-latest",
+      "target": "aarch64-unknown-linux-musl",
+      "build": "zigbuild",
+      "emulate": "arm64"
+    },
+    "darwin-arm64": {
+      "os": "darwin",
+      "cpu": "arm64",
+      "runner": "macos-14",
+      "target": "aarch64-apple-darwin",
+      "build": "cargo"
+    },
+    "win32-x64": {
+      "os": "win32",
+      "cpu": "x64",
+      "runner": "windows-latest",
+      "target": "x86_64-pc-windows-msvc",
+      "build": "cargo"
+    }
+  },
+  "kinds": {
+    "server": {
+      "description": "The pyratite-server executable (SQLite, for development) for {platform}. Install @pyratite/server instead.",
+      "package": "pyratite-server",
+      "cargo_args": ["--no-default-features", "--features", "sqlite"],
+      "artifact": "executable",
+      "binary": "pyratite-server",
+      "smoke": "npm/scripts/smoke-server.sh",
+      "platforms": ["linux-x64", "linux-arm64", "darwin-arm64", "win32-x64"]
+    }
+  }
+}

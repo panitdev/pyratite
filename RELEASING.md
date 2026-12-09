@@ -1,6 +1,6 @@
 # Release Guide
 
-This guide covers the Rust crates first, then the npm packages ([npm Packages](#npm-packages)).
+This guide covers the Rust crates first, then the native npm packages that share their version ([Native npm Packages](#native-npm-packages)), then the TypeScript packages ([npm Packages](#npm-packages)).
 
 This repository publishes three crates to crates.io in lockstep under a single shared version:
 
@@ -34,8 +34,13 @@ sed -i "s/^version = \"$OLD\"/version = \"$NEW\"/" Cargo.toml
 find . -name Cargo.toml -not -path './target/*' -not -path '*/node_modules/*' \
   -exec sed -i "s/version = \"=$OLD\"/version = \"=$NEW\"/g" {} +
 
-# 3. Verify no lingering references remain (must output nothing)
+# 3. Update the native npm packages, which share the crates' version
+find npm -name package.json -not -path '*/node_modules/*' \
+  -exec sed -i "s/\"$OLD\"/\"$NEW\"/g" {} +
+
+# 4. Verify no lingering references remain (must output nothing)
 grep -rn "$OLD" --include=Cargo.toml . | grep -v -e target/ -e node_modules/
+node npm/scripts/check-versions.mjs
 ```
 
 ### 2. Update `Cargo.lock`
@@ -147,6 +152,64 @@ If the uploaded crates contain a bug or bad build artifact, you cannot overwrite
 *(Yanking prevents new projects from resolving to this version without breaking existing builds that have locked to it.)*
 
 ---
+
+## Native npm Packages
+
+The native npm packages under `npm/` carry Rust builds: `@pyratite/server` (the
+`pyratite-server` executable, for development) and its per-platform
+packages. They have **no version of their own**: every `package.json` in `npm/`
+carries the crates' version, and they release on the same `pyratite@v<version>`
+tag through `.github/workflows/publish-npm.yml`, separately from
+`publish-crates.yml`, so an npm failure never blocks the crates.
+
+Step 1 of the [standard release](#standard-release-workflow) bumps them with the
+crates, and `node npm/scripts/check-versions.mjs` must pass before you tag.
+
+On the tag, the workflow:
+
+1. checks that the tagged commit is on `main` and that the tag, `Cargo.toml`
+   and every `npm/**/package.json` name one version;
+2. builds every kind for every platform in `npm/targets.json` (Linux static
+   musl through cargo-zigbuild, macOS on arm64, Windows with MSVC) and
+   smoke-tests each build, emulating other Linux architectures with QEMU;
+3. assembles and packs each platform package, runs `npm publish --dry-run` on
+   all of them and the wrappers;
+4. publishes each kind in its own job: the platform packages, then the
+   wrapper, with provenance. A kind is published only if every one of its
+   platform builds succeeded, and a failed build of one kind does not hold
+   back another.
+
+A wrapper still marked `"private": true` holds its kind back: it is built and
+checked but nothing of it is published. Started from a branch
+(`workflow_dispatch`), the workflow stops after the dry run.
+
+### When an npm release fails partway
+
+The publish step skips any package already on npm at the release version, so
+**rerun the workflow on the tag** first ("Use workflow from" → the tag). If that
+cannot work (npm is refusing a package, say), publish the missing platform
+packages by hand from the workflow's `npm-*` artifacts, **before** the wrapper:
+a wrapper on npm whose platform packages are missing fails to install.
+
+```sh
+npm publish pyratite-server-linux-x64-0.2.0.tgz --access public
+# ...the other missing platform packages, then the wrapper:
+npm publish npm/server --access public
+```
+
+A broken build that reached npm cannot be replaced. Deprecate it and release a
+new version, as for the TypeScript packages:
+
+```sh
+npm deprecate @pyratite/server@0.2.0 "broken build; use 0.2.1"
+```
+
+### First-time setup
+
+As below for the TypeScript packages, with two differences: every platform
+package needs its own first manual publish and Trusted Publisher entry, and the
+workflow filename is `publish-npm.yml`. Publish the platform packages before
+the wrapper.
 
 ## npm Packages
 

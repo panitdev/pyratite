@@ -1,0 +1,169 @@
+name: Publish npm binaries
+
+# Builds the native npm packages listed in npm/targets.json (the
+# pyratite-server executable, and later the Node addon) for every platform,
+# smoke-tests each build, and publishes the per-platform packages and then
+# their wrappers.
+#
+# It runs on the same pyratite@v<version> tag as publish-crates.yml but on
+# its own, so a failure here never holds back the crates. Authentication is
+# npm Trusted Publishing (OIDC); no token is stored.
+
+on:
+  push:
+    tags:
+      - "pyratite@v*"
+  # From a branch, every step up to `npm publish --dry-run` runs and nothing
+  # is published. Choose the tag as the ref to retry a release.
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      kinds: ${{ steps.plan.outputs.kinds }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Require a release from main
+        if: github.ref_type == 'tag'
+        run: git merge-base --is-ancestor HEAD origin/main
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # The tag, Cargo.toml and every npm/**/package.json name one version.
+      - name: Check versions
+        run: node npm/scripts/check-versions.mjs
+
+      - name: Plan the build and publish matrices
+        id: plan
+        run: |
+          echo "matrix=$(node npm/scripts/plan.mjs)" >> "$GITHUB_OUTPUT"
+          echo "kinds=$(node npm/scripts/plan.mjs --kinds)" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.kind }} (${{ matrix.platform }})
+    needs: plan
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: npm-${{ matrix.kind }}-${{ matrix.target }}
+
+      # Linux builds are static musl. The bundled SQLite and ring compile C,
+      # so cross builds need a C cross compiler: zig, through cargo-zigbuild.
+      - name: Set up zig
+        if: matrix.build == 'zigbuild'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+
+      - name: Install cargo-zigbuild
+        if: matrix.build == 'zigbuild'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+
+      - name: Build
+        run: |
+          if [ "${{ matrix.build }}" = zigbuild ]; then build=zigbuild; else build=build; fi
+          cargo "$build" --locked --release --package "${{ matrix.package }}" \
+            ${{ matrix.cargo_args }} --target "${{ matrix.target }}"
+
+      # Runs foreign-architecture Linux binaries through binfmt_misc.
+      - name: Set up QEMU
+        if: matrix.emulate != ''
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: ${{ matrix.emulate }}
+
+      - name: Smoke test
+        run: ${{ matrix.smoke }} "target/${{ matrix.target }}/release/${{ matrix.binary }}"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Assemble the platform package
+        run: |
+          node npm/scripts/platform-package.mjs \
+            --kind "${{ matrix.kind }}" --platform "${{ matrix.platform }}" \
+            --artifact "target/${{ matrix.target }}/release/${{ matrix.binary }}" \
+            --out "$RUNNER_TEMP/package"
+          mkdir -p "$RUNNER_TEMP/packs"
+          npm pack "$RUNNER_TEMP/package" --pack-destination "$RUNNER_TEMP/packs"
+          tar -tvzf "$RUNNER_TEMP"/packs/*.tgz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-${{ matrix.kind }}-${{ matrix.platform }}
+          path: ${{ runner.temp }}/packs/*.tgz
+          if-no-files-found: error
+
+  # One job per kind, so a failed build of one kind never holds back
+  # another. It runs whatever the builds' outcome, and publish.mjs publishes
+  # nothing of a kind unless every one of its platform packages was built.
+  publish:
+    name: Publish ${{ matrix.kind }}
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.kinds) }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # npm Trusted Publishing (OIDC) needs npm 11.5.1 or later.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: Update npm
+        run: npm install -g npm@^11.5.1
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: npm-${{ matrix.kind }}-*
+          path: ${{ runner.temp }}/packs
+          merge-multiple: true
+
+      - name: Validate npm packages
+        run: node npm/scripts/publish.mjs --kind "${{ matrix.kind }}" --packs "$RUNNER_TEMP/packs" --dry-run
+
+      # Platform packages first, then wrappers, so a wrapper never points at
+      # a platform package that is missing.
+      - name: Publish to npm
+        if: github.ref_type == 'tag'
+        run: node npm/scripts/publish.mjs --kind "${{ matrix.kind }}" --packs "$RUNNER_TEMP/packs"
