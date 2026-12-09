@@ -4,6 +4,7 @@ members = [
     "pyratite-engine",
     "pyratite",
     "pyratite-server",
+    "pyratite-node",
     "demo/common",
     "demo/embedded",
     "demo/served",
