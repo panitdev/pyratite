@@ -71,6 +71,7 @@ async fn test_app(database_url: &str, policy: FactorPolicy) -> (axum::Router, St
         allow_served_inline: true,
         multi_account: false,
         oauth_as: None,
+        dev: false,
     });
 
     let app = pyratite_server::api::router(embedded, config)

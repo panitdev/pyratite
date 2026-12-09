@@ -9,7 +9,10 @@ use pyratite_server::{cli, config};
 #[derive(Parser)]
 #[command(name = "pyratite-server", about = "Pyratite authentication server")]
 enum Cli {
+    /// Serve the authentication API
     Serve(cli::ServeArgs),
+    /// Serve on localhost for development, with no configuration needed
+    Dev(cli::DevArgs),
     #[command(subcommand)]
     Directory(cli::DirectoryCommand),
     #[command(subcommand)]
@@ -27,7 +30,10 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let cli = Cli::parse();
-    let config = config::ServerConfig::from_env()?;
+    let config = match &cli {
+        Cli::Dev(args) => config::ServerConfig::dev_from_lookup(|key| args.lookup(key))?,
+        _ => config::ServerConfig::from_env()?,
+    };
 
     let embedded = Arc::new(EmbeddedProvider::new(config.embedded_config()).await?);
     let engine = embedded.engine();
@@ -35,6 +41,7 @@ async fn main() -> anyhow::Result<()> {
 
     match cli {
         Cli::Serve(args) => cli::serve(args, Arc::clone(&embedded), config).await,
+        Cli::Dev(_) => cli::dev(Arc::clone(&embedded), config).await,
         Cli::Directory(cmd) => cli::directory(cmd, engine).await,
         Cli::Identity(cmd) => cli::identity(cmd, engine).await,
         Cli::Svc(cmd) => cli::svc(cmd, engine).await,

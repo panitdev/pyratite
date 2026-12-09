@@ -33,6 +33,45 @@ pub struct ServerConfig {
     /// Opt-in native OAuth 2.1 / OIDC authorization server
     /// (internal/oauth-as.md). Enabled by setting `PYRATITE_OAUTH_ISSUER`.
     pub oauth_as: Option<OauthAsSettings>,
+    /// Started by `pyratite-server dev`: development defaults
+    /// (`pyratite::dev`) for whatever the environment leaves unset.
+    pub dev: bool,
+}
+
+/// The values a setting takes when its environment variable is unset.
+struct Defaults {
+    database_url: &'static str,
+    pepper: &'static str,
+    bind: &'static str,
+    cookie_domain: &'static str,
+    /// `None`: the server's own origin, `http://localhost:<port>`.
+    auth_ui_origin: Option<&'static str>,
+    allow_inline: bool,
+    dev: bool,
+}
+
+impl Defaults {
+    /// `pyratite-server serve`: Panit's production deployment.
+    const SERVE: Self = Self {
+        database_url: DEFAULT_DATABASE_URL,
+        pepper: "dev-pepper-change-me",
+        bind: "0.0.0.0:3000",
+        cookie_domain: ".panit.dev",
+        auth_ui_origin: Some("https://auth.panit.dev"),
+        allow_inline: false,
+        dev: false,
+    };
+
+    /// `pyratite-server dev`: one machine, plain HTTP on localhost.
+    const DEV: Self = Self {
+        database_url: pyratite::dev::DATABASE_URL,
+        pepper: pyratite::dev::PEPPER,
+        bind: pyratite::dev::BIND,
+        cookie_domain: pyratite::dev::COOKIE_DOMAIN,
+        auth_ui_origin: None,
+        allow_inline: pyratite::dev::ALLOW_INLINE,
+        dev: true,
+    };
 }
 
 const DEFAULT_ACCESS_TTL_SECS: u64 = 600;
@@ -68,21 +107,47 @@ impl ServerConfig {
     }
 
     pub fn from_env() -> anyhow::Result<Self> {
-        let database_url = SecretString::from(database_url(std::env::var("DATABASE_URL").ok())?);
-        let pepper = SecretString::from(
-            std::env::var("PYRATITE_PEPPER").unwrap_or_else(|_| "dev-pepper-change-me".to_string()),
-        );
-        let bind_addr = std::env::var("PYRATITE_BIND").unwrap_or_else(|_| "0.0.0.0:3000".to_string());
+        Self::from_lookup(|key| std::env::var(key).ok(), &Defaults::SERVE)
+    }
+
+    /// The configuration of `pyratite-server dev`: the environment, with
+    /// development defaults (`pyratite::dev`) for what it leaves unset.
+    /// `lookup` is the environment as the command sees it, flags included.
+    pub fn dev_from_lookup(lookup: impl Fn(&str) -> Option<String>) -> anyhow::Result<Self> {
+        Self::from_lookup(lookup, &Defaults::DEV)
+    }
+
+    fn from_lookup(
+        get: impl Fn(&str) -> Option<String>,
+        defaults: &Defaults,
+    ) -> anyhow::Result<Self> {
+        let env_u64 = |key: &str, default: u64| -> u64 {
+            get(key).and_then(|v| v.parse().ok()).unwrap_or(default)
+        };
+        let env_flag = |key: &str, default: bool| -> bool {
+            match get(key) {
+                Some(v) => v == "1" || v.eq_ignore_ascii_case("true"),
+                None => default,
+            }
+        };
+        let database_url = SecretString::from(database_url(
+            get("DATABASE_URL").unwrap_or_else(|| defaults.database_url.to_string()),
+        )?);
+        let pepper =
+            SecretString::from(get("PYRATITE_PEPPER").unwrap_or_else(|| defaults.pepper.to_string()));
+        let bind_addr = get("PYRATITE_BIND").unwrap_or_else(|| defaults.bind.to_string());
         let cookie_domain =
-            std::env::var("PYRATITE_COOKIE_DOMAIN").unwrap_or_else(|_| ".panit.dev".to_string());
-        let auth_ui_origin = std::env::var("PYRATITE_AUTH_UI_ORIGIN")
-            .unwrap_or_else(|_| "https://auth.panit.dev".to_string());
-        let session_ttl_hours: u64 = std::env::var("PYRATITE_SESSION_TTL_HOURS")
-            .ok()
+            get("PYRATITE_COOKIE_DOMAIN").unwrap_or_else(|| defaults.cookie_domain.to_string());
+        let auth_ui_origin = match (get("PYRATITE_AUTH_UI_ORIGIN"), defaults.auth_ui_origin) {
+            (Some(origin), _) => origin,
+            (None, Some(origin)) => origin.to_string(),
+            (None, None) => pyratite::dev::local_origin(&bind_addr)?,
+        };
+        let session_ttl_hours: u64 = get("PYRATITE_SESSION_TTL_HOURS")
             .and_then(|v| v.parse().ok())
             .unwrap_or(72);
-        let factor_policy = match std::env::var("PYRATITE_FACTOR_POLICY")
-            .unwrap_or_else(|_| "none".to_string())
+        let factor_policy = match get("PYRATITE_FACTOR_POLICY")
+            .unwrap_or_else(|| "none".to_string())
             .as_str()
         {
             "totp" => FactorPolicy::Totp,
@@ -90,8 +155,7 @@ impl ServerConfig {
             "both" => FactorPolicy::Both,
             _ => FactorPolicy::None,
         };
-        let session_cors_origins = std::env::var("PYRATITE_SESSION_CORS_ORIGINS")
-            .ok()
+        let session_cors_origins = get("PYRATITE_SESSION_CORS_ORIGINS")
             .map(|v| {
                 v.split(',')
                     .map(|s| s.trim().to_string())
@@ -99,11 +163,9 @@ impl ServerConfig {
                     .collect()
             })
             .unwrap_or_default();
-        let allow_served_inline = std::env::var("PYRATITE_ALLOW_SERVED_INLINE")
-            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-            .unwrap_or(false);
+        let allow_served_inline = env_flag("PYRATITE_ALLOW_SERVED_INLINE", defaults.allow_inline);
 
-        let oauth_as = match std::env::var("PYRATITE_OAUTH_ISSUER").ok() {
+        let oauth_as = match get("PYRATITE_OAUTH_ISSUER") {
             Some(issuer) => {
                 let issuer = validate_issuer(&issuer, &bind_addr)?;
                 Some(OauthAsSettings {
@@ -123,7 +185,7 @@ impl ServerConfig {
                         false,
                     ),
                     require_resource: env_flag("PYRATITE_OAUTH_REQUIRE_RESOURCE", true),
-                    default_resource: std::env::var("PYRATITE_OAUTH_DEFAULT_RESOURCE").ok(),
+                    default_resource: get("PYRATITE_OAUTH_DEFAULT_RESOURCE"),
                     dcr_ttl: Duration::from_secs(env_u64("PYRATITE_OAUTH_DCR_TTL_DAYS", 30) * 86_400),
                     enable_oidc: env_flag("PYRATITE_OAUTH_ENABLE_OIDC", true),
                     cimd_fetcher: None,
@@ -138,19 +200,18 @@ impl ServerConfig {
             bind_addr,
             cookie_domain,
             auth_ui_origin,
-            browser_public_origin: std::env::var("PYRATITE_BROWSER_PUBLIC_ORIGIN").ok(),
+            browser_public_origin: get("PYRATITE_BROWSER_PUBLIC_ORIGIN"),
             session_ttl_hours,
             bare_identifier_directory: parse_bare_identifier_directory(
-                std::env::var("PYRATITE_BARE_IDENTIFIER_DIRECTORY")
-                    .ok()
-                    .as_deref(),
+                get("PYRATITE_BARE_IDENTIFIER_DIRECTORY").as_deref(),
             )?,
             factor_policy,
             session_cors_origins,
             allow_served_inline,
-            multi_account: std::env::var("PYRATITE_MULTI_ACCOUNT")
-                .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true")),
+            multi_account: get("PYRATITE_MULTI_ACCOUNT")
+                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")),
             oauth_as,
+            dev: defaults.dev,
         })
     }
 
@@ -189,40 +250,12 @@ pub const DEFAULT_DATABASE_URL: &str = "postgres://localhost/pyratite";
 #[cfg(feature = "sqlite")]
 pub const DEFAULT_DATABASE_URL: &str = "sqlite://./pyratite.db";
 
-/// The configured `DATABASE_URL`, or the build's default, checked against the
+/// The configured `DATABASE_URL`, or the default, checked against the
 /// backend this binary was compiled for so that a mismatch stops startup with
 /// a message naming that backend.
-fn database_url(value: Option<String>) -> anyhow::Result<String> {
-    let url = value.unwrap_or_else(|| DEFAULT_DATABASE_URL.to_string());
+fn database_url(url: String) -> anyhow::Result<String> {
     pyratite_engine::db::check_database_url(&url)?;
     Ok(url)
-}
-
-fn env_u64(key: &str, default: u64) -> u64 {
-    std::env::var(key)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(default)
-}
-
-fn env_flag(key: &str, default: bool) -> bool {
-    match std::env::var(key) {
-        Ok(v) => v == "1" || v.eq_ignore_ascii_case("true"),
-        Err(_) => default,
-    }
-}
-
-/// Whether the bind address is loopback — the one case where a plaintext
-/// issuer is legitimate, because nothing leaves the machine.
-fn is_loopback(bind_addr: &str) -> bool {
-    let host = bind_addr
-        .rsplit_once(':')
-        .map(|(h, _)| h)
-        .unwrap_or(bind_addr);
-    matches!(
-        host.trim_matches(['[', ']']),
-        "127.0.0.1" | "::1" | "localhost"
-    )
 }
 
 /// Validate `PYRATITE_OAUTH_ISSUER` and return its canonical (slash-less) form.
@@ -236,7 +269,9 @@ fn is_loopback(bind_addr: &str) -> bool {
 fn validate_issuer(issuer: &str, bind_addr: &str) -> anyhow::Result<String> {
     let parsed = url::Url::parse(issuer)
         .map_err(|e| anyhow::anyhow!("PYRATITE_OAUTH_ISSUER is not a valid URL: {e}"))?;
-    if parsed.scheme() != "https" && !is_loopback(bind_addr) {
+    // Loopback is the one case where a plaintext issuer is legitimate,
+    // because nothing leaves the machine.
+    if parsed.scheme() != "https" && !pyratite::dev::is_loopback(bind_addr) {
         anyhow::bail!(
             "PYRATITE_OAUTH_ISSUER ({issuer}) is not https and this server is not bound \
              to loopback; an issuer reachable over plaintext makes every token it \
@@ -349,12 +384,12 @@ mod database_url_tests {
     use super::{DEFAULT_DATABASE_URL, database_url};
 
     fn err(url: &str) -> String {
-        database_url(Some(url.to_string())).unwrap_err().to_string()
+        database_url(url.to_string()).unwrap_err().to_string()
     }
 
     #[test]
     fn the_default_matches_the_build() {
-        assert_eq!(database_url(None).unwrap(), DEFAULT_DATABASE_URL);
+        assert_eq!(database_url(DEFAULT_DATABASE_URL.into()).unwrap(), DEFAULT_DATABASE_URL);
     }
 
     #[cfg(feature = "postgres")]
@@ -365,7 +400,7 @@ mod database_url_tests {
             "postgresql://u:p@db:5432/pyratite?sslmode=require",
             "host=localhost dbname=pyratite",
         ] {
-            assert_eq!(database_url(Some(url.to_string())).unwrap(), url);
+            assert_eq!(database_url(url.to_string()).unwrap(), url);
         }
         for url in [
             "sqlite:///data/pyratite.db",
@@ -396,7 +431,7 @@ mod database_url_tests {
             "pyratite.db".to_string(),
             ":memory:".to_string(),
         ] {
-            assert_eq!(database_url(Some(url.clone())).unwrap(), url);
+            assert_eq!(database_url(url.clone()).unwrap(), url);
         }
         for url in ["postgres://localhost/pyratite", "postgresql://db/pyratite"] {
             let e = err(url);
@@ -418,5 +453,93 @@ mod database_url_tests {
         assert!(!missing.exists());
         let dir = std::env::temp_dir();
         assert!(err(&format!("sqlite://{}", dir.display())).contains("directory"));
+    }
+}
+
+#[cfg(test)]
+mod dev_tests {
+    use std::collections::HashMap;
+
+    use secrecy::ExposeSecret;
+
+    use super::ServerConfig;
+
+    fn dev(vars: &[(&str, &str)]) -> ServerConfig {
+        let vars: HashMap<String, String> = vars
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        ServerConfig::dev_from_lookup(|key| vars.get(key).cloned()).unwrap()
+    }
+
+    /// The database URL every test passes: the build's default only parses
+    /// on SQLite builds without touching a server, which these tests never
+    /// open.
+    const DB: (&str, &str) = ("DATABASE_URL", pyratite::dev::DATABASE_URL);
+
+    #[test]
+    fn dev_defaults_come_from_the_pyratite_crate() {
+        let config = dev(&[DB]);
+        assert!(config.dev);
+        assert_eq!(config.bind_addr, pyratite::dev::BIND);
+        assert_eq!(config.cookie_domain, "", "host-only cookies");
+        assert_eq!(config.auth_ui_origin, "http://localhost:3000");
+        assert_eq!(config.pepper.expose_secret(), pyratite::dev::PEPPER);
+        assert_eq!(config.database_url.expose_secret(), pyratite::dev::DATABASE_URL);
+        assert!(config.allow_served_inline);
+        assert!(config.session_cors_origins.is_empty());
+        assert!(config.oauth_as.is_none());
+        assert_eq!(
+            config.bare_identifier_directory,
+            Some(pyratite_engine::DEFAULT_DIRECTORY_ID)
+        );
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn dev_needs_no_environment_on_sqlite() {
+        let config = ServerConfig::dev_from_lookup(|_| None).unwrap();
+        assert_eq!(config.database_url.expose_secret(), "sqlite://./pyratite.db");
+    }
+
+    #[test]
+    fn the_auth_ui_follows_the_bind_port() {
+        let config = dev(&[DB, ("PYRATITE_BIND", "127.0.0.1:4100")]);
+        assert_eq!(config.auth_ui_origin, "http://localhost:4100");
+    }
+
+    #[test]
+    fn the_environment_overrides_dev_defaults() {
+        let config = dev(&[
+            DB,
+            ("PYRATITE_BIND", "[::1]:4200"),
+            ("PYRATITE_AUTH_UI_ORIGIN", "http://localhost:5173"),
+            ("PYRATITE_COOKIE_DOMAIN", "dev.test"),
+            ("PYRATITE_PEPPER", "mine"),
+            ("PYRATITE_ALLOW_SERVED_INLINE", "0"),
+            ("PYRATITE_SESSION_CORS_ORIGINS", "http://localhost:5173"),
+        ]);
+        assert_eq!(config.bind_addr, "[::1]:4200");
+        assert_eq!(config.auth_ui_origin, "http://localhost:5173");
+        assert_eq!(config.cookie_domain, "dev.test");
+        assert_eq!(config.pepper.expose_secret(), "mine");
+        assert!(!config.allow_served_inline);
+        assert_eq!(config.session_cors_origins, ["http://localhost:5173"]);
+    }
+
+    #[test]
+    fn serve_defaults_are_unchanged() {
+        let vars: HashMap<&str, &str> = HashMap::from([DB]);
+        let config = ServerConfig::from_lookup(
+            |key| vars.get(key).map(|v| v.to_string()),
+            &super::Defaults::SERVE,
+        )
+        .unwrap();
+        assert!(!config.dev);
+        assert_eq!(config.bind_addr, "0.0.0.0:3000");
+        assert_eq!(config.cookie_domain, ".panit.dev");
+        assert_eq!(config.auth_ui_origin, "https://auth.panit.dev");
+        assert_eq!(config.pepper.expose_secret(), "dev-pepper-change-me");
+        assert!(!config.allow_served_inline);
     }
 }

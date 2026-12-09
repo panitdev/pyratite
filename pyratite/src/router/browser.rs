@@ -64,6 +64,8 @@ impl FactorPolicy {
 /// handlers locally (`EmbeddedProvider`), ignored when it proxies to a
 /// remote pyratite-server (`RemoteProvider`).
 pub struct BrowserRouterConfig {
+    /// `Domain` of the session cookies. Empty leaves them host-only, as in
+    /// development on `localhost` (`crate::dev`).
     pub cookie_domain: String,
     pub session_ttl: Duration,
     /// Origin the auth UI is served from. Sole allowed origin for the

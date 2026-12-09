@@ -173,6 +173,7 @@ pub async fn harness_at(
         allow_served_inline: true,
         multi_account,
         oauth_as: Some(settings),
+        dev: false,
     });
 
     let app = pyratite_server::api::router(embedded, config)

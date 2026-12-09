@@ -86,6 +86,7 @@ async fn test_app_with_engine(
         allow_served_inline: inline,
         multi_account,
         oauth_as: None,
+        dev: false,
     });
 
     let app = pyratite_server::api::router(embedded, config)

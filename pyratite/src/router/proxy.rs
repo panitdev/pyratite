@@ -306,16 +306,20 @@ fn pyratite_cookies(cookie_header: &str) -> Option<String> {
 ///
 /// A cookie upstream left host-only stays host-only: it is already scoped
 /// to this host once it arrives here, and adding a `Domain` would widen it
-/// to every subdomain of `local_domain`.
+/// to every subdomain of `local_domain`. An empty `local_domain` makes every
+/// cookie host-only, dropping upstream's `Domain`.
 fn rewrite_cookie_domain(set_cookie: &str, local_domain: &str) -> String {
     let mut result = String::with_capacity(set_cookie.len() + local_domain.len());
 
     for part in set_cookie.split(';') {
+        let is_domain = part.trim().to_ascii_lowercase().starts_with("domain=");
+        if is_domain && local_domain.is_empty() {
+            continue;
+        }
         if !result.is_empty() {
             result.push(';');
         }
-        let trimmed = part.trim();
-        if trimmed.to_ascii_lowercase().starts_with("domain=") {
+        if is_domain {
             result.push_str(&format!(" Domain={local_domain}"));
         } else {
             result.push_str(part);
@@ -335,6 +339,15 @@ mod tests {
         let result = rewrite_cookie_domain(input, "app.example.com");
         assert!(result.contains("Domain=app.example.com"));
         assert!(!result.contains("auth.example.com"));
+    }
+
+    #[test]
+    fn an_empty_local_domain_makes_cookies_host_only() {
+        let input = "pyratite_session=abc; Domain=.panit.dev; Path=/; HttpOnly";
+        assert_eq!(
+            rewrite_cookie_domain(input, ""),
+            "pyratite_session=abc; Path=/; HttpOnly"
+        );
     }
 
     #[test]

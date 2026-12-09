@@ -109,6 +109,7 @@ async fn listening_as() -> (
             enable_oidc: true,
             cimd_fetcher: None,
         }),
+        dev: false,
     });
 
     let app = pyratite_server::api::router(embedded, config).await.unwrap();

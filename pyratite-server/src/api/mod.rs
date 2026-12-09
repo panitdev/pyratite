@@ -31,7 +31,9 @@ fn check_startup_coherence(
     return_origins: &[String],
     engine_resource_count: i64,
 ) -> anyhow::Result<()> {
-    if return_origins.is_empty() {
+    // In development the server's own origin is the auth UI and inline flow
+    // start is the point, so neither warning below is news.
+    if return_origins.is_empty() && !config.dev {
         warn!(
             "no redirect-mode consumer return_origins are registered (see `pyratite-server svc create --origin`); \
              every GET /login redirect will fail return_to validation until one is"
@@ -51,7 +53,7 @@ fn check_startup_coherence(
         );
     }
 
-    if config.allow_served_inline {
+    if config.allow_served_inline && !config.dev {
         warn!(
             "PYRATITE_ALLOW_SERVED_INLINE=1: served+inline is acknowledged (architecture.md §6). \
              Credential entry is proxied through the consuming service's origin — central sees \

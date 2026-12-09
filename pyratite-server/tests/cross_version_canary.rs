@@ -145,6 +145,7 @@ async fn test_app_inner(database_url: &str, ) -> (axum::Router, Arc<pyratite_eng
             enable_oidc: true,
             cimd_fetcher: None,
         }),
+        dev: false,
     });
 
     let app = pyratite_server::api::router(embedded, config)
