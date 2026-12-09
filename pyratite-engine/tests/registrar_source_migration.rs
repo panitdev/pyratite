@@ -12,11 +12,15 @@
 // starts from one baseline (migrations/sqlite) and has no such history.
 #![cfg(feature = "postgres")]
 
+#[path = "support/test_db.rs"]
+mod test_db;
+
 use diesel::connection::SimpleConnection;
 use diesel::sql_types::Text;
-use diesel::{Connection, PgConnection, QueryableByName, RunQueryDsl};
+use diesel::{Connection, QueryableByName, RunQueryDsl};
 use diesel_migrations::MigrationHarness;
 use pyratite_engine::MIGRATIONS;
+use test_db::Conn;
 use uuid::Uuid;
 
 const BEFORE: &str = "00000000000019";
@@ -30,7 +34,7 @@ struct Source {
     registration_source: String,
 }
 
-fn source(conn: &mut PgConnection) -> String {
+fn source(conn: &mut Conn) -> String {
     diesel::sql_query(format!(
         "SELECT registration_source FROM pyratite.oauth_client WHERE client_id = '{CLIENT}'"
     ))
@@ -39,7 +43,7 @@ fn source(conn: &mut PgConnection) -> String {
     .registration_source
 }
 
-fn insert_client(conn: &mut PgConnection, id: &str, source: &str, first_party: bool) -> bool {
+fn insert_client(conn: &mut Conn, id: &str, source: &str, first_party: bool) -> bool {
     conn.batch_execute(&format!(
         "INSERT INTO pyratite.oauth_client (client_id, client_name, redirect_uris, scopes, \
              registration_source, registrar_service_id, first_party, scope_ceiling_explicit) \
@@ -49,7 +53,7 @@ fn insert_client(conn: &mut PgConnection, id: &str, source: &str, first_party: b
     .is_ok()
 }
 
-fn migrate_to(conn: &mut PgConnection, last: &str) {
+fn migrate_to(conn: &mut Conn, last: &str) {
     loop {
         let pending = conn.pending_migrations(MIGRATIONS).unwrap();
         let next = pending.first().expect("migration missing");
@@ -72,7 +76,7 @@ fn scratch_url(base: &str, name: &str) -> String {
 fn registrar_clients_are_renamed_and_constrained() {
     let base = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
     let name = format!("pyratite_registrar_migration_{}", Uuid::now_v7().simple());
-    let mut admin = PgConnection::establish(&base).unwrap();
+    let mut admin = Conn::establish(&base).unwrap();
     diesel::sql_query(format!("CREATE DATABASE {name}"))
         .execute(&mut admin)
         .unwrap();
@@ -88,7 +92,7 @@ fn registrar_clients_are_renamed_and_constrained() {
 }
 
 fn exercise(url: &str) {
-    let mut conn = PgConnection::establish(url).unwrap();
+    let mut conn = Conn::establish(url).unwrap();
     migrate_to(&mut conn, BEFORE);
     assert!(insert_client(&mut conn, CLIENT, "platform", false));
 

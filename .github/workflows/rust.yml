@@ -78,9 +78,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install libpq
-        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libpq-dev
-
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2

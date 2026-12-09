@@ -510,8 +510,8 @@ fn url_scheme(database_url: &str) -> Option<&str> {
 /// rather than as a confusing connection error (or, on SQLite, a new file
 /// named after a PostgreSQL URL).
 ///
-/// PostgreSQL builds take `postgres://` or `postgresql://` URLs, or libpq
-/// `key=value` connection strings. SQLite builds take `sqlite://path`,
+/// PostgreSQL builds take `postgres://` or `postgresql://` URLs, or
+/// `key=value` connection strings (the libpq format, parsed by tokio-postgres). SQLite builds take `sqlite://path`,
 /// `sqlite:path` or a bare file path, and the file's directory must exist:
 /// SQLite creates the file but not its directory, and creating one silently
 /// would hide a mistyped path or an unmounted volume.
@@ -661,15 +661,21 @@ async fn sqlite_recyclable(
     Ok(())
 }
 
-/// Runs pending migrations on a dedicated blocking connection, holding a
-/// lock across them so that concurrent starts migrate once.
+/// Runs pending migrations on a dedicated connection, holding a lock across
+/// them so that concurrent starts migrate once.
+///
+/// The connection is the runtime's own `AsyncPgConnection` (tokio-postgres)
+/// behind diesel-async's blocking wrapper, which the synchronous migration
+/// harness needs; the build links no libpq. The wrapper blocks on the current
+/// runtime's handle, so it runs on a blocking thread.
 #[cfg(feature = "postgres")]
 pub(crate) async fn run_migrations(database_url: String) -> Result<(), anyhow::Error> {
     use diesel::{Connection, RunQueryDsl};
+    use diesel_async::async_connection_wrapper::AsyncConnectionWrapper;
     use diesel_migrations::MigrationHarness;
 
     tokio::task::spawn_blocking(move || {
-        let mut conn = diesel::PgConnection::establish(&database_url)?;
+        let mut conn = AsyncConnectionWrapper::<DbConn>::establish(&database_url)?;
         // Hold the lock on this dedicated connection across all migration transactions.
         diesel::sql_query("SELECT pg_advisory_lock(1937076839, 1)").execute(&mut conn)?;
         conn.run_pending_migrations(crate::MIGRATIONS)

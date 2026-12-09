@@ -33,11 +33,6 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      # pyratite-server links libpq in the default (PostgreSQL) build, and the
-      # dry run builds it.
-      - name: Install libpq
-        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libpq-dev
-
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: obi1kenobi/cargo-semver-checks-action@v2

@@ -20,7 +20,7 @@ Pyratite has no tool that moves data from one backend to the other. Choose befor
 | Cargo | `cargo build --release -p pyratite-server` | `cargo build --release -p pyratite-server --no-default-features --features sqlite` |
 | Docker | `docker build -t pyratite .` | `docker build --target runtime-sqlite -t pyratite:sqlite .` |
 | Published image tags | `latest`, `1.2.3`, `main`, `sha-…` | the same with `-sqlite`: `latest-sqlite`, `1.2.3-sqlite`, … |
-| Runtime libraries | libpq | none; SQLite is compiled in |
+| Runtime libraries | none; the PostgreSQL client is pure Rust | none; SQLite is compiled in |
 
 The SQLite build bundles its own SQLite (3.50) and never uses the system library. Pyratite's queries need SQLite 3.44 or later, so do not switch it to a system SQLite that is older.
 
@@ -28,7 +28,7 @@ The SQLite build bundles its own SQLite (3.50) and never uses the system library
 
 | Build | Accepts | Default when unset |
 | --- | --- | --- |
-| PostgreSQL | `postgres://…`, `postgresql://…`, or a libpq `key=value` string | `postgres://localhost/pyratite` |
+| PostgreSQL | `postgres://…`, `postgresql://…`, or a `key=value` connection string | `postgres://localhost/pyratite` |
 | SQLite | `sqlite://path`, `sqlite:path`, or a bare file path | `sqlite://./pyratite.db`, `pyratite.db` in the working directory |
 
 `sqlite:///data/pyratite.db` is the absolute path `/data/pyratite.db`; `sqlite://./pyratite.db` is relative to the working directory. Pyratite creates the database file and runs migrations on first start, but it does not create the file's directory: a missing directory stops startup, so a mistyped path or an unmounted volume is not silently replaced by an empty database.

@@ -22,9 +22,14 @@
 use diesel::Connection;
 use diesel::connection::SimpleConnection;
 
-/// A blocking connection of this build's backend.
+/// A blocking connection of this build's backend. On PostgreSQL it is the
+/// engine's tokio-postgres connection behind diesel-async's blocking wrapper,
+/// so tests link no libpq; see [`pg_blocking`].
 #[cfg(feature = "postgres")]
-pub type Conn = diesel::PgConnection;
+pub type Conn = diesel_async::async_connection_wrapper::AsyncConnectionWrapper<
+    diesel_async::AsyncPgConnection,
+    pg_blocking::Driver,
+>;
 /// A blocking connection of this build's backend.
 #[cfg(feature = "sqlite")]
 pub type Conn = diesel::SqliteConnection;
@@ -59,7 +64,7 @@ impl TestDb {
         let admin_url = std::env::var("DATABASE_URL")
             .expect("DATABASE_URL must name a PostgreSQL role that can create databases");
         let name = format!("pyratite_test_{}", uuid::Uuid::now_v7().simple());
-        diesel::PgConnection::establish(&admin_url)
+        Conn::establish(&admin_url)
             .unwrap()
             .batch_execute(&format!("CREATE DATABASE {name}"))
             .unwrap();
@@ -101,7 +106,7 @@ impl TestDb {
 impl Drop for TestDb {
     #[cfg(feature = "postgres")]
     fn drop(&mut self) {
-        if let Ok(mut admin) = diesel::PgConnection::establish(&self.admin_url) {
+        if let Ok(mut admin) = Conn::establish(&self.admin_url) {
             let _ = admin.batch_execute(&format!(
                 "DROP DATABASE IF EXISTS {} WITH (FORCE)",
                 self.name
@@ -146,7 +151,7 @@ fn sqlite_path(url: &str) -> &str {
 pub fn connect(url: &str) -> Conn {
     #[cfg(feature = "postgres")]
     {
-        diesel::PgConnection::establish(url).unwrap()
+        Conn::establish(url).unwrap()
     }
     #[cfg(feature = "sqlite")]
     {
@@ -169,6 +174,69 @@ pub async fn async_connect(url: &str) -> AsyncConn {
         let mut conn = AsyncConn::establish(sqlite_path(url)).await.unwrap();
         conn.batch_execute(SQLITE_PRAGMAS).await.unwrap();
         conn
+    }
+}
+
+/// Blocking on PostgreSQL futures from test code, inside or outside an async
+/// test.
+///
+/// diesel-async's default wrapper blocks on the ambient tokio runtime, which
+/// panics when called from an async test, where these fixtures are mostly
+/// used. Instead, each connection's tokio-postgres driver task and socket
+/// live on one background runtime, and queries are polled on the calling
+/// thread: a query only exchanges messages with that driver task, so it needs
+/// no runtime of its own. Blocking an async test's thread this way is what
+/// the sync connection did before, and is harmless in tests.
+#[cfg(feature = "postgres")]
+pub mod pg_blocking {
+    use std::future::Future;
+    use std::sync::{Arc, OnceLock};
+    use std::task::{Context, Poll, Wake, Waker};
+
+    pub struct Driver;
+
+    fn runtime() -> &'static tokio::runtime::Runtime {
+        static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+        RUNTIME.get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .thread_name("test-db-postgres")
+                .enable_all()
+                .build()
+                .unwrap()
+        })
+    }
+
+    struct Unpark(std::thread::Thread);
+
+    impl Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+
+    impl diesel_async::async_connection_wrapper::BlockOn for Driver {
+        fn block_on<F: Future>(&self, future: F) -> F::Output {
+            // Connecting spawns the driver task and registers the socket:
+            // both go to the background runtime.
+            let _runtime = runtime().enter();
+            let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+            let mut cx = Context::from_waker(&waker);
+            // Called from inside an async test's task, a budgeted future
+            // would, once that task's coop budget runs out, defer its wakeup
+            // until the task yields, which it never does while blocked here.
+            let mut future = std::pin::pin!(tokio::task::unconstrained(future));
+            loop {
+                if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
+                    return output;
+                }
+                std::thread::park();
+            }
+        }
+
+        fn get_runtime() -> Self {
+            Driver
+        }
     }
 }
 

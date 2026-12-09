@@ -5,11 +5,15 @@
 // starts from one baseline (migrations/sqlite) and has no such history.
 #![cfg(feature = "postgres")]
 
+#[path = "support/test_db.rs"]
+mod test_db;
+
 use diesel::connection::SimpleConnection;
 use diesel::sql_types::Bool;
-use diesel::{Connection, PgConnection, QueryableByName, RunQueryDsl};
+use diesel::{Connection, QueryableByName, RunQueryDsl};
 use diesel_migrations::MigrationHarness;
 use pyratite_engine::MIGRATIONS;
+use test_db::Conn;
 use uuid::Uuid;
 
 const DEFAULT_DIRECTORY: &str = "00000000-0000-0000-0000-000000000001";
@@ -23,7 +27,7 @@ struct Assertion {
     ok: bool,
 }
 
-fn assert_sql(conn: &mut PgConnection, expression: &str) {
+fn assert_sql(conn: &mut Conn, expression: &str) {
     assert!(
         diesel::sql_query(format!("SELECT ({expression}) AS ok"))
             .get_result::<Assertion>(conn)
@@ -33,17 +37,17 @@ fn assert_sql(conn: &mut PgConnection, expression: &str) {
     );
 }
 
-fn scratch(test: impl FnOnce(&mut PgConnection)) {
+fn scratch(test: impl FnOnce(&mut Conn)) {
     let base = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
     let name = format!("pyratite_directories_{}", Uuid::now_v7().simple());
-    let mut admin = PgConnection::establish(&base).unwrap();
+    let mut admin = Conn::establish(&base).unwrap();
     admin
         .batch_execute(&format!("CREATE DATABASE {name}"))
         .unwrap();
     let mut url = url::Url::parse(&base).unwrap();
     url.set_path(&format!("/{name}"));
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut conn = PgConnection::establish(url.as_str()).unwrap();
+        let mut conn = Conn::establish(url.as_str()).unwrap();
         loop {
             let pending = conn.pending_migrations(MIGRATIONS).unwrap();
             let next = pending.first().expect("migration 21 missing");
@@ -63,14 +67,14 @@ fn scratch(test: impl FnOnce(&mut PgConnection)) {
     }
 }
 
-fn migrate(conn: &mut PgConnection) {
+fn migrate(conn: &mut Conn) {
     let pending = conn.pending_migrations(MIGRATIONS).unwrap();
     let next = pending.first().unwrap();
     assert_eq!(next.name().version().to_string(), "00000000000022");
     conn.run_migration(next).unwrap();
 }
 
-fn seed(conn: &mut PgConnection) {
+fn seed(conn: &mut Conn) {
     conn.batch_execute(&format!(
         r#"INSERT INTO pyratite.identity (id, username, display_name, avatar_url, state, created_at, updated_at)
          VALUES ('{ALICE}', 'Alice', 'Alice Example', 'https://example.test/alice.png', 'active', now(), now()),
@@ -85,7 +89,7 @@ fn seed(conn: &mut PgConnection) {
     )).unwrap();
 }
 
-fn assert_seeded(conn: &mut PgConnection) {
+fn assert_seeded(conn: &mut Conn) {
     assert_sql(
         conn,
         &format!(

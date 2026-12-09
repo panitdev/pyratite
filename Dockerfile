@@ -2,10 +2,6 @@
 
 FROM rust:1-bookworm AS builder
 
-RUN apt-get update \
-    && apt-get install --yes --no-install-recommends libpq-dev \
-    && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /usr/src/pyratite
 
 COPY . .
@@ -19,7 +15,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # SQLite variant: `docker build --target runtime-sqlite .`. These stages sit
 # before `runtime` so that a build without `--target` still produces the
 # PostgreSQL image, unchanged. SQLite is compiled in (bundled), so neither
-# stage needs libpq or a system SQLite.
+# stage needs a system SQLite.
 FROM rust:1-bookworm AS builder-sqlite
 
 WORKDIR /usr/src/pyratite
@@ -58,11 +54,12 @@ EXPOSE 3000
 ENTRYPOINT ["/usr/local/bin/pyratite-server"]
 CMD ["serve"]
 
-# PostgreSQL variant (the default target).
+# PostgreSQL variant (the default target). The PostgreSQL client is pure
+# Rust (tokio-postgres), so no client library is installed.
 FROM debian:bookworm-slim AS runtime
 
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ca-certificates libpq5 \
+    && apt-get install --yes --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system pyratite \
     && useradd --system --gid pyratite --no-create-home --home-dir /nonexistent pyratite

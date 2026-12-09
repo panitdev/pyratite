@@ -16,17 +16,21 @@
 
 #![allow(clippy::redundant_field_names)] // false positive from `QueryableByName`
 
+#[path = "support/test_db.rs"]
+mod test_db;
+
 use std::collections::HashMap;
 use std::time::Duration;
 
 use diesel::sql_types::{BigInt, Bool, Nullable, Text, Uuid as SqlUuid};
 use diesel::connection::SimpleConnection;
-use diesel::{Connection, PgConnection, QueryableByName, RunQueryDsl};
+use diesel::{Connection, QueryableByName, RunQueryDsl};
 use diesel_migrations::MigrationHarness;
 use secrecy::SecretString;
 use pyratite_engine::oauth::{NewOauthClient, RefreshGrant, RegistrationSource, ResourceSource};
 use pyratite_engine::types::IdentityId;
 use pyratite_engine::{AuthError, Engine, EngineConfig, PepperConfig, MIGRATIONS};
+use test_db::Conn;
 use uuid::Uuid;
 
 const LAST_LEGACY: &str = "00000000000011";
@@ -80,11 +84,11 @@ struct Bound {
     registration_id: Uuid,
 }
 
-fn count(conn: &mut PgConnection, sql: &str) -> i64 {
+fn count(conn: &mut Conn, sql: &str) -> i64 {
     diesel::sql_query(sql).get_result::<Count>(conn).unwrap().n
 }
 
-fn registration(conn: &mut PgConnection, uri: &str) -> Registration {
+fn registration(conn: &mut Conn, uri: &str) -> Registration {
     diesel::sql_query(format!(
         "SELECT id, registration_source, service_id, registrar_service_id, \
                 cardinality(allowed_cimd_client_ids)::BIGINT AS cimd, dcr_enabled, cimd_open \
@@ -94,7 +98,7 @@ fn registration(conn: &mut PgConnection, uri: &str) -> Registration {
     .unwrap()
 }
 
-fn bound(conn: &mut PgConnection, sql: &str) -> HashMap<String, Uuid> {
+fn bound(conn: &mut Conn, sql: &str) -> HashMap<String, Uuid> {
     diesel::sql_query(sql)
         .load::<Bound>(conn)
         .unwrap()
@@ -103,13 +107,13 @@ fn bound(conn: &mut PgConnection, sql: &str) -> HashMap<String, Uuid> {
         .collect()
 }
 
-fn revert_to(conn: &mut PgConnection, last: &str) {
+fn revert_to(conn: &mut Conn, last: &str) {
     while conn.applied_migrations().unwrap()[0].to_string() != last {
         conn.revert_last_migration(MIGRATIONS).unwrap();
     }
 }
 
-fn migrate_to(conn: &mut PgConnection, last: &str) {
+fn migrate_to(conn: &mut Conn, last: &str) {
     loop {
         let pending = conn.pending_migrations(MIGRATIONS).unwrap();
         let next = pending.first().expect("legacy migration missing");
@@ -124,7 +128,7 @@ fn migrate_to(conn: &mut PgConnection, last: &str) {
 /// The world as migration 11 left it: one resource registered for another
 /// service, one URI that was deleted and registered again an hour ago, and
 /// grants issued against each — plus some for a URI no longer registered.
-fn seed_legacy(conn: &mut PgConnection) {
+fn seed_legacy(conn: &mut Conn) {
     conn.batch_execute(&format!(
         r#"
         INSERT INTO pyratite.service (id, name, token_hash, created_at) VALUES
@@ -231,7 +235,7 @@ fn scratch_url(base: &str, name: &str) -> String {
 async fn legacy_resources_become_registrations_with_bound_grants() {
     let base = std::env::var("DATABASE_URL").expect("DATABASE_URL must be set");
     let name = format!("pyratite_registration_migration_{}", Uuid::now_v7().simple());
-    let mut admin = PgConnection::establish(&base).unwrap();
+    let mut admin = Conn::establish(&base).unwrap();
     diesel::sql_query(format!("CREATE DATABASE {name}"))
         .execute(&mut admin)
         .unwrap();
@@ -246,7 +250,7 @@ async fn legacy_resources_become_registrations_with_bound_grants() {
 }
 
 async fn exercise(url: String) {
-    let mut conn = PgConnection::establish(&url).unwrap();
+    let mut conn = Conn::establish(&url).unwrap();
     migrate_to(&mut conn, LAST_LEGACY);
     seed_legacy(&mut conn);
     // The legacy upgrade is checked at 21; the engine needs the full schema.

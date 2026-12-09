@@ -11,9 +11,17 @@ categories.workspace = true
 readme = "README.md"
 
 # The storage backend, chosen at compile time. Exactly one must be enabled.
+# PostgreSQL goes through tokio-postgres only (diesel's `postgres_backend`,
+# not `postgres`), so the build links no libpq; migrations run over
+# diesel-async's connection wrapper.
 [features]
 default = ["postgres"]
-postgres = ["diesel/postgres", "diesel-async/postgres", "diesel_migrations/postgres"]
+postgres = [
+    "diesel/postgres_backend",
+    "diesel-async/postgres",
+    "diesel-async/async-connection-wrapper",
+    "diesel_migrations/postgres",
+]
 sqlite = [
     "diesel/sqlite",
     "diesel/returning_clauses_for_sqlite_3_35",
