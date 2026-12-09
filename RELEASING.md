@@ -211,6 +211,23 @@ package needs its own first manual publish and Trusted Publisher entry, and the
 workflow filename is `publish-npm.yml`. Publish the platform packages before
 the wrapper.
 
+For `@pyratite/server`, that means five packages. Take the four `npm-server-*`
+artifacts of a `workflow_dispatch` run on `main` (the run stops at the dry run),
+then:
+
+```sh
+npm login
+npm publish pyratite-server-darwin-arm64-0.1.0.tgz --access public
+npm publish pyratite-server-linux-arm64-0.1.0.tgz --access public
+npm publish pyratite-server-linux-x64-0.1.0.tgz --access public
+npm publish pyratite-server-win32-x64-0.1.0.tgz --access public
+npm publish npm/server --access public
+```
+
+Add a Trusted Publisher (`panitdev/pyratite`, `publish-npm.yml`, no
+environment) to each of the five, then revoke the token. Later versions
+publish from the tag.
+
 ## npm Packages
 
 Two TypeScript packages are published to npmjs.com under the `@pyratite` scope. Each has its own version and its own release tag:

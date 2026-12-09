@@ -1,13 +1,24 @@
 {
   "name": "@pyratite/server",
   "version": "0.1.0",
-  "private": true,
   "description": "pyratite-server for local development, as an npm package. Not for production.",
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/panitdev/pyratite.git",
     "directory": "npm/server"
+  },
+  "homepage": "https://github.com/panitdev/pyratite",
+  "keywords": ["pyratite", "authentication", "auth", "development", "server"],
+  "bin": {
+    "pyratite-server": "bin/pyratite-server.js"
+  },
+  "files": ["bin/"],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "optionalDependencies": {
     "@pyratite/server-darwin-arm64": "0.1.0",
