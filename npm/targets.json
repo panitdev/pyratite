@@ -19,7 +19,7 @@
     "darwin-arm64": {
       "os": "darwin",
       "cpu": "arm64",
-      "runner": "macos-14",
+      "runner": "macos-15",
       "target": "aarch64-apple-darwin",
       "build": "cargo"
     },
