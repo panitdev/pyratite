@@ -1,14 +1,12 @@
-# @panit/pyratite-auth-react
+# @pyratite/auth-react
 
-Shared sign-in for the Auth UI and embedded apps, built on `@panit/pyratite-client`
+Shared sign-in for the Auth UI and embedded apps, built on `@pyratite/client`
 0.4.0 or later. A framework-independent controller owns flow transitions; React parts render
 native elements without styles, routing, animation, icons, or translation dependencies.
 
-Install from JSR with `bunx jsr add @panit/pyratite-auth-react`. For npm-compatible
-installs, configure `@jsr:registry=https://npm.jsr.io` in `.npmrc` and use
-`"@panit/pyratite-auth-react": "npm:@jsr/panit__pyratite-auth-react@^0.3.0"`.
+Install with `bun add @pyratite/auth-react` (or `npm install @pyratite/auth-react`).
 React is a peer dependency (18.3 or 19). The controller is also exported separately
-from `@panit/pyratite-auth-react/controller`.
+from `@pyratite/auth-react/controller`.
 
 ## Inline sign-in
 
@@ -19,12 +17,12 @@ init needs `allow_inline`. CORS permission for session reads alone is insufficie
 
 ```tsx
 import { useEffect, useState } from "react";
-import { PyratiteClient } from "@panit/pyratite-client";
+import { PyratiteClient } from "@pyratite/client";
 import {
   AuthController, AuthRoot, AuthStage, AuthForm, AuthError,
   IdentifierInput, IdentifierDisplay, PasswordInput, TotpInput,
   PassphraseInput, UsernameInput, MethodButton, RestartButton, useAuth,
-} from "@panit/pyratite-auth-react";
+} from "@pyratite/auth-react";
 
 function Login({ pyratiteUrl, onComplete }) {
   const [controller] = useState(() => new AuthController({
@@ -190,9 +188,8 @@ supply accessible labels and localized copy, or use `useAuth()` plus
 bun run typecheck
 bun test
 bun run build
-npx jsr publish --dry-run
+bun pm pack --dry-run
 ```
 
-The release workflow runs these checks and publishes to JSR from a release tag
-`@panit/pyratite-auth-react@0.3.0` on `main`. Configure the JSR package's GitHub Actions
-publishing connection to `panitdev/pyratite` before the first release.
+The release workflow runs these checks and publishes to npm from a release tag
+such as `@pyratite/auth-react@0.3.0` on `main`. See `RELEASING.md` in the repository root.

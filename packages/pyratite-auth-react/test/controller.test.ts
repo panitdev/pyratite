@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { PyratiteClient } from "@panit/pyratite-client";
+import { PyratiteClient } from "@pyratite/client";
 import type { AuthOptions } from "../src/controller.js";
 import { AuthController } from "../src/controller.js";
 

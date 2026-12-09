@@ -1,5 +1,5 @@
-import { PyratiteError } from "@panit/pyratite-client";
-import type { FlowInit, FlowResult, IdentifyResult, LoginOptions, RegistrationInfo, PyratiteClient } from "@panit/pyratite-client";
+import { PyratiteError } from "@pyratite/client";
+import type { FlowInit, FlowResult, IdentifyResult, LoginOptions, RegistrationInfo, PyratiteClient } from "@pyratite/client";
 
 /** The browser API used by the controller; injectable for tests and custom transports. */
 export type AuthClient = Pick<PyratiteClient,

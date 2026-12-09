@@ -1,5 +1,7 @@
 # Release Guide
 
+This guide covers the Rust crates first, then the npm packages ([npm Packages](#npm-packages)).
+
 This repository publishes three crates to crates.io in lockstep under a single shared version:
 
 - `pyratite-engine`
@@ -143,4 +145,58 @@ If the uploaded crates contain a bug or bad build artifact, you cannot overwrite
 3. **Patch the issue**, bump the version to a new patch release (e.g. `0.2.1`), and execute the standard release workflow from step 1 for all crates.
 
 *(Yanking prevents new projects from resolving to this version without breaking existing builds that have locked to it.)*
+
+---
+
+## npm Packages
+
+Two TypeScript packages are published to npmjs.com under the `@pyratite` scope. Each has its own version and its own release tag:
+
+| Package | Directory | Tag | Workflow |
+|---|---|---|---|
+| `@pyratite/client` | `packages/pyratite-client` | `@pyratite/client@<version>` | `publish-pyratite-client.yml` |
+| `@pyratite/auth-react` | `packages/pyratite-auth-react` | `@pyratite/auth-react@<version>` | `publish-pyratite-auth-react.yml` |
+
+Like the crates, they publish over npm Trusted Publishing (OIDC). No npm token lives in repository secrets, and npm adds provenance attestations automatically.
+
+> **Remember:** npm versions are immutable too. A published version cannot be overwritten, and the same version number can never be reused, even after `npm unpublish`. Use `npm deprecate` instead of unpublishing.
+
+### Releasing a package
+
+1. Bump `version` in the package's `package.json`. `@pyratite/auth-react` depends on the client as `workspace:^`. Packing rewrites that to `^<client version>`, so a client release that auth-react needs must be published to npm **before** auth-react.
+2. Run `bun install` so `bun.lock` matches (CI installs with `--frozen-lockfile`), then commit and push to `main`.
+3. Check locally from the package directory:
+   ```sh
+   bun run typecheck && bun test && bun run build
+   bun pm pack --dry-run
+   ```
+4. Tag and push. The tag must point at a commit on `main`:
+   ```sh
+   git tag @pyratite/client@0.4.1
+   git push origin @pyratite/client@0.4.1
+   ```
+5. In **Actions**, the workflow checks the tag against `package.json`, typechecks, builds, tests, packs with `bun pm pack` (which resolves `workspace:` ranges), and publishes the tarball with `npm publish`.
+
+Starting the workflow manually from a branch (`workflow_dispatch`) runs every step up to `npm publish --dry-run` and publishes nothing. To publish manually, select the tag under "Use workflow from".
+
+### First-time setup / adding a package
+
+Trusted Publishing can only be configured on a package that already exists on npm, so a new package's first version is published by hand:
+
+1. Make sure the npm organization `pyratite` exists and that your npm account can publish to it.
+2. From the package directory, on a clean checkout of `main`:
+   ```sh
+   npm login
+   bun run build
+   bun pm pack --destination /tmp/pyratite-pack
+   npm publish /tmp/pyratite-pack/<name>-<version>.tgz
+   ```
+   Publish `@pyratite/client` before `@pyratite/auth-react`.
+3. On npmjs.com, open each package's **Settings → Trusted Publisher → GitHub Actions** and enter:
+   - **Organization or user:** `panitdev`
+   - **Repository:** `pyratite`
+   - **Workflow filename:** the package's workflow from the table above
+   - **Environment:** *(leave blank, as for crates)*
+4. Under the same settings, set **Publishing access** to require two-factor authentication and disallow tokens, so only the workflow can publish. Then log out or revoke any token you created.
+5. Push a tag for the next version to confirm the workflow publishes.
 

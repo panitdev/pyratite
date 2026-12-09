@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PyratiteClient } from "@panit/pyratite-client";
+import { PyratiteClient } from "@pyratite/client";
 import { AuthController, AuthRoot, AuthStage, AuthForm, IdentifierInput, UsernameInput, PasswordInput, MethodButton, IdentifierDisplay, RegistrationDomain } from "../src/index.js";
 
 test("unstyled parts render localized labels and native autocomplete without starting during SSR", () => {

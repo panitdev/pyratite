@@ -1,4 +1,4 @@
-# @panit/pyratite-client
+# @pyratite/client
 
 Browser client for the [Pyratite](https://docs.pyratite.panit.dev) authentication API. Covers the browser-facing v1 surface: login flows, session management, second-factor enrollment, and password changes.
 
@@ -13,17 +13,15 @@ with a service token; never ship service tokens to a browser.
 ## Install
 
 ```bash
-bunx jsr add @panit/pyratite-client@^0.4.0
+bun add @pyratite/client
 # or
-npx jsr add @panit/pyratite-client@^0.4.0
+npm install @pyratite/client
 ```
-
-For npm-compatible consumers, use `npm:@jsr/panit__pyratite-client@^0.4.0`.
 
 ## Usage
 
 ```ts
-import { PyratiteClient, PyratiteError } from "@panit/pyratite-client";
+import { PyratiteClient, PyratiteError } from "@pyratite/client";
 
 const pyratite = new PyratiteClient({ baseUrl: "https://auth.example.com" });
 ```
@@ -157,7 +155,7 @@ Use this client only in backend code. Each request authenticates with a bearer
 service token, omits browser cookies, and rejects redirects.
 
 ```ts
-import { PyratiteServiceClient } from "@panit/pyratite-client";
+import { PyratiteServiceClient } from "@pyratite/client";
 
 const service = new PyratiteServiceClient({
   baseUrl: "https://auth.example.com",
