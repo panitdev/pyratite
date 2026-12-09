@@ -25,11 +25,15 @@ enum Cli {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::from_default_env())
-        .init();
-
     let cli = Cli::parse();
+
+    // `dev` logs at info unless RUST_LOG says otherwise, so its development
+    // warning and listening address show without any configuration.
+    let filter = match (&cli, std::env::var_os("RUST_LOG")) {
+        (Cli::Dev(_), None) => EnvFilter::new("info"),
+        _ => EnvFilter::from_default_env(),
+    };
+    tracing_subscriber::fmt().with_env_filter(filter).init();
     let config = match &cli {
         Cli::Dev(args) => config::ServerConfig::dev_from_lookup(|key| args.lookup(key))?,
         _ => config::ServerConfig::from_env()?,
