@@ -1,5 +1,5 @@
 {
-  "$comment": "What the npm pipeline (.github/workflows/publish-npm.yml) builds. Each kind is one artifact (an executable or an addon) shipped as @pyratite/<kind>-<platform> packages behind the @pyratite/<kind> wrapper in npm/<kind>. A platform says how to build for it and which os/cpu/libc its packages declare.",
+  "$comment": "What the npm pipeline (.github/workflows/publish-npm.yml) builds. Each kind is shipped as @pyratite/<kind>-<platform> packages behind the @pyratite/<kind> wrapper in npm/<kind>; each of its builds is one cargo build of its package, and every build lands in the platform package's bin/. A platform says how to build for it and which os/cpu/libc its packages declare. glibc pins the oldest glibc a gnu build links against, through cargo-zigbuild.",
   "platforms": {
     "linux-x64": {
       "os": "linux",
@@ -11,6 +11,42 @@
     "linux-arm64": {
       "os": "linux",
       "cpu": "arm64",
+      "runner": "ubuntu-latest",
+      "target": "aarch64-unknown-linux-musl",
+      "build": "zigbuild",
+      "emulate": "arm64"
+    },
+    "linux-x64-gnu": {
+      "os": "linux",
+      "cpu": "x64",
+      "libc": "glibc",
+      "runner": "ubuntu-latest",
+      "target": "x86_64-unknown-linux-gnu",
+      "glibc": "2.28",
+      "build": "zigbuild"
+    },
+    "linux-x64-musl": {
+      "os": "linux",
+      "cpu": "x64",
+      "libc": "musl",
+      "runner": "ubuntu-latest",
+      "target": "x86_64-unknown-linux-musl",
+      "build": "zigbuild"
+    },
+    "linux-arm64-gnu": {
+      "os": "linux",
+      "cpu": "arm64",
+      "libc": "glibc",
+      "runner": "ubuntu-latest",
+      "target": "aarch64-unknown-linux-gnu",
+      "glibc": "2.28",
+      "build": "zigbuild",
+      "emulate": "arm64"
+    },
+    "linux-arm64-musl": {
+      "os": "linux",
+      "cpu": "arm64",
+      "libc": "musl",
       "runner": "ubuntu-latest",
       "target": "aarch64-unknown-linux-musl",
       "build": "zigbuild",
@@ -35,11 +71,31 @@
     "server": {
       "description": "The pyratite-server executable (SQLite, for development) for {platform}. Install @pyratite/server instead.",
       "package": "pyratite-server",
-      "cargo_args": ["--no-default-features", "--features", "sqlite"],
       "artifact": "executable",
-      "binary": "pyratite-server",
+      "builds": [
+        { "cargo_args": ["--no-default-features", "--features", "sqlite"], "file": "pyratite-server" }
+      ],
       "smoke": "npm/scripts/smoke-server.sh",
       "platforms": ["linux-x64", "linux-arm64", "darwin-arm64", "win32-x64"]
+    },
+    "node": {
+      "description": "The @pyratite/node native addon (SQLite and PostgreSQL builds) for {platform}. Install @pyratite/node instead.",
+      "package": "pyratite-node",
+      "artifact": "addon",
+      "rustflags": "-C target-feature=-crt-static",
+      "builds": [
+        { "cargo_args": ["--no-default-features", "--features", "sqlite"], "file": "pyratite.sqlite.node" },
+        { "cargo_args": ["--no-default-features", "--features", "postgres"], "file": "pyratite.postgres.node" }
+      ],
+      "smoke": "npm/scripts/smoke-node.sh",
+      "platforms": [
+        "linux-x64-gnu",
+        "linux-x64-musl",
+        "linux-arm64-gnu",
+        "linux-arm64-musl",
+        "darwin-arm64",
+        "win32-x64"
+      ]
     }
   }
 }

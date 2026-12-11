@@ -23,9 +23,6 @@ for (const [kind, spec] of Object.entries(kinds)) {
       target: p.target,
       build: p.build,
       emulate: p.emulate ?? "",
-      package: spec.package,
-      cargo_args: spec.cargo_args.join(" "),
-      binary: spec.binary + (p.os === "win32" ? ".exe" : ""),
       smoke: spec.smoke,
     });
   }

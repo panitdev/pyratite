@@ -1,6 +1,6 @@
 // Fails unless every npm package version equals the crates' version, every
-// wrapper pins its platform packages to exactly that version, and (given a
-// tag) the tag names it too:
+// wrapper that lists its platform packages pins them to exactly that
+// version, and (given a tag) the tag names it too:
 //
 //   node npm/scripts/check-versions.mjs [--tag pyratite@v0.2.0]
 //
@@ -27,7 +27,9 @@ for (const path of npmPackageJsons()) {
     problems.push(`${path}: version ${pkg.version} is not Cargo.toml's ${version}`);
   }
   const kind = Object.keys(kinds).find((k) => pkg.name === `@pyratite/${k}`);
-  if (!kind) continue;
+  // pack-wrapper.mjs sets the pins when it packs; a wrapper that lists
+  // them itself must list exactly those.
+  if (!kind || !pkg.optionalDependencies) continue;
   const expected = kinds[kind].platforms.map((platform) => platformPackage(kind, platform)).sort();
   const pinned = Object.keys(pkg.optionalDependencies ?? {}).sort();
   if (JSON.stringify(pinned) !== JSON.stringify(expected)) {

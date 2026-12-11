@@ -1,7 +1,6 @@
 {
   "name": "@pyratite/node",
   "version": "0.1.0",
-  "private": true,
   "description": "Pyratite authentication embedded in your Node, Bun or Deno process, through a native addon: the trusted API and the browser routes as a Fetch handler.",
   "license": "MIT",
   "repository": {

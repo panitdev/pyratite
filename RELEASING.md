@@ -37,6 +37,7 @@ find . -name Cargo.toml -not -path './target/*' -not -path '*/node_modules/*' \
 # 3. Update the native npm packages, which share the crates' version
 find npm -name package.json -not -path '*/node_modules/*' \
   -exec sed -i "s/\"$OLD\"/\"$NEW\"/g" {} +
+(cd npm/node && npm install --package-lock-only)
 
 # 4. Verify no lingering references remain (must output nothing)
 grep -rn "$OLD" --include=Cargo.toml . | grep -v -e target/ -e node_modules/
@@ -156,8 +157,9 @@ If the uploaded crates contain a bug or bad build artifact, you cannot overwrite
 ## Native npm Packages
 
 The native npm packages under `npm/` carry Rust builds: `@pyratite/server` (the
-`pyratite-server` executable, for development) and its per-platform
-packages. They have **no version of their own**: every `package.json` in `npm/`
+`pyratite-server` executable, for development), `@pyratite/node` (the native
+addon, a SQLite and a PostgreSQL build in each platform package), and their
+per-platform packages. They have **no version of their own**: every `package.json` in `npm/`
 carries the crates' version, and they release on the same `pyratite@v<version>`
 tag through `.github/workflows/publish-npm.yml`, separately from
 `publish-crates.yml`, so an npm failure never blocks the crates.
@@ -169,15 +171,23 @@ On the tag, the workflow:
 
 1. checks that the tagged commit is on `main` and that the tag, `Cargo.toml`
    and every `npm/**/package.json` name one version;
-2. builds every kind for every platform in `npm/targets.json` (Linux static
-   musl through cargo-zigbuild, macOS on arm64, Windows with MSVC) and
-   smoke-tests each build, emulating other Linux architectures with QEMU;
-3. assembles and packs each platform package, runs `npm publish --dry-run` on
-   all of them and the wrappers;
+2. builds every kind for every platform in `npm/targets.json` (Linux through
+   cargo-zigbuild: the server static musl, the addon for glibc 2.28 and for
+   musl; macOS on arm64; Windows with MSVC) and smoke-tests each build,
+   emulating other Linux architectures with QEMU. Addon builds are loaded in
+   a Debian bullseye or Alpine Node container of their libc;
+3. assembles and packs each platform package and the wrappers
+   (`npm/scripts/pack-wrapper.mjs` pins the platform packages and rewrites
+   `file:` dependencies), runs `npm publish --dry-run` on all of them;
 4. publishes each kind in its own job: the platform packages, then the
    wrapper, with provenance. A kind is published only if every one of its
    platform builds succeeded, and a failed build of one kind does not hold
    back another.
+
+`@pyratite/node` depends on `@pyratite/client` (`file:` in the repository,
+`^<client version>` once packed). Release that client version first: the
+workflow refuses to publish any of `@pyratite/node` while it is missing from
+npm.
 
 A wrapper still marked `"private": true` holds its kind back: it is built and
 checked but nothing of it is published. Started from a branch
@@ -193,9 +203,12 @@ a wrapper on npm whose platform packages are missing fails to install.
 
 ```sh
 npm publish pyratite-server-linux-x64-0.2.0.tgz --access public
-# ...the other missing platform packages, then the wrapper:
-npm publish npm/server --access public
+# ...the other missing platform packages, then the wrapper, packed as CI packs it:
+npm publish "$(node npm/scripts/pack-wrapper.mjs --kind server --out /tmp/wrapper)" --access public
 ```
+
+For `@pyratite/node`, build the wrapper before packing it: build
+`packages/pyratite-client`, then `npm ci && npm run build` in `npm/node`.
 
 A broken build that reached npm cannot be replaced. Deprecate it and release a
 new version, as for the TypeScript packages:
@@ -227,6 +240,22 @@ npm publish npm/server --access public
 Add a Trusted Publisher (`panitdev/pyratite`, `publish-npm.yml`, no
 environment) to each of the five, then revoke the token. Later versions
 publish from the tag.
+
+For `@pyratite/node`, that means seven packages, after `@pyratite/client`
+0.4.1 (the version `npm/node` pins) is on npm. Take the six `npm-node-*`
+artifacts of a `workflow_dispatch` run on `main`, then:
+
+```sh
+npm login
+for p in darwin-arm64 linux-arm64-gnu linux-arm64-musl linux-x64-gnu linux-x64-musl win32-x64; do
+  npm publish "pyratite-node-$p-0.1.0.tgz" --access public
+done
+(cd packages/pyratite-client && bun install && bun run build)
+(cd npm/node && npm ci && npm run build)
+npm publish "$(node npm/scripts/pack-wrapper.mjs --kind node --out /tmp/wrapper)" --access public
+```
+
+Add the same Trusted Publisher to each of the seven, then revoke the token.
 
 ## npm Packages
 

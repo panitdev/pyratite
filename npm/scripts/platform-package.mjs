@@ -1,18 +1,19 @@
-// Assembles one platform package from the template and a built artifact:
+// Assembles one platform package from the template and the files build.mjs
+// collected:
 //
 //   node npm/scripts/platform-package.mjs --kind server --platform linux-x64 \
-//     --artifact target/x86_64-unknown-linux-musl/release/pyratite-server --out dist/server-linux-x64
+//     --artifacts dist/build --out dist/server-linux-x64
 //
 // Writes <out>/package.json (name, version, os, cpu and libc filled in),
-// <out>/README.md, <out>/LICENSE and the artifact under <out>/bin/.
+// <out>/README.md, <out>/LICENSE and every file of --artifacts under <out>/bin/.
 
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { NPM_DIR, args, platformPackage, targets, workspaceVersion } from "./lib.mjs";
 
-const { kind, platform, artifact, out } = args();
-if (!kind || !platform || !artifact || !out) {
-  throw new Error("usage: platform-package.mjs --kind K --platform P --artifact FILE --out DIR");
+const { kind, platform, artifacts, out } = args();
+if (!kind || !platform || !artifacts || !out) {
+  throw new Error("usage: platform-package.mjs --kind K --platform P --artifacts DIR --out DIR");
 }
 const { platforms, kinds } = targets();
 const spec = kinds[kind];
@@ -37,9 +38,12 @@ if (target.libc) pkg.libc = [target.libc];
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(join(out, "bin"), { recursive: true });
-const file = join(out, "bin", basename(artifact));
-copyFileSync(artifact, file);
-if (spec.artifact === "executable") chmodSync(file, 0o755);
+const exe = spec.artifact === "executable" && target.os === "win32" ? ".exe" : "";
+for (const { file: name } of spec.builds) {
+  const file = join(out, "bin", name + exe);
+  copyFileSync(join(artifacts, name + exe), file);
+  if (spec.artifact === "executable") chmodSync(file, 0o755);
+}
 pkg.files = ["bin/"];
 writeFileSync(join(out, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`);
 writeFileSync(join(out, "README.md"), `# ${name}\n\n${description}\n`);

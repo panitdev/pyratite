@@ -12,9 +12,11 @@
 // failed partway.
 
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NPM_DIR, platformPackage, readJson, targets, workspaceVersion } from "./lib.mjs";
+import { packWrapper } from "./pack-wrapper.mjs";
 
 const argv = process.argv.slice(2);
 const dryRun = argv.includes("--dry-run");
@@ -26,19 +28,19 @@ if (!packs) throw new Error("usage: publish.mjs --packs DIR [--kind K] [--dry-ru
 const version = workspaceVersion();
 const npm = (...args) => execFileSync("npm", args, { stdio: "inherit", shell: process.platform === "win32" });
 
-function published(name) {
+function published(name, at = version) {
   try {
-    execFileSync("npm", ["view", `${name}@${version}`, "version"], { stdio: "pipe" });
+    execFileSync("npm", ["view", `${name}@${at}`, "version"], { stdio: "pipe" });
     return true;
   } catch {
     return false;
   }
 }
 
-function publish(name, spec) {
-  if (dryRun) return npm("publish", spec, "--dry-run", "--access", "public");
+function publish(name, tarball) {
+  if (dryRun) return npm("publish", tarball, "--dry-run", "--access", "public");
   if (published(name)) return console.log(`${name}@${version} is already on npm; skipped`);
-  npm("publish", spec, "--access", "public", "--provenance");
+  npm("publish", tarball, "--access", "public", "--provenance");
 }
 
 const { kinds } = targets();
@@ -61,11 +63,21 @@ for (const [kind, spec] of Object.entries(kinds)) {
     console.log(`${wrapper.name} is private; its ${tarballs.length} platform packages are not published`);
     continue;
   }
+
+  const packed = packWrapper(kind, mkdtempSync(join(tmpdir(), `pyratite-${kind}-wrapper-`)));
+  const missing = packed.local.filter((dep) => !published(dep.name, dep.version));
+  if (missing.length) {
+    const what = missing.map((dep) => `${dep.name}@${dep.version}`).join(", ");
+    // Checked before any platform package goes out, so a missing
+    // dependency leaves nothing of the kind half-published.
+    if (!dryRun) throw new Error(`${wrapper.name} needs ${what} on npm; publish it first`);
+    console.log(`warning: ${what} is not on npm yet; ${wrapper.name} cannot be published until it is`);
+  }
+
   for (const { name, file } of tarballs) publish(name, file);
   if (held) {
-    console.log(`${wrapper.name} is private: packed, not publishable yet`);
-    npm("pack", wrapperDir, "--dry-run");
+    console.log(`${wrapper.name} is private: packed (${packed.file}), not publishable yet`);
   } else {
-    publish(wrapper.name, wrapperDir);
+    publish(wrapper.name, packed.file);
   }
 }

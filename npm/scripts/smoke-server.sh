@@ -3,11 +3,15 @@
 # with nothing configured, wait for /health, and check that it created and
 # migrated its SQLite database. Runs on Linux, macOS and Windows (Git Bash).
 #
-#   npm/scripts/smoke-server.sh path/to/pyratite-server [port]
+#   npm/scripts/smoke-server.sh DIR [platform]
+#
+# DIR holds the build (pyratite-server, or pyratite-server.exe), as
+# build.mjs collects it.
 set -euo pipefail
 
-binary=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
-port=${2:-39123}
+binary=$(cd "$1" && pwd)/pyratite-server
+[ -f "$binary" ] || binary=$binary.exe
+port=39123
 dir=$(mktemp -d)
 cd "$dir"
 
