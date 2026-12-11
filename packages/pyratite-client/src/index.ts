@@ -40,7 +40,17 @@ export {
   type IdentityLookup,
   type ServiceRegisterSubmit,
   type ServicePasswordSubmit,
-  type IssuedSession,
   type DomainResult,
   type DirectoryDomain,
 } from "./service.js";
+
+export type {
+  AuthProvider,
+  BrowserSession,
+  IdentityLink,
+  IssuedSession,
+  LinkAuth,
+  LinkSeed,
+  ProfilePatch,
+  RegisterRequest,
+} from "./provider.js";

@@ -3,7 +3,7 @@ import { PyratiteServiceClient } from "../src/index.js";
 import type { Identity, IssuedSession } from "../src/index.js";
 
 const identity: Identity = {
-  id: "identity-id", username: "alice", display_name: "Alice", avatar_url: null,
+  id: "identity-id", directory_id: "directory-id", username: "alice", display_name: "Alice", avatar_url: null,
   state: "active", created_at: "2026-12-02T00:00:00Z", updated_at: "2026-12-02T00:00:00Z",
 };
 
@@ -52,7 +52,7 @@ describe("service API", () => {
   test("authenticates an identifier and returns the issued session and token", async () => {
     const issued: IssuedSession = {
       session: {
-        id: "session-id", identity, directory_id: "directory-id", directory_kind: "managed",
+        id: "session-id", identity, directory_id: "directory-id", directory_kind: "managed", username: "alice",
         address: "alice@example.com", address_id: "address-id", authenticated_via: "password",
         issued_at: "2026-12-02T00:00:00Z", expires_at: "2026-12-03T00:00:00Z",
       },

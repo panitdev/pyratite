@@ -17,18 +17,18 @@ export { embedded, EmbeddedPyratite, type RequestInfo } from "./embedded.js";
 export { expressHandler, fastifyPlugin, type FastifyInstanceLike } from "./adapters.js";
 export { PyratiteNodeError, type PyratiteErrorFields, type PyratiteNodeErrorCode } from "./errors.js";
 export { PLATFORMS, type Backend } from "./loader.js";
-// Generated from the Rust binding by the napi-rs CLI (src/native.d.ts).
+// The trusted API's interface and types, shared with @pyratite/client.
 export type {
+  AuthProvider,
   BrowserSession,
-  HttpRequest,
-  HttpResponse,
   Identity,
   IdentityLink,
   IssuedSession,
   LinkAuth,
   LinkSeed,
   ProfilePatch,
-  PyratiteConfig,
   RegisterRequest,
   Session,
-} from "./native.js";
+} from "@pyratite/client";
+// Generated from the Rust binding by the napi-rs CLI (src/native.d.ts).
+export type { HttpRequest, HttpResponse, PyratiteConfig } from "./native.js";

@@ -99,7 +99,7 @@ export interface Identity {
   display_name: string
   avatar_url: Nullable<string>
   /** `"active"` or `"disabled"`. */
-  state: string
+  state: 'active' | 'disabled'
   created_at: string
   updated_at: string
 }
@@ -224,10 +224,11 @@ export interface Session {
   identity: Identity
   issued_at: string
   expires_at: string
-  authenticated_via: string
+  /** `"password"`, `"external"`, or a method a newer engine added. */
+  authenticated_via: 'password' | 'external' | (string & {})
   directory_id: string
   /** `"open"` or `"managed"`. */
-  directory_kind: string
+  directory_kind: 'open' | 'managed'
   username: string
   /** The canonical address, or `null` until the directory has a domain. */
   address: Nullable<string>

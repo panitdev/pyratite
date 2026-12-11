@@ -3,7 +3,8 @@
 //! Field names and value formats follow the service API's JSON, which
 //! `@pyratite/client` types: snake_case names, UUIDs and ISO 8601 times as
 //! strings. A value read from the addon and one read from a server look the
-//! same, so app code can move between the two.
+//! same, so app code can move between the two. `npm/node/test/types.ts`
+//! fails to compile if the generated typings drift from `@pyratite/client`'s.
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use napi::bindgen_prelude::Null;
@@ -36,6 +37,7 @@ pub struct Identity {
     #[napi(js_name = "avatar_url")]
     pub avatar_url: Nullable<String>,
     /// `"active"` or `"disabled"`.
+    #[napi(ts_type = "'active' | 'disabled'")]
     pub state: String,
     #[napi(js_name = "created_at")]
     pub created_at: String,
@@ -68,12 +70,13 @@ pub struct Session {
     pub issued_at: String,
     #[napi(js_name = "expires_at")]
     pub expires_at: String,
-    #[napi(js_name = "authenticated_via")]
+    /// `"password"`, `"external"`, or a method a newer engine added.
+    #[napi(js_name = "authenticated_via", ts_type = "'password' | 'external' | (string & {})")]
     pub authenticated_via: String,
     #[napi(js_name = "directory_id")]
     pub directory_id: String,
     /// `"open"` or `"managed"`.
-    #[napi(js_name = "directory_kind")]
+    #[napi(js_name = "directory_kind", ts_type = "'open' | 'managed'")]
     pub directory_kind: String,
     pub username: String,
     /// The canonical address, or `null` until the directory has a domain.

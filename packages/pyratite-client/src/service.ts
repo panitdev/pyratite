@@ -1,4 +1,14 @@
-import { errorFromResponse } from "./errors.js";
+import { PyratiteError, errorFromResponse } from "./errors.js";
+import type {
+  AuthProvider,
+  BrowserSession,
+  IdentityLink,
+  IssuedSession,
+  LinkAuth,
+  LinkSeed,
+  ProfilePatch,
+  RegisterRequest,
+} from "./provider.js";
 import type { Identity, Session } from "./types.js";
 
 /** Server-only credentials. Never pass a service token to browser code. */
@@ -12,20 +22,12 @@ export type IdentityLookup =
   | { identifier: string; directory_id?: never; username?: never }
   | { directory_id: string; username: string; identifier?: never };
 
-export interface ServiceRegisterSubmit {
-  identifier: string;
-  password: string;
-  display_name: string;
-}
+/** The body of `POST /v1/register`: a {@link RegisterRequest}. */
+export type ServiceRegisterSubmit = RegisterRequest;
 
 export interface ServicePasswordSubmit {
   identifier: string;
   password: string;
-}
-
-export interface IssuedSession {
-  session: Session;
-  token: string;
 }
 
 export interface DomainResult {
@@ -41,8 +43,21 @@ export interface DirectoryDomain {
   verified_at: string | null;
 }
 
-/** Server-side client for directory-aware service API calls. */
-export class PyratiteServiceClient {
+/**
+ * Server-side client for the service API: the trusted {@link AuthProvider}
+ * over HTTP, like Rust's `pyratite::remote()`, plus the directory-aware
+ * lookups only the service API has.
+ *
+ * Each method needs a grant on the service token: `introspect` to verify
+ * and resolve sessions, `revoke` to revoke them, `identity_read` for
+ * lookups and the links list, `identity_write` for profiles, `direct_auth`
+ * for registration and password sign-in, `external_auth` to sign in through
+ * a link, `external_link` to link and unlink, and `domain_read` for domains.
+ * A missing grant is `forbidden`.
+ *
+ * Errors are {@link PyratiteError}s, with the response's `status`.
+ */
+export class PyratiteServiceClient implements AuthProvider {
   readonly baseUrl: string;
   private readonly serviceToken: string;
   private readonly fetch: typeof fetch;
@@ -51,6 +66,52 @@ export class PyratiteServiceClient {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.serviceToken = options.serviceToken;
     this.fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+  }
+
+  /**
+   * Requires `introspect`. A missing token rejects with `invalid_token`
+   * without a request. Unlike Rust's `RemoteProvider`, this does not cache.
+   */
+  async verifySession(token: string | null | undefined): Promise<Session> {
+    if (!token) throw new PyratiteError("invalid_token", 0, "no session token");
+    return this.verifyBrowserCookie(token);
+  }
+
+  /** Requires `introspect`. */
+  async verifyBrowserCookie(token: string): Promise<Session> {
+    return this.request<Session>("/v1/sessions/verify", "POST", { token });
+  }
+
+  /** Requires `introspect`. */
+  async resolveBrowserSession(token: string, selector?: string | null): Promise<BrowserSession> {
+    return this.request<BrowserSession>("/v1/sessions/resolve-browser", "POST", {
+      token,
+      account_id: selector ?? null,
+    });
+  }
+
+  /** Requires `revoke`. */
+  async revokeSession(token: string): Promise<void> {
+    await this.request<void>("/v1/sessions/revoke", "POST", { token });
+  }
+
+  /** Requires `revoke`. */
+  async revokeAllSessions(identityId: string): Promise<number> {
+    const { revoked } = await this.request<{ revoked: number }>(
+      `/v1/identities/${segment(identityId)}/revoke-sessions`,
+      "POST",
+    );
+    return revoked;
+  }
+
+  /** Requires `identity_read`. */
+  async identity(id: string): Promise<Identity> {
+    return this.request<Identity>(`/v1/identities/${segment(id)}`, "GET");
+  }
+
+  /** Requires `identity_read`. A bare name resolves in the server's bare-identifier directory. */
+  async identityByIdentifier(identifier: string): Promise<Identity> {
+    return this.getIdentity({ identifier });
   }
 
   /** Requires `identity_read`. A bare username must include its directory. */
@@ -65,25 +126,82 @@ export class PyratiteServiceClient {
     return this.request<Identity>(`/v1/identities?${params}`, "GET");
   }
 
+  /** Requires `identity_write`. */
+  async updateProfile(id: string, patch: ProfilePatch): Promise<Identity> {
+    return this.request<Identity>(`/v1/identities/${segment(id)}/profile`, "PATCH", patch);
+  }
+
   /** Requires `direct_auth`. */
-  async register(body: ServiceRegisterSubmit): Promise<Identity> {
-    return this.request<Identity>("/v1/register", "POST", body);
+  async register(request: RegisterRequest): Promise<Identity> {
+    return this.request<Identity>("/v1/register", "POST", request);
   }
 
   /** Requires `direct_auth`. The issued token belongs on the server. */
-  async authenticatePassword(body: ServicePasswordSubmit): Promise<IssuedSession> {
+  async registerAndAuthenticate(request: RegisterRequest): Promise<IssuedSession> {
+    return this.request<IssuedSession>("/v1/register-and-authenticate", "POST", request);
+  }
+
+  /** Requires `direct_auth`. The issued token belongs on the server. */
+  async authenticatePassword(identifier: string, password: string): Promise<IssuedSession>;
+  /** @deprecated Pass `identifier` and `password` as arguments, as {@link AuthProvider} does. */
+  async authenticatePassword(body: ServicePasswordSubmit): Promise<IssuedSession>;
+  async authenticatePassword(
+    identifier: string | ServicePasswordSubmit,
+    password?: string,
+  ): Promise<IssuedSession> {
+    const body = typeof identifier === "string" ? { identifier, password } : identifier;
     return this.request<IssuedSession>("/v1/authenticate/password", "POST", body);
   }
 
+  /** Requires `external_auth`. */
+  async authenticateByLink(provider: string, subject: string, seed: LinkSeed): Promise<LinkAuth> {
+    const { session, token, created } = await this.request<IssuedSession & { created: boolean }>(
+      "/v1/authenticate/link",
+      "POST",
+      { provider, subject, seed: { identifier: seed.identifier, display_name: seed.display_name } },
+    );
+    return { issued: { session, token }, created };
+  }
+
+  /** Requires `external_link`. */
+  async linkIdentity(
+    identityId: string,
+    provider: string,
+    subject: string,
+    verified: boolean,
+  ): Promise<IdentityLink> {
+    return this.request<IdentityLink>(`/v1/identities/${segment(identityId)}/links`, "POST", {
+      provider,
+      subject,
+      verified,
+    });
+  }
+
+  /** Requires `identity_read`. */
+  async identityLinks(identityId: string): Promise<IdentityLink[]> {
+    return this.request<IdentityLink[]>(`/v1/identities/${segment(identityId)}/links`, "GET");
+  }
+
+  /** Requires `external_link`. */
+  async unlinkIdentity(identityId: string, provider: string, subject: string): Promise<void> {
+    await this.request<void>(`/v1/identities/${segment(identityId)}/links`, "DELETE", {
+      provider,
+      subject,
+    });
+  }
+
+  /** Does nothing: the server runs its own maintenance. */
+  async runMaintenance(): Promise<void> {}
+
   /** Reads domain ownership; requires `domain_read`. */
   async getDomain(name: string): Promise<DomainResult> {
-    return this.request<DomainResult>(`/v1/domains/${encodeURIComponent(name)}`, "GET");
+    return this.request<DomainResult>(`/v1/domains/${segment(name)}`, "GET");
   }
 
   /** Lists every domain a directory owns, verified or not; requires `domain_read`. */
   async getDirectoryDomains(directoryId: string): Promise<DirectoryDomain[]> {
     return this.request<DirectoryDomain[]>(
-      `/v1/directories/${encodeURIComponent(directoryId)}/domains`,
+      `/v1/directories/${segment(directoryId)}/domains`,
       "GET",
     );
   }
@@ -102,6 +220,11 @@ export class PyratiteServiceClient {
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
     if (!response.ok) throw await errorFromResponse(response);
+    if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   }
+}
+
+function segment(value: string): string {
+  return encodeURIComponent(value);
 }

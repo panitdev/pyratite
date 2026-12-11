@@ -1,19 +1,17 @@
-import { backendFor, loadAddon, type Backend } from "./loader.js";
 import type {
+  AuthProvider,
   BrowserSession,
-  HttpRequest,
-  HttpResponse,
   Identity,
   IdentityLink,
   IssuedSession,
   LinkAuth,
   LinkSeed,
   ProfilePatch,
-  Pyratite as NativePyratite,
-  PyratiteConfig,
   RegisterRequest,
   Session,
-} from "./native.js";
+} from "@pyratite/client";
+import { backendFor, loadAddon, type Backend } from "./loader.js";
+import type { HttpRequest, HttpResponse, Pyratite as NativePyratite, PyratiteConfig } from "./native.js";
 
 /** Facts about one request that a Fetch `Request` does not carry. */
 export interface RequestInfo {
@@ -32,10 +30,14 @@ const NULL_BODY = new Set([101, 103, 204, 205, 304]);
  * Pyratite, embedded in this process: the trusted API, and the browser
  * routes (`/v1/...`) as a Fetch handler. Open one with {@link embedded}.
  *
+ * It implements `@pyratite/client`'s {@link AuthProvider}, as its
+ * `PyratiteServiceClient` does over HTTP, so app code typed against
+ * `AuthProvider` runs on either.
+ *
  * Every method rejects with an `Error` whose `code` says what failed (see
  * `PyratiteNodeErrorCode`).
  */
-export class EmbeddedPyratite {
+export class EmbeddedPyratite implements AuthProvider {
   /** The storage backend, from the `databaseUrl` scheme. */
   readonly backend: Backend;
   readonly #native: NativePyratite;
@@ -102,9 +104,10 @@ export class EmbeddedPyratite {
     return this.#native.closed;
   }
 
-  // The trusted API: one method per Rust `AuthProvider` method. Results are
-  // shaped like the service API's JSON (snake_case fields, ISO 8601 times,
-  // `null` for absent values).
+  // The trusted API (`AuthProvider`): one method per Rust `AuthProvider`
+  // method. Results are shaped like the service API's JSON (snake_case
+  // fields, ISO 8601 times, `null` for absent values). Each `return` also
+  // checks that the generated typings fit @pyratite/client's types.
 
   /** The session `token` names. A missing or malformed token is `invalid_token`. */
   verifySession(token: string | null | undefined): Promise<Session> {

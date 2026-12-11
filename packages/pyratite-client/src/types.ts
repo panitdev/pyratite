@@ -7,11 +7,13 @@
 export type RegistrationMode = "open" | "invite" | "closed";
 
 /**
- * How the session was authenticated. Always `"password"` on the wire — factor
- * specifics (TOTP, passphrase, recovery) are recorded in the server audit log,
- * not the session, to keep the introspection contract append-only.
+ * How the session was authenticated: `"password"`, or `"external"` for a
+ * sign-in through an external link. Factor specifics (TOTP, passphrase,
+ * recovery) are recorded in the server audit log, not the session, to keep
+ * the introspection contract append-only. A newer server may send a method
+ * this list does not know yet.
  */
-export type AuthenticatedVia = "password";
+export type AuthenticatedVia = "password" | "external" | (string & {});
 
 /** Server-wide soft factor-enrollment policy (`PYRATITE_FACTOR_POLICY`). */
 export type FactorPolicyName = "none" | "totp" | "passphrase" | "both";
@@ -35,6 +37,8 @@ export type IdentityState = "active" | "disabled";
 export interface Identity {
   /** Identity UUID. */
   id: string;
+  /** UUID of the directory the identity belongs to. */
+  directory_id: string;
   /** Always lowercase. */
   username: string;
   display_name: string;
@@ -52,6 +56,8 @@ export type DirectoryKind = "open" | "managed";
 export interface Session {
   directory_id: string;
   directory_kind: DirectoryKind;
+  /** The identity's username in its directory. */
+  username: string;
   /** Canonical address, or null until the directory has a domain. */
   address: string | null;
   /** Stable address UUID, including for directories without a domain. */

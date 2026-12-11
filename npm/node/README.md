@@ -23,7 +23,11 @@ An instance has two faces:
 - **The trusted API**, for your server code: `verifySession(token)`,
   `authenticatePassword(identifier, password)`, `registerAndAuthenticate(...)`,
   `revokeSession(token)`, `identity(id)` and the rest of Pyratite's
-  `AuthProvider`. Results are shaped like the service API's JSON.
+  `AuthProvider`. Results are shaped like the service API's JSON. The
+  instance implements `@pyratite/client`'s `AuthProvider` interface, as that
+  package's `PyratiteServiceClient` does over HTTP, so code typed against
+  `AuthProvider` moves between embedded and a served `pyratite-server`
+  without changes.
 - **The browser routes** (`/v1/login`, `/v1/flows/...`, `/v1/whoami`,
   `/v1/logout`, ...), which `@pyratite/client` and `@pyratite/auth-react`
   call, as a Fetch handler: `auth.handler(request): Promise<Response>`. Rate
@@ -107,7 +111,10 @@ native addons: there, run `pyratite-server` and use `@pyratite/client`.
 
 ## Contributing
 
+`@pyratite/client` is linked from `packages/pyratite-client`; build it first.
+
 ```sh
+(cd packages/pyratite-client && bun install && bun run build)
 cd npm/node
 npm ci
 node scripts/build-addon.mjs   # addon/pyratite.{sqlite,postgres}.node, src/native.d.ts

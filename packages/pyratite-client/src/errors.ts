@@ -15,8 +15,13 @@ export type PyratiteErrorCode =
   | "not_found"
   | "username_taken"
   | "signup_not_allowed"
+  | "resource_already_registered"
+  | "resource_reserved"
+  | "precondition_failed"
+  | "scope_not_granted"
   | "unavailable"
   | "timeout"
+  | "internal_error"
   // Client-side codes (never sent by the server):
   | "unexpected_response";
 

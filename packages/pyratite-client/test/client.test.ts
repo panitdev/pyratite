@@ -7,10 +7,12 @@ const session: Session = {
   id: "018f9a1b-c2d3-4b5e-a6f7-d8e9f0a1b2c3",
   directory_id: "directory-id",
   directory_kind: "managed",
+  username: "alice",
   address: "alice@example.com",
   address_id: "address-id",
   identity: {
     id: "018f9a1b-2c3d-4e5f-a6b7-c8d9e0f1a2b3",
+    directory_id: "directory-id",
     username: "alice",
     display_name: "Alice",
     avatar_url: null,

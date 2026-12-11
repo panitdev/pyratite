@@ -3,6 +3,10 @@ name: Node addon
 # @pyratite/node end to end: the addon built for both backends, the package
 # built, and the same test run under Node LTS, Bun and Deno against SQLite
 # and PostgreSQL. The Express and Fastify adapters run under Node.
+#
+# @pyratite/node takes the AuthProvider interface from @pyratite/client
+# (linked with file:), so the client's service API runs here too, against a
+# pyratite-server built for SQLite.
 
 on:
   push:
@@ -13,6 +17,8 @@ on:
       - "pyratite/**"
       - "pyratite-engine/**"
       - "pyratite-node/**"
+      - "pyratite-server/**"
+      - "packages/pyratite-client/**"
       - "npm/node/**"
       - ".github/workflows/node.yml"
   pull_request:
@@ -22,6 +28,8 @@ on:
       - "pyratite/**"
       - "pyratite-engine/**"
       - "pyratite-node/**"
+      - "pyratite-server/**"
+      - "packages/pyratite-client/**"
       - "npm/node/**"
       - ".github/workflows/node.yml"
   workflow_dispatch:
@@ -78,6 +86,14 @@ jobs:
         with:
           deno-version: v2.x
 
+      # npm/node links @pyratite/client, whose types resolve from its
+      # build output.
+      - name: Build @pyratite/client
+        working-directory: packages/pyratite-client
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
       - run: npm ci
 
       - name: Build the addon (both backends)
@@ -99,3 +115,13 @@ jobs:
 
       - name: Deno
         run: npm run test:deno
+
+      - name: Build pyratite-server (SQLite)
+        working-directory: .
+        run: cargo build --package pyratite-server --no-default-features --features sqlite --target-dir target/sqlite
+
+      - name: "@pyratite/client against pyratite-server"
+        working-directory: packages/pyratite-client
+        env:
+          PYRATITE_SERVER_BINARY: ${{ github.workspace }}/target/sqlite/debug/pyratite-server
+        run: bun test

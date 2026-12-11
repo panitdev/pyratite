@@ -154,26 +154,47 @@ login and `recoverPassword` provides passphrase-authorized password recovery.
 Use this client only in backend code. Each request authenticates with a bearer
 service token, omits browser cookies, and rejects redirects.
 
-```ts
-import { PyratiteServiceClient } from "@pyratite/client";
+`PyratiteServiceClient` implements `AuthProvider`, the trusted Pyratite API.
+`@pyratite/node`'s embedded instance implements the same interface in-process,
+so code typed against `AuthProvider` runs against a server or embedded:
 
-const service = new PyratiteServiceClient({
+```ts
+import { PyratiteServiceClient, type AuthProvider } from "@pyratite/client";
+
+const auth: AuthProvider = new PyratiteServiceClient({
   baseUrl: "https://auth.example.com",
   serviceToken, // read from your server's secret configuration
 });
+const issued = await auth.authenticatePassword("alice@example.com", password);
+const session = await auth.verifySession(issued.token);
+await auth.revokeSession(issued.token);
+```
+
+The service client adds the lookups only the service API has:
+
+```ts
+const service = new PyratiteServiceClient({ baseUrl, serviceToken });
 const identity = await service.getIdentity({ identifier: "alice@example.com" });
 // Alternatively: getIdentity({ directory_id, username: "alice" }).
 const domain = await service.getDomain("example.com"); // requires domain_read
-const created = await service.register({
-  identifier: "bob@example.com", password, display_name: "Bob",
-});
-const issued = await service.authenticatePassword({
-  identifier: "alice@example.com", password,
-});
 ```
 
-Identity lookup requires `identity_read`; registration and authentication require
-`direct_auth`. `issued` contains `{ session, token }`; keep its token on the server.
+Each method needs a grant on the service token; without it the call fails
+with `forbidden`:
+
+| Grant | Methods |
+| --- | --- |
+| `introspect` | `verifySession`, `verifyBrowserCookie`, `resolveBrowserSession` |
+| `revoke` | `revokeSession`, `revokeAllSessions` |
+| `identity_read` | `identity`, `identityByIdentifier`, `getIdentity`, `identityLinks` |
+| `identity_write` | `updateProfile` |
+| `direct_auth` | `register`, `registerAndAuthenticate`, `authenticatePassword` |
+| `external_auth` | `authenticateByLink` |
+| `external_link` | `linkIdentity`, `unlinkIdentity` |
+| `domain_read` | `getDomain`, `getDirectoryDomains` |
+
+An `IssuedSession` is `{ session, token }`; keep its token on the server.
+`runMaintenance()` does nothing here: the server sweeps its own database.
 An unverified domain has `verified_at: null` and must not be treated as verified.
 
 ## Error handling
@@ -204,5 +225,8 @@ Exception: `whoami()` returns `null` on 401 instead of throwing, since "not logg
 ```bash
 bun install
 bun test          # unit tests (mocked fetch)
+# Also against a real server, built with the sqlite feature:
+cargo build -p pyratite-server --no-default-features --features sqlite
+PYRATITE_SERVER_BINARY=$PWD/../../target/debug/pyratite-server bun test
 bun run build     # emits dist/ (ESM + .d.ts)
 ```
