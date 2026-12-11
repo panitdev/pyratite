@@ -1,0 +1,101 @@
+name: Node addon
+
+# @pyratite/node end to end: the addon built for both backends, the package
+# built, and the same test run under Node LTS, Bun and Deno against SQLite
+# and PostgreSQL. The Express and Fastify adapters run under Node.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "pyratite/**"
+      - "pyratite-engine/**"
+      - "pyratite-node/**"
+      - "npm/node/**"
+      - ".github/workflows/node.yml"
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "pyratite/**"
+      - "pyratite-engine/**"
+      - "pyratite-node/**"
+      - "npm/node/**"
+      - ".github/workflows/node.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  e2e:
+    name: End to end (Node, Bun, Deno)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: pyratite
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:pyratite@localhost:5432/postgres
+      PYRATITE_REQUIRE_POSTGRES: "1"
+    defaults:
+      run:
+        working-directory: npm/node
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: node-addon
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - run: npm ci
+
+      - name: Build the addon (both backends)
+        run: node scripts/build-addon.mjs
+
+      # build-addon.mjs regenerates src/native.d.ts from the Rust source.
+      - name: Typings are up to date
+        run: git diff --exit-code -- src/native.d.ts
+
+      - run: npm run typecheck
+
+      - run: npm run build
+
+      - name: Node
+        run: npm test
+
+      - name: Bun
+        run: npm run test:bun
+
+      - name: Deno
+        run: npm run test:deno

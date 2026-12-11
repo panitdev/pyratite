@@ -1,0 +1,57 @@
+{
+  "name": "@pyratite/node",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pyratite authentication embedded in your Node, Bun or Deno process, through a native addon: the trusted API and the browser routes as a Fetch handler.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/panitdev/pyratite.git",
+    "directory": "npm/node"
+  },
+  "homepage": "https://github.com/panitdev/pyratite",
+  "keywords": [
+    "pyratite",
+    "authentication",
+    "auth",
+    "session",
+    "napi"
+  ],
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build:addon": "node scripts/build-addon.mjs",
+    "build": "tsc -p tsconfig.build.json && node -e \"require('fs').copyFileSync('src/native.d.ts','dist/native.d.ts')\"",
+    "typecheck": "tsc --noEmit",
+    "test": "node test/e2e.mjs && node test/adapters.mjs",
+    "test:bun": "bun test/e2e.mjs",
+    "test:deno": "deno run --allow-all test/e2e.mjs"
+  },
+  "napi": {
+    "binaryName": "pyratite"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "^3.12.0",
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.19.5",
+    "express": "^5.3.0",
+    "fastify": "^5.12.8",
+    "typescript": "^5.9.3"
+  }
+}
