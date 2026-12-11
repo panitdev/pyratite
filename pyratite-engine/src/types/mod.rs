@@ -175,11 +175,30 @@ impl From<AuthMethod> for String {
     }
 }
 
+/// A profile change. `None` leaves a field as it is. For `avatar_url`,
+/// `Some(None)` clears the avatar: in JSON, an absent `avatar_url` leaves it
+/// and `"avatar_url": null` clears it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProfilePatch {
     pub display_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub avatar_url: Option<Option<Url>>,
+}
+
+/// Deserializes a field that is present, `null` included, as `Some`. An
+/// absent field never reaches this, so `#[serde(default)]` makes it `None`.
+/// Plain serde reads `null` into an `Option<Option<T>>` as the outer `None`,
+/// which would make "clear" indistinguishable from "leave unchanged".
+fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug)]
@@ -261,6 +280,38 @@ impl LinkAuth {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn profile_patch_tells_a_null_avatar_from_an_absent_one() {
+        let patch = |json: &str| serde_json::from_str::<super::ProfilePatch>(json).unwrap();
+
+        let absent = patch(r#"{"display_name": "Bob"}"#);
+        assert_eq!(absent.display_name.as_deref(), Some("Bob"));
+        assert_eq!(absent.avatar_url, None);
+
+        assert_eq!(patch(r#"{"avatar_url": null}"#).avatar_url, Some(None));
+
+        let set = patch(r#"{"avatar_url": "https://example.com/a.png"}"#);
+        assert_eq!(
+            set.avatar_url,
+            Some(Some("https://example.com/a.png".parse().unwrap()))
+        );
+
+        assert!(serde_json::from_str::<super::ProfilePatch>(r#"{"avatar_url": "not a url"}"#).is_err());
+    }
+
+    #[test]
+    fn profile_patch_round_trips_through_json() {
+        for avatar_url in [None, Some(None), Some(Some("https://example.com/a.png".parse().unwrap()))] {
+            let patch = super::ProfilePatch {
+                display_name: None,
+                avatar_url: avatar_url.clone(),
+            };
+            let json = serde_json::to_string(&patch).unwrap();
+            let back: super::ProfilePatch = serde_json::from_str(&json).unwrap();
+            assert_eq!(back.avatar_url, avatar_url, "through {json}");
+        }
+    }
+
     use super::*;
 
     #[test]

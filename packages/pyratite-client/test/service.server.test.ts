@@ -211,8 +211,7 @@ describe.skipIf(!binary)("service API against pyratite-server", () => {
     expect(unchanged.avatar_url).toBe("https://example.com/bob.png");
   });
 
-  // The server reads `avatar_url: null` as "leave unchanged" (surge-cmz).
-  test.todo("clears an avatar with avatar_url: null", async () => {
+  test("clears an avatar with avatar_url: null", async () => {
     const identity = await client.register({ identifier: uniqueName(), password: PASSWORD, display_name: "Eve" });
     await client.updateProfile(identity.id, { avatar_url: "https://example.com/eve.png" });
     const cleared = await client.updateProfile(identity.id, { avatar_url: null });

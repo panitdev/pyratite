@@ -1,8 +1,9 @@
 //! DATABASE_URL=postgres://pyratite_test@127.0.0.1:55449/postgres cargo test -p pyratite-server --test provider_identifiers -- --ignored
 //! cargo test -p pyratite-server --no-default-features --features sqlite --test provider_identifiers
 //!
-//! The AuthProvider trait resolves identifiers across directories the same
-//! way in-process (EmbeddedProvider) and over the service API (RemoteProvider).
+//! The AuthProvider trait resolves identifiers across directories, and
+//! updates profiles, the same way in-process (EmbeddedProvider) and over the
+//! service API (RemoteProvider).
 
 #[path = "../../pyratite-engine/tests/support/test_db.rs"]
 mod test_db;
@@ -11,7 +12,7 @@ use axum::Router;
 use std::{sync::Arc, time::Duration};
 use pyratite::{
     AuthError, AuthProvider, EmbeddedConfig, EmbeddedProvider, LinkSeed, Password,
-    RegisterRequest, RemoteConfig, RemoteProvider,
+    ProfilePatch, RegisterRequest, RemoteConfig, RemoteProvider,
 };
 use pyratite_engine::ServiceToken;
 use pyratite_server::api::{AppState, service_v1};
@@ -188,6 +189,59 @@ async fn exercise_links(provider: &dyn AuthProvider, tag: &str, open: Uuid, mana
     assert_eq!(auth.issued.session.identity.directory_id, managed);
 }
 
+/// Set, keep and clear an avatar through `provider`: an absent `avatar_url`
+/// leaves it, `Some(None)` clears it.
+async fn exercise_profile(provider: &dyn AuthProvider, tag: &str) {
+    let identity = provider
+        .register(RegisterRequest {
+            identifier: format!("profile-{tag}"),
+            password: password("profile password"),
+            display_name: "Before".into(),
+        })
+        .await
+        .unwrap();
+    let avatar: url::Url = "https://example.com/avatar.png".parse().unwrap();
+
+    let set = provider
+        .update_profile(
+            identity.id,
+            ProfilePatch {
+                display_name: None,
+                avatar_url: Some(Some(avatar.clone())),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(set.avatar_url.as_ref(), Some(&avatar));
+    assert_eq!(set.display_name, "Before");
+
+    let renamed = provider
+        .update_profile(
+            identity.id,
+            ProfilePatch {
+                display_name: Some("After".into()),
+                avatar_url: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(renamed.display_name, "After");
+    assert_eq!(renamed.avatar_url.as_ref(), Some(&avatar), "an absent avatar_url keeps it");
+
+    let cleared = provider
+        .update_profile(
+            identity.id,
+            ProfilePatch {
+                display_name: None,
+                avatar_url: Some(None),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(cleared.avatar_url, None, "Some(None) clears it");
+    assert_eq!(cleared.display_name, "After");
+}
+
 #[tokio::test]
 #[cfg_attr(feature = "postgres", ignore = "requires PostgreSQL with CREATE DATABASE")]
 async fn providers_resolve_identifiers_across_directories() {
@@ -216,6 +270,7 @@ async fn providers_resolve_identifiers_across_directories() {
     let provider = embedded(&url, Some(open)).await;
     exercise(provider.as_ref(), "embedded", open, managed).await;
     exercise_links(provider.as_ref(), "embedded", open, managed).await;
+    exercise_profile(provider.as_ref(), "embedded").await;
 
     let lookup = strict.identity_by_identifier("alice-embedded").await;
     assert!(matches!(lookup, Err(AuthError::NotFound)), "{lookup:?}");
@@ -241,6 +296,7 @@ async fn providers_resolve_identifiers_across_directories() {
             token.hash(),
             vec![
                 "identity_read".into(),
+                "identity_write".into(),
                 "direct_auth".into(),
                 "external_auth".into(),
             ],
@@ -270,4 +326,5 @@ async fn providers_resolve_identifiers_across_directories() {
     .unwrap();
     exercise(&remote, "remote", open, managed).await;
     exercise_links(&remote, "remote", open, managed).await;
+    exercise_profile(&remote, "remote").await;
 }
