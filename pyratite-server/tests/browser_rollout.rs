@@ -66,7 +66,9 @@ async fn proxy(h: &Harness) -> (Router, tokio::task::JoinHandle<()>) {
         service_token: service.expose_secret().to_owned().into(),
         cache_ttl: Duration::from_secs(30),
         cache_max_entries: 10,
-        timeout: Duration::from_secs(5),
+        // Argon2 in an unoptimized build takes seconds on a slow CI runner, and
+        // a request past this timeout comes back as a 502.
+        timeout: Duration::from_secs(60),
     })
     .unwrap();
     (
