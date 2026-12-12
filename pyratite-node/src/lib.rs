@@ -564,8 +564,8 @@ mod tests {
         assert_eq!(forged.status, 401);
         assert!(open.provider.verify_session(Some(issued.token.clone())).await.is_ok());
 
-        // ...and with it, both cookies are cleared, each in its own
-        // Set-Cookie, and the session is gone.
+        // ...and with it, both cookies are cleared under their current and
+        // Surge names, each in its own Set-Cookie, and the session is gone.
         let logout = send(
             &open,
             "POST",
@@ -574,7 +574,7 @@ mod tests {
         )
         .await;
         assert_eq!(logout.status, 204);
-        assert_eq!(header(&logout, "set-cookie").len(), 2, "{:?}", logout.headers);
+        assert_eq!(header(&logout, "set-cookie").len(), 4, "{:?}", logout.headers);
         assert!(matches!(
             open.provider.verify_session(Some(issued.token.clone())).await,
             Err(pyratite::AuthError::InvalidToken | pyratite::AuthError::SessionExpired)

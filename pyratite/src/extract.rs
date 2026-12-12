@@ -120,6 +120,7 @@ pub(crate) async fn resolve_request(
     headers: &http::HeaderMap,
     allow_bearer: bool,
 ) -> Result<ResolvedSession, AuthError> {
+    let headers = &*crate::surge::canonical_headers(headers);
     let jar = CookieJar::from_headers(headers);
     let mut selectors = headers.get_all(ACCOUNT_HEADER).iter();
     let selector = selectors
@@ -178,8 +179,7 @@ pub async fn require_header_csrf(
     req: axum::extract::Request,
     next: Next,
 ) -> Result<Response, AuthRejection> {
-    let ok = req
-        .headers()
+    let ok = crate::surge::canonical_headers(req.headers())
         .get("x-pyratite-csrf")
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v == "1");

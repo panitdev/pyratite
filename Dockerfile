@@ -44,8 +44,9 @@ COPY --from=builder-sqlite /usr/local/bin/pyratite-server /usr/local/bin/pyratit
 USER pyratite
 
 # The database file and its -wal and -shm companions live together in /data.
-ENV PYRATITE_BIND=0.0.0.0:3000 \
-    DATABASE_URL=sqlite:///data/pyratite.db
+# `serve` binds 0.0.0.0:3000 by default. PYRATITE_BIND is left unset so that a
+# deployment still setting its old name, SURGE_BIND, is not overridden.
+ENV DATABASE_URL=sqlite:///data/pyratite.db
 
 VOLUME ["/data"]
 
@@ -68,7 +69,7 @@ COPY --from=builder /usr/local/bin/pyratite-server /usr/local/bin/pyratite-serve
 
 USER pyratite
 
-ENV PYRATITE_BIND=0.0.0.0:3000
+# PYRATITE_BIND is left unset; see the SQLite stage above.
 
 EXPOSE 3000
 

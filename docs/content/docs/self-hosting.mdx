@@ -97,3 +97,21 @@ The copy is one self-contained file. To restore it, stop Pyratite, delete `pyrat
 For continuous backups, [Litestream](https://litestream.io) streams the WAL to object storage such as S3 and restores to any point in time. Run it beside Pyratite on the same host with access to the same directory. Litestream is built to share the file with one application process, so it does not count against the one-server rule; follow its documentation for setup and restores.
 
 Back up the pepper (`PYRATITE_PEPPER`) separately from the database. Password hashes cannot be checked without it.
+
+## Upgrading from Surge
+
+Pyratite was called Surge before 0.1. A Pyratite server works with clients and services that still use the old names:
+
+| | Old name | How the server treats it |
+| --- | --- | --- |
+| Environment | `SURGE_*` | Read when the matching `PYRATITE_*` variable is unset. Each use logs a deprecation warning. |
+| Request headers | `X-Surge-CSRF`, `X-Surge-Account`, `X-Surge-Client-Ip`, `X-Surge-Service-Token` | Accepted. The `X-Pyratite-*` header wins when both are sent. |
+| Response header | `X-Surge-Account` | Sent together with `X-Pyratite-Account`. |
+| Cookies | `surge_session`, `surge_browser` | Accepted when the request has no `pyratite_*` session cookie. Set and cleared together with the `pyratite_*` ones. |
+| Sign-in callback | `#surge_account` | Answered with `#surge_account=<id>`. |
+
+This covers `@panit/surge-client` 0.3 and later. Versions up to 0.2 use an earlier sign-in API and do not work. The same goes for services embedding a `surge` crate from before the `identify` step: their session checks and proxied session calls work, but signing in through their proxy does not. Redirect sign-in to the auth UI is unaffected.
+
+Upgrade the server before the services that call it: current clients and `RemoteProvider`s send only the new names, which a Surge server does not know.
+
+The database is not covered. The PostgreSQL schema, the TOTP and OAuth key encryption and the UserInfo audience were renamed without a fallback, so an existing Surge database must be migrated first.

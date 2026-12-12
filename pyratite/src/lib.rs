@@ -1,6 +1,7 @@
 pub mod dev;
 mod extract;
 mod remote;
+mod surge;
 mod traits;
 
 #[cfg(feature = "embedded")]

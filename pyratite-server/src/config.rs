@@ -97,6 +97,15 @@ pub struct OauthAsSettings {
     pub cimd_fetcher: Option<std::sync::Arc<dyn pyratite::router::CimdDocumentFetcher>>,
 }
 
+/// The value of `PYRATITE_X` under its name from before the rename, `SURGE_X`.
+/// Read only when `PYRATITE_X` is unset; an empty `PYRATITE_X` counts as set.
+fn surge_fallback(get: impl Fn(&str) -> Option<String>, key: &str) -> Option<String> {
+    let old = format!("SURGE_{}", key.strip_prefix("PYRATITE_")?);
+    let value = get(&old)?;
+    tracing::warn!("{old} is deprecated; set {key} instead");
+    Some(value)
+}
+
 impl ServerConfig {
     /// The access-token lifetime this process is configured with, if the
     /// authorization server is enabled. Deleting a resource reserves its URI
@@ -121,6 +130,7 @@ impl ServerConfig {
         get: impl Fn(&str) -> Option<String>,
         defaults: &Defaults,
     ) -> anyhow::Result<Self> {
+        let get = |key: &str| get(key).or_else(|| surge_fallback(&get, key));
         let env_u64 = |key: &str, default: u64| -> u64 {
             get(key).and_then(|v| v.parse().ok()).unwrap_or(default)
         };
@@ -525,6 +535,26 @@ mod dev_tests {
         assert_eq!(config.pepper.expose_secret(), "mine");
         assert!(!config.allow_served_inline);
         assert_eq!(config.session_cors_origins, ["http://localhost:5173"]);
+    }
+
+    #[test]
+    fn surge_names_fill_in_for_unset_variables() {
+        let config = dev(&[
+            DB,
+            ("SURGE_PEPPER", "old"),
+            ("SURGE_MULTI_ACCOUNT", "1"),
+            ("SURGE_OAUTH_ISSUER", "https://auth.example.com"),
+            ("SURGE_OAUTH_ACCESS_TTL_SECS", "120"),
+            ("SURGE_BIND", "127.0.0.1:4300"),
+            ("PYRATITE_BIND", "127.0.0.1:4400"),
+            ("SURGE_BARE_IDENTIFIER_DIRECTORY", "not-a-uuid"),
+            ("PYRATITE_BARE_IDENTIFIER_DIRECTORY", ""),
+        ]);
+        assert_eq!(config.pepper.expose_secret(), "old");
+        assert!(config.multi_account);
+        assert_eq!(config.oauth_access_ttl().unwrap().as_secs(), 120);
+        assert_eq!(config.bind_addr, "127.0.0.1:4400");
+        assert_eq!(config.bare_identifier_directory, None, "set but empty");
     }
 
     #[test]

@@ -229,7 +229,7 @@ pub(crate) fn embedded_browser_router(
     let router = Router::new().nest("/v1", v1).merge(oauth_as_root);
     #[cfg(not(feature = "oauth-as"))]
     let router = Router::new().nest("/v1", v1);
-    router
+    router.layer(middleware::from_fn(crate::surge::compat))
 }
 
 /// Spawns the background maintenance sweep (session GC, flow expiry).
@@ -689,8 +689,13 @@ async fn finish_login(
         let callback = body["return_to"]
             .as_str()
             .and_then(|value| url::Url::parse(value).ok())
-            .filter(|url| url.fragment() == Some("pyratite_account"));
-        if let Some(mut url) = callback {
+            .and_then(|url| {
+                let fragment = crate::surge::ACCOUNT_FRAGMENTS
+                    .iter()
+                    .find(|name| url.fragment() == Some(**name))?;
+                Some((url, *fragment))
+            });
+        if let Some((mut url, fragment)) = callback {
             // Check after credential verification and membership attachment.
             // A registry error withholds the selector while still delivering
             // the cookie for the completed login.
@@ -702,7 +707,7 @@ async fn finish_login(
                     false
                 });
             if allowed {
-                url.set_fragment(Some(&format!("pyratite_account={account}")));
+                url.set_fragment(Some(&format!("{fragment}={account}")));
                 body["return_to"] = json!(url.as_str());
                 body["account_id"] = json!(account);
             }
@@ -1236,7 +1241,7 @@ async fn authorize_account_list(
     );
     headers.insert(
         ACCESS_CONTROL_ALLOW_HEADERS,
-        HeaderValue::from_static("content-type, x-pyratite-csrf"),
+        HeaderValue::from_static("content-type, x-pyratite-csrf, x-surge-csrf"),
     );
     headers.append(
         VARY,

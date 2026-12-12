@@ -341,3 +341,26 @@ async fn failed_login(
         .unwrap()
         .status()
 }
+
+/// A proxy built before the rename states the same claim as `X-Surge-*`. It is
+/// held to the same rules.
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
+async fn surge_named_claims_are_checked_the_same_way() {
+    let (app, tokens) = test_app().await;
+    for (token, expected) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some("aeg_svc_not_a_real_token"), StatusCode::FORBIDDEN),
+        (Some(tokens.unprivileged.as_str()), StatusCode::FORBIDDEN),
+        (Some(tokens.proxy.as_str()), StatusCode::OK),
+    ] {
+        let mut request = login_request(None, None);
+        let headers = request.headers_mut();
+        headers.insert("x-surge-client-ip", "203.0.113.9".parse().unwrap());
+        if let Some(token) = token {
+            headers.insert("x-surge-service-token", token.parse().unwrap());
+        }
+        let resp = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(resp.status(), expected, "{token:?}");
+    }
+}

@@ -132,6 +132,7 @@ pub(crate) fn proxy_browser_router(config: ProxyConfig) -> Router {
         .merge(credential_entry)
         .merge(session_management)
         .layer(axum::middleware::map_response(super::no_store))
+        .layer(axum::middleware::from_fn(crate::surge::compat))
 }
 
 async fn proxy_handler(
@@ -471,7 +472,7 @@ mod tests {
         );
         assert_eq!(
             response.headers()[http::header::ACCESS_CONTROL_EXPOSE_HEADERS],
-            crate::extract::ACCOUNT_HEADER
+            "x-pyratite-account,x-surge-account"
         );
         let received = captured.lock().unwrap();
         assert_eq!(received.path, "/v1/whoami");

@@ -2,6 +2,7 @@ use http::header::HeaderName;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 static CSRF_HEADER: HeaderName = HeaderName::from_static("x-pyratite-csrf");
+static OLD_CSRF_HEADER: HeaderName = HeaderName::from_static(crate::surge::CSRF_HEADER);
 
 fn base() -> CorsLayer {
     CorsLayer::new()
@@ -11,6 +12,7 @@ fn base() -> CorsLayer {
             http::header::CONTENT_TYPE,
             http::header::COOKIE,
             CSRF_HEADER.clone(),
+            OLD_CSRF_HEADER.clone(),
         ])
 }
 
@@ -35,6 +37,7 @@ pub(crate) fn union(origins: &[String]) -> CorsLayer {
 
 pub(crate) fn account_scoped(layer: CorsLayer) -> CorsLayer {
     let selector = HeaderName::from_static(crate::extract::ACCOUNT_HEADER);
+    let old_selector = HeaderName::from_static(crate::surge::ACCOUNT_HEADER);
     layer
         .allow_methods([
             http::Method::GET,
@@ -46,9 +49,11 @@ pub(crate) fn account_scoped(layer: CorsLayer) -> CorsLayer {
             http::header::CONTENT_TYPE,
             http::header::COOKIE,
             CSRF_HEADER.clone(),
+            OLD_CSRF_HEADER.clone(),
             selector.clone(),
+            old_selector.clone(),
         ])
-        .expose_headers([selector])
+        .expose_headers([selector, old_selector])
 }
 
 /// Browsers can omit Origin on a same-origin GET. In that case use only

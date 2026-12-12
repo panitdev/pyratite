@@ -493,7 +493,8 @@ async fn redirect_login_hands_membership_only_to_live_picker_origins() {
     let grant_name = format!("picker-{suffix}");
     for (index, (origin, fragment, authorized)) in [
         (AUTH_UI_ORIGIN, "pyratite_account", true),
-        (AUTH_UI_ORIGIN, "pyratite_account", true),
+        // The fragment's name from before the rename is answered in kind.
+        (AUTH_UI_ORIGIN, "surge_account", true),
         (RETURN_ORIGIN, "pyratite_account", true),
         (RETURN_ORIGIN, "pyratite_account", false),
         (RETURN_ORIGIN, "ordinary", false),

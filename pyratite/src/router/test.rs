@@ -46,7 +46,9 @@ pub(crate) fn test_browser_router(
             )
         });
 
-    Router::new().nest("/v1", v1)
+    Router::new()
+        .nest("/v1", v1)
+        .layer(axum::middleware::from_fn(crate::surge::compat))
 }
 
 /// Always authenticates — that is the whole point of `TestProvider`. The
