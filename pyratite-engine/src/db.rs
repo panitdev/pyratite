@@ -578,13 +578,47 @@ pub fn check_database_url(database_url: &str) -> Result<(), anyhow::Error> {
     }
 }
 
-/// Pragmas set on every SQLite connection. `busy_timeout` comes first so the
-/// switch to WAL waits for, rather than fails on, a concurrent opener.
+/// How long a SQLite connection waits for another one's lock.
 #[cfg(feature = "sqlite")]
-const SQLITE_PRAGMAS: &str = "PRAGMA busy_timeout = 5000;
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
-PRAGMA synchronous = NORMAL;";
+const SQLITE_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Sets the pragmas every SQLite connection needs. Blocks while it waits for
+/// a lock, so async callers run it on a blocking thread.
+///
+/// Switching a new database to WAL takes an exclusive lock, and when several
+/// connections race for it SQLite fails some at once with "database is
+/// locked", without waiting for `busy_timeout`. So the switch is retried here
+/// for as long as `busy_timeout` would have waited. The mode is stored in the
+/// file: once one connection has switched it, the others find it done.
+#[cfg(feature = "sqlite")]
+fn configure_sqlite(conn: &mut diesel::SqliteConnection) -> diesel::QueryResult<()> {
+    use diesel::connection::SimpleConnection;
+
+    conn.batch_execute(&format!(
+        "PRAGMA busy_timeout = {};",
+        SQLITE_BUSY_TIMEOUT.as_millis()
+    ))?;
+    let deadline = std::time::Instant::now() + SQLITE_BUSY_TIMEOUT;
+    loop {
+        match conn.batch_execute("PRAGMA journal_mode = WAL;") {
+            Err(error) if sqlite_locked(&error) && std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            result => break result?,
+        }
+    }
+    conn.batch_execute("PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL;")
+}
+
+/// Whether `error` is SQLite's `SQLITE_BUSY`. Diesel has no kind for it and
+/// keeps only the message.
+#[cfg(feature = "sqlite")]
+fn sqlite_locked(error: &diesel::result::Error) -> bool {
+    matches!(
+        error,
+        diesel::result::Error::DatabaseError(_, info) if info.message() == "database is locked"
+    )
+}
 
 #[cfg(feature = "postgres")]
 pub(crate) fn build_pool(database_url: &str) -> Result<DbPool, anyhow::Error> {
@@ -596,7 +630,7 @@ pub(crate) fn build_pool(database_url: &str) -> Result<DbPool, anyhow::Error> {
 pub(crate) fn build_pool(database_url: &str) -> Result<DbPool, anyhow::Error> {
     use diesel::ConnectionError;
     use diesel_async::pooled_connection::ManagerConfig;
-    use diesel_async::{AsyncConnection, SimpleAsyncConnection};
+    use diesel_async::AsyncConnection;
     use futures_util::FutureExt;
 
     let mut config = ManagerConfig::<DbConn>::default();
@@ -604,7 +638,7 @@ pub(crate) fn build_pool(database_url: &str) -> Result<DbPool, anyhow::Error> {
         let path = path.to_owned();
         async move {
             let mut conn = DbConn::establish(&path).await?;
-            conn.batch_execute(SQLITE_PRAGMAS)
+            conn.spawn_blocking(configure_sqlite)
                 .await
                 .map_err(ConnectionError::CouldntSetupConfiguration)?;
             Ok(conn)
@@ -691,13 +725,12 @@ pub(crate) async fn run_migrations(database_url: String) -> Result<(), anyhow::E
 /// nothing pending. Each migration runs in a savepoint within it.
 #[cfg(feature = "sqlite")]
 pub(crate) async fn run_migrations(database_url: String) -> Result<(), anyhow::Error> {
-    use diesel::connection::SimpleConnection;
     use diesel::{Connection, SqliteConnection};
     use diesel_migrations::MigrationHarness;
 
     tokio::task::spawn_blocking(move || {
         let mut conn = SqliteConnection::establish(sqlite_path(&database_url))?;
-        conn.batch_execute(SQLITE_PRAGMAS)?;
+        configure_sqlite(&mut conn)?;
         conn.exclusive_transaction(|conn| {
             conn.run_pending_migrations(crate::MIGRATIONS)
                 .map(|_| ())
