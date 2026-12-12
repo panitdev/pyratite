@@ -25,10 +25,11 @@ async function roundTrip(auth, base) {
   assert.equal((await b.whoami()).identity.username, name);
   assert.equal((await auth.verifySession(b.cookie("pyratite_session"))).identity.username, name);
 
-  // Several Set-Cookie headers survive the adapter: logout-all clears two.
+  // Several Set-Cookie headers survive the adapter: logout-all clears the
+  // two cookies under their current and Surge names.
   const logout = await fetch(b.request("/v1/logout-all", { method: "POST" }));
   assert.equal(logout.status, 204);
-  assert.equal(logout.headers.getSetCookie().length, 2, String(logout.headers.getSetCookie()));
+  assert.equal(logout.headers.getSetCookie().length, 4, String(logout.headers.getSetCookie()));
 }
 
 async function listen(server) {
