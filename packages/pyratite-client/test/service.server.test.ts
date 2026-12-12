@@ -10,7 +10,6 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PyratiteServiceClient, type AuthProvider } from "../src/index.js";
@@ -40,15 +39,11 @@ function uniqueName(): string {
   return `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const probe = createServer();
-    probe.once("error", reject);
-    probe.listen(0, "127.0.0.1", () => {
-      const address = probe.address();
-      probe.close(() => resolve(typeof address === "object" && address ? address.port : 0));
-    });
-  });
+function freePort(): number {
+  const probe = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+  const { port } = probe;
+  probe.stop(true);
+  return port;
 }
 
 /** `pyratite-server svc create` against the test database; returns the token. */
@@ -70,7 +65,7 @@ function createService(name: string, grants: string[]): string {
 }
 
 async function startServer(): Promise<void> {
-  const port = await freePort();
+  const port = freePort();
   base = `http://127.0.0.1:${port}`;
   origin = `http://localhost:${port}`;
   let log = "";
