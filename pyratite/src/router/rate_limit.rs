@@ -61,17 +61,15 @@ impl Default for RateLimitConfig {
     }
 }
 
-/// Postgres-backed `RateLimiter` over `Engine::bump_and_count`
-/// (`pyratite.rate_limit_window`), sharing the same pool as the provider it
-/// stands in front of. Fixed-window bucketing; backoff via `retry_after`,
-/// not a hard lockout. `(ip)` and `(username)` are bumped and checked
-/// independently, so either alone can trip the limit.
-pub struct PostgresRateLimiter {
+/// Fixed-window policy over `Engine::bump_and_count`. PostgreSQL shares
+/// counters across instances. SQLite keeps them in memory per engine.
+/// IP and username are checked independently and either can trip the limit.
+pub struct EngineRateLimiter {
     engine: Arc<Engine>,
     config: RateLimitConfig,
 }
 
-impl PostgresRateLimiter {
+impl EngineRateLimiter {
     pub fn new(engine: Arc<Engine>, config: RateLimitConfig) -> Self {
         Self { engine, config }
     }
@@ -101,7 +99,7 @@ impl PostgresRateLimiter {
 }
 
 #[async_trait]
-impl RateLimiter for PostgresRateLimiter {
+impl RateLimiter for EngineRateLimiter {
     async fn check(
         &self,
         scope: &str,
@@ -124,3 +122,6 @@ impl RateLimiter for PostgresRateLimiter {
         Ok(())
     }
 }
+
+#[deprecated(note = "use EngineRateLimiter")]
+pub type PostgresRateLimiter = EngineRateLimiter;

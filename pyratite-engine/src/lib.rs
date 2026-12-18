@@ -70,6 +70,8 @@ pub struct PepperConfig {
 }
 
 pub struct Engine {
+    #[cfg(feature = "sqlite")]
+    counters: std::sync::Mutex<counter::MemoryCounters>,
     pool: db::DbPool,
     database_url: String,
     pepper: PepperConfig,
@@ -104,6 +106,8 @@ impl Engine {
         let pool = db::build_pool(&db_url)?;
 
         Ok(Self {
+            #[cfg(feature = "sqlite")]
+            counters: Default::default(),
             pool,
             database_url: db_url,
             pepper: config.pepper,

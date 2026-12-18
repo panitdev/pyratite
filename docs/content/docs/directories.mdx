@@ -59,9 +59,19 @@ pyratite-server svc create --name herald --grant introspect identity_read domain
 
 `svc` has no command to change an existing service's grants. Create a new service and rotate its token, or update `pyratite.service.grants` (`service.grants` on SQLite) directly while the service is stopped.
 
+### Direct authentication limits
+
+Services with `direct_auth` should set `X-Pyratite-Client-IP` on `POST /v1/authenticate/password`, `POST /v1/register` and `POST /v1/register-and-authenticate`. Supply one IPv4 or IPv6 address from the connection or a trusted proxy. Overwrite any value supplied by the browser. Pyratite ignores `X-Forwarded-For` on these routes and rejects invalid or repeated client IP headers with HTTP 422.
+
+In Rust, call `remote.with_client_ip(ip)` on a `RemoteProvider` for each request. In TypeScript, pass the IP as the last argument to `authenticatePassword(identifier, password, ip)`, `register(request, ip)` or `registerAndAuthenticate(request, ip)`.
+
+The defaults allow 10 password attempts per 15 minutes and 5 registrations per hour across both registration routes. The limits apply independently to the IP and the directory-scoped username. If the header is absent, all callers using the same service share its address budget. HTTP 429 includes `retry_after` in seconds.
+
+PostgreSQL instances share counters and periodic maintenance removes expired windows. SQLite keeps counters in memory per engine. They reset on restart and separate processes have independent budgets.
+
 ## Inline sign-in
 
-By default a served Pyratite accepts credential entry (identify, password, passphrase, register) only from `PYRATITE_AUTH_UI_ORIGIN`, so apps redirect to the Auth UI. To let an app sign in inline with its own dialog, set `PYRATITE_ALLOW_SERVED_INLINE=1`. The app then proxies credential requests through its own origin, and Pyratite sees the app's address rather than the browser's for rate limiting. Pass a trusted `X-Forwarded-For` or accept coarser limits. Add the app's origin to `PYRATITE_SESSION_CORS_ORIGINS` so it can call `whoami` and `logout`.
+By default a served Pyratite accepts credential entry (identify, password, passphrase, register) only from `PYRATITE_AUTH_UI_ORIGIN`, so apps redirect to the Auth UI. To let an app sign in inline with its own dialog, set `PYRATITE_ALLOW_SERVED_INLINE=1`. The Rust browser proxy uses the connection address for rate limiting. Enable Axum connection information and grant the proxy service `browser_proxy` so it can forward the client IP. Add the app's origin to `PYRATITE_SESSION_CORS_ORIGINS` so it can call `whoami` and `logout`.
 
 ## Domains and roles
 

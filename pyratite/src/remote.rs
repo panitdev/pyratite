@@ -11,6 +11,9 @@ use url::Url;
 use crate::traits::AuthProvider;
 use crate::*;
 
+/// End-user address asserted by an authenticated service.
+pub const CLIENT_IP_HEADER: &str = "x-pyratite-client-ip";
+
 pub struct RemoteConfig {
     pub base_url: Url,
     pub service_token: SecretString,
@@ -19,7 +22,9 @@ pub struct RemoteConfig {
     pub timeout: Duration,
 }
 
+#[derive(Clone)]
 pub struct RemoteProvider {
+    client_ip: Option<std::net::IpAddr>,
     client: Client,
     base_url: Url,
     service_token: SecretString,
@@ -47,11 +52,26 @@ impl RemoteProvider {
             .build();
 
         Ok(Self {
+            client_ip: None,
             client,
             base_url: config.base_url,
             service_token: config.service_token,
             cache,
         })
+    }
+
+    /// A request-scoped handle for direct authentication. Supply the address
+    /// from a trusted connection or proxy, never a raw browser header.
+    pub fn with_client_ip(&self, ip: std::net::IpAddr) -> Self {
+        Self { client_ip: Some(ip), ..self.clone() }
+    }
+
+    fn direct_auth(&self, path: &str) -> reqwest::RequestBuilder {
+        let request = self.authed(reqwest::Method::POST, path);
+        match self.client_ip {
+            Some(ip) => request.header(CLIENT_IP_HEADER, ip.to_string()),
+            None => request,
+        }
     }
 
     fn url(&self, path: &str) -> String {
@@ -279,7 +299,7 @@ impl AuthProvider for RemoteProvider {
 
     async fn register(&self, req: RegisterRequest) -> Result<Identity, AuthError> {
         let resp = self
-            .authed(reqwest::Method::POST, "/v1/register")
+            .direct_auth("/v1/register")
             .json(&serde_json::json!({
                 "identifier": req.identifier,
                 "password": req.password.expose(),
@@ -297,7 +317,7 @@ impl AuthProvider for RemoteProvider {
         req: RegisterRequest,
     ) -> Result<IssuedSession, AuthError> {
         let resp = self
-            .authed(reqwest::Method::POST, "/v1/register-and-authenticate")
+            .direct_auth("/v1/register-and-authenticate")
             .json(&serde_json::json!({
                 "identifier": req.identifier,
                 "password": req.password.expose(),
@@ -316,7 +336,7 @@ impl AuthProvider for RemoteProvider {
         password: &Password,
     ) -> Result<IssuedSession, AuthError> {
         let resp = self
-            .authed(reqwest::Method::POST, "/v1/authenticate/password")
+            .direct_auth("/v1/authenticate/password")
             .json(&serde_json::json!({
                 "identifier": identifier,
                 "password": password.expose(),
@@ -445,5 +465,28 @@ impl AuthProvider for RemoteProvider {
             service_token: self.service_token.clone(),
             client: self.client.clone(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn direct_auth_ip_is_request_scoped() {
+        let provider = RemoteProvider::new(RemoteConfig {
+            base_url: "https://auth.example.com".parse().unwrap(),
+            service_token: "test".to_owned().into(),
+            cache_ttl: Duration::from_secs(60),
+            cache_max_entries: 10,
+            timeout: Duration::from_secs(5),
+        })
+        .unwrap();
+        let scoped = provider.with_client_ip("2001:db8::1".parse().unwrap());
+        let path = "/v1/authenticate/password";
+        let request = scoped.direct_auth(path).build().unwrap();
+        assert_eq!(request.headers()[CLIENT_IP_HEADER], "2001:db8::1");
+        let original = provider.direct_auth(path).build().unwrap();
+        assert!(!original.headers().contains_key(CLIENT_IP_HEADER));
     }
 }

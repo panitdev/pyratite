@@ -1,5 +1,8 @@
 //! Service-facing API (v1).
+use std::net::IpAddr;
 use std::sync::Arc;
+use pyratite::CLIENT_IP_HEADER;
+use pyratite::router::{EngineRateLimiter, RateLimitConfig, RateLimiter};
 
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
@@ -20,6 +23,11 @@ use super::error::ApiError;
 use super::middleware::{ServiceAuth, require_grant, service_auth};
 
 pub fn router(state: Arc<AppState>) -> Router {
+    let limiter = EngineRateLimiter::new(state.engine.clone(), RateLimitConfig::default());
+    router_with_limiter(state, Arc::new(limiter))
+}
+
+pub fn router_with_limiter(state: Arc<AppState>, limiter: Arc<dyn RateLimiter>) -> Router {
     Router::new()
         .route("/domains/{name}", get(get_domain))
         .route("/directories/{id}/domains", get(list_directory_domains))
@@ -63,6 +71,7 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .patch(update_oauth_resource)
                 .delete(delete_oauth_resource),
         )
+        .layer(Extension(limiter))
         .layer(middleware::from_fn_with_state(state.clone(), service_auth))
         .with_state(state)
 }
@@ -233,6 +242,49 @@ pub(crate) async fn update_profile(
     Ok(Json(serde_json::to_value(&identity).unwrap()))
 }
 
+// Only the authenticated service can assert the client IP. Forwarded
+// headers and the service connection's peer address are not end-user IPs.
+async fn check_direct_auth(
+    limiter: &dyn RateLimiter,
+    auth: &ServiceAuth,
+    headers: &HeaderMap,
+    action: &str,
+) -> Result<(), AuthError> {
+    require_grant(auth, "direct_auth").map_err(|_| AuthError::Forbidden)?;
+    let mut claims = headers.get_all(CLIENT_IP_HEADER).iter();
+    if let Some(value) = claims.next() {
+        let ip = value
+            .to_str()
+            .ok()
+            .and_then(|s| s.parse::<IpAddr>().ok())
+            .filter(|_| claims.next().is_none())
+            .ok_or_else(|| ValidationError::Field {
+                field: CLIENT_IP_HEADER,
+                message: "expected a single IP address".into(),
+            })?;
+        limiter
+            .check("service", action, Some(ip.to_canonical()), None)
+            .await?;
+    } else {
+        // Older clients share a budget per service, even across identifiers.
+        let service = auth.service_id.to_string();
+        limiter
+            .check("service-fallback", action, None, Some(&service))
+            .await?;
+    }
+    Ok(())
+}
+
+async fn check_account(
+    limiter: &dyn RateLimiter,
+    action: &str,
+    directory: Uuid,
+    username: &Username,
+) -> Result<(), AuthError> {
+    let key = format!("{directory}:{}", username.as_str());
+    limiter.check("service", action, None, Some(&key)).await
+}
+
 #[derive(Deserialize)]
 pub(crate) struct RegisterBody {
     identifier: String,
@@ -243,11 +295,14 @@ pub(crate) struct RegisterBody {
 pub(crate) async fn register(
     State(state): State<Arc<AppState>>,
     Extension(auth): Extension<ServiceAuth>,
+    Extension(limiter): Extension<Arc<dyn RateLimiter>>,
+    headers: HeaderMap,
     Json(body): Json<RegisterBody>,
 ) -> Result<impl IntoResponse, ApiError> {
-    require_grant(&auth, "direct_auth").map_err(|_| AuthError::Forbidden)?;
+    check_direct_auth(limiter.as_ref(), &auth, &headers, "register").await?;
 
     let (directory, req) = parse_register_body(&state, body).await?;
+    check_account(limiter.as_ref(), "register", directory, &req.username).await?;
     let identity = state
         .engine
         .create_identity(directory, &req.username, &req.display_name)
@@ -276,11 +331,14 @@ pub(crate) async fn register(
 pub(crate) async fn register_and_authenticate(
     State(state): State<Arc<AppState>>,
     Extension(auth): Extension<ServiceAuth>,
+    Extension(limiter): Extension<Arc<dyn RateLimiter>>,
+    headers: HeaderMap,
     Json(body): Json<RegisterBody>,
 ) -> Result<impl IntoResponse, ApiError> {
-    require_grant(&auth, "direct_auth").map_err(|_| AuthError::Forbidden)?;
+    check_direct_auth(limiter.as_ref(), &auth, &headers, "register").await?;
 
     let (directory, req) = parse_register_body(&state, body).await?;
+    check_account(limiter.as_ref(), "register", directory, &req.username).await?;
     let issued = state
         .engine
         .create_identity_and_session_in_directory(directory, req)
@@ -326,12 +384,28 @@ pub(crate) struct AuthenticateBody {
 pub(crate) async fn authenticate_password(
     State(state): State<Arc<AppState>>,
     Extension(auth): Extension<ServiceAuth>,
+    Extension(limiter): Extension<Arc<dyn RateLimiter>>,
+    headers: HeaderMap,
     Json(body): Json<AuthenticateBody>,
 ) -> Result<impl IntoResponse, ApiError> {
-    require_grant(&auth, "direct_auth").map_err(|_| AuthError::Forbidden)?;
+    check_direct_auth(limiter.as_ref(), &auth, &headers, "authenticate").await?;
 
     let password = Password::new(secrecy::SecretString::from(body.password))
         .map_err(|e| AuthError::Validation(ValidationError::from(e)))?;
+    // Resolve the directory independently of account existence. Otherwise
+    // a 429 across multiple IPs would reveal which addresses are held.
+    match state
+        .engine
+        .resolve_registration_identifier(&body.identifier, state.bare_identifier_directory)
+        .await
+    {
+        Ok(Some((directory, username))) => {
+            check_account(limiter.as_ref(), "authenticate", directory, &username).await?;
+        }
+        // Malformed names and unresolved domains still take the dummy path.
+        Ok(None) | Err(AuthError::Validation(_)) => {}
+        Err(error) => return Err(error.into()),
+    }
     let target = state
         .engine
         .resolve_identifier(&body.identifier, state.bare_identifier_directory)

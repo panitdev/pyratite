@@ -1,10 +1,13 @@
 use chrono::{DateTime, Utc};
+#[cfg(feature = "postgres")]
 use diesel::prelude::*;
+#[cfg(feature = "postgres")]
 use diesel_async::RunQueryDsl;
 
+use crate::Engine;
+#[cfg(feature = "postgres")]
 use crate::schema::rate_limit_window;
 use crate::types::AuthError;
-use crate::Engine;
 
 /// Result of bumping a windowed counter. Callers derive a retry-after from
 /// `window - (now - window_start)`; this module has no opinion on windows,
@@ -27,6 +30,29 @@ fn bucket_start(now: DateTime<Utc>, window_secs: i64) -> DateTime<Utc> {
     DateTime::from_timestamp(secs - secs.rem_euclid(window_secs), 0).unwrap_or(now)
 }
 
+// Group by expiry so a request can evict whole old windows without
+// scanning active keys, even when no maintenance task is running.
+#[cfg(feature = "sqlite")]
+#[derive(Default)]
+pub(super) struct MemoryCounters {
+    windows: std::collections::BTreeMap<DateTime<Utc>, std::collections::HashMap<String, u32>>,
+}
+
+#[cfg(feature = "sqlite")]
+impl MemoryCounters {
+    fn expire(&mut self, now: DateTime<Utc>) -> u64 {
+        let mut removed = 0;
+        while self
+            .windows
+            .first_key_value()
+            .is_some_and(|(end, _)| *end <= now)
+        {
+            removed += self.windows.pop_first().unwrap().1.len() as u64;
+        }
+        removed
+    }
+}
+
 impl Engine {
     /// Bump-and-count an opaque key within a fixed window. Knows nothing
     /// about IPs, actions, or thresholds — the caller composes the key
@@ -37,29 +63,78 @@ impl Engine {
         key: &str,
         window: std::time::Duration,
     ) -> Result<WindowCount, AuthError> {
-        let mut conn = self.conn().await?;
-        let window_secs = window.as_secs().max(1) as i64;
-        let now = Utc::now();
+        self.bump_at(key, window, Utc::now()).await
+    }
+
+    async fn bump_at(
+        &self,
+        key: &str,
+        window: std::time::Duration,
+        now: DateTime<Utc>,
+    ) -> Result<WindowCount, AuthError> {
+        let window_secs = window.as_secs().clamp(1, i64::MAX as u64) as i64;
         let window_start = bucket_start(now, window_secs);
 
-        let count: i32 = diesel::insert_into(rate_limit_window::table)
+        let expires_at =
+            DateTime::from_timestamp(window_start.timestamp().saturating_add(window_secs), 0)
+                .unwrap_or(DateTime::<Utc>::MAX_UTC);
+
+        #[cfg(feature = "sqlite")]
+        let count = {
+            let mut counters = self.counters.lock().unwrap();
+            counters.expire(now);
+            let count = counters
+                .windows
+                .entry(expires_at)
+                .or_default()
+                .entry(key.to_owned())
+                .or_default();
+            *count = count.saturating_add(1);
+            *count
+        };
+
+        #[cfg(feature = "postgres")]
+        let count = diesel::insert_into(rate_limit_window::table)
             .values((
                 rate_limit_window::key.eq(key),
                 rate_limit_window::window_start.eq(window_start),
                 rate_limit_window::count.eq(1),
+                rate_limit_window::expires_at.eq(expires_at),
             ))
             .on_conflict((rate_limit_window::key, rate_limit_window::window_start))
             .do_update()
-            .set(rate_limit_window::count.eq(rate_limit_window::count + 1))
+            .set((
+                rate_limit_window::count.eq(rate_limit_window::count + 1),
+                rate_limit_window::expires_at.eq(expires_at),
+            ))
             .returning(rate_limit_window::count)
-            .get_result(&mut conn)
-            .await
-            .map_err(|e| AuthError::Internal(e.into()))?;
+            .get_result::<i32>(&mut self.conn().await?)
+            .await? as u32;
 
         Ok(WindowCount {
-            count: count as u32,
+            count,
             window_start,
         })
+    }
+
+    /// Remove counters whose fixed window has ended.
+    pub async fn gc_expired_rate_limits(&self) -> Result<u64, AuthError> {
+        self.gc_at(Utc::now()).await
+    }
+
+    async fn gc_at(&self, now: DateTime<Utc>) -> Result<u64, AuthError> {
+        #[cfg(feature = "postgres")]
+        {
+            Ok(diesel::delete(
+                rate_limit_window::table.filter(rate_limit_window::expires_at.le(now)),
+            )
+            .execute(&mut self.conn().await?)
+            .await? as u64)
+        }
+        #[cfg(feature = "sqlite")]
+        {
+            Ok(self.counters.lock().unwrap().expire(now))
+        }
     }
 }
 
@@ -102,5 +177,68 @@ mod tests {
         let first = bucket_start(at(1_700_000_123, 1), window_secs);
         let second = bucket_start(at(1_700_000_123, 999_999_999), window_secs);
         assert_eq!(first, second);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[cfg_attr(
+        feature = "postgres",
+        ignore = "requires PostgreSQL with CREATE DATABASE"
+    )]
+    async fn counters_are_atomic_and_expire_at_each_window_end() {
+        use std::time::Duration;
+        let db = crate::test_db::TestDb::new();
+        let engine = std::sync::Arc::new(
+            Engine::new(crate::EngineConfig {
+                database_url: db.url().into(),
+                pepper: crate::PepperConfig {
+                    current_version: 1,
+                    peppers: [(1, "test-pepper".to_owned().into())].into(),
+                },
+                session_ttl: Duration::from_secs(3600),
+            })
+            .await
+            .unwrap(),
+        );
+        engine.run_migrations().await.unwrap();
+        let minute = Duration::from_secs(60);
+        let mut tasks = tokio::task::JoinSet::new();
+        for _ in 0..12 {
+            let engine = engine.clone();
+            tasks.spawn(async move {
+                engine
+                    .bump_at("short", minute, at(119, 1))
+                    .await
+                    .unwrap()
+                    .count
+            });
+        }
+        let mut counts = Vec::new();
+        while let Some(count) = tasks.join_next().await {
+            counts.push(count.unwrap());
+        }
+        counts.sort();
+        assert_eq!(counts, (1..=12).collect::<Vec<_>>());
+        let long = Duration::from_secs(900);
+        engine.bump_at("long", long, at(119, 2)).await.unwrap();
+        assert_eq!(engine.gc_at(at(119, 999_999_000)).await.unwrap(), 0);
+        assert_eq!(engine.gc_at(at(120, 0)).await.unwrap(), 1);
+        assert_eq!(engine.gc_at(at(120, 0)).await.unwrap(), 0);
+        assert_eq!(
+            engine
+                .bump_at("short", minute, at(120, 0))
+                .await
+                .unwrap()
+                .count,
+            1
+        );
+        assert_eq!(
+            engine
+                .bump_at("long", long, at(120, 0))
+                .await
+                .unwrap()
+                .count,
+            2
+        );
+        assert_eq!(engine.gc_at(at(900, 0)).await.unwrap(), 2);
     }
 }

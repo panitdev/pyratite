@@ -328,6 +328,7 @@ impl AuthProvider for EmbeddedProvider {
     async fn run_maintenance(&self) -> Result<(), AuthError> {
         self.engine.gc_expired_sessions().await?;
         self.engine.gc_expired_login_flows().await?;
+        self.engine.gc_expired_rate_limits().await?;
         Ok(())
     }
 

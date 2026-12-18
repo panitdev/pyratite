@@ -122,6 +122,8 @@ mod tests {
         peppers.insert(2u8, secrecy::SecretString::from("pepper-two".to_string()));
 
         Engine {
+            #[cfg(feature = "sqlite")]
+            counters: Default::default(),
             pool,
             database_url: String::new(),
             pepper: crate::PepperConfig {

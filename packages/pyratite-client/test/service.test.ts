@@ -66,6 +66,17 @@ describe("service API", () => {
     expect(JSON.parse(requests[0]!.init?.body as string)).toEqual(body);
   });
 
+  test("sends the trusted client IP only on the specified direct auth request", async () => {
+    const { client, requests } = mockClient(identity);
+    const body = { identifier: "alice@example.com", password: "test-password", display_name: "Alice" };
+    await client.authenticatePassword(body.identifier, body.password, "192.0.2.1");
+    await client.register(body, "2001:db8::1");
+    await client.registerAndAuthenticate(body, "192.0.2.2");
+    await client.authenticatePassword(body.identifier, body.password);
+    expect(requests.map(req => new Headers(req.init?.headers).get("X-Pyratite-Client-IP")))
+      .toEqual(["192.0.2.1", "2001:db8::1", "192.0.2.2", null]);
+  });
+
   test("reads domain ownership and escapes the domain path segment", async () => {
     const domain = { directory_id: "directory-id", verified_at: "2026-12-02T00:00:00Z" };
     const { client, requests } = mockClient(domain);

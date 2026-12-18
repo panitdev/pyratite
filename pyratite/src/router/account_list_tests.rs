@@ -13,7 +13,7 @@ use pyratite_engine::{
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use super::{BrowserRouterConfig, PostgresRateLimiter, ProxyConfig, proxy_browser_router};
+use super::{BrowserRouterConfig, EngineRateLimiter, ProxyConfig, proxy_browser_router};
 use crate::{AuthProvider, EmbeddedConfig, EmbeddedProvider};
 
 /// The database under test: `DATABASE_URL` on PostgreSQL (the test names
@@ -132,7 +132,7 @@ async fn list_grants_apply_directly_and_through_proxy() {
         auth_ui_origin: hosted.into(),
         browser_public_origin: Some(granted.clone()),
         session_cors_origins: vec![missing.clone()],
-        rate_limiter: Some(Arc::new(PostgresRateLimiter::new(
+        rate_limiter: Some(Arc::new(EngineRateLimiter::new(
             engine.clone(),
             Default::default(),
         ))),

@@ -27,7 +27,7 @@ use pyratite_engine::Engine;
 use tracing::warn;
 
 /// States the end user's IP address on a proxied browser request.
-pub(crate) const CLIENT_IP_HEADER: &str = "x-pyratite-client-ip";
+pub(crate) use crate::CLIENT_IP_HEADER;
 /// Proves the sender may make that statement.
 pub(crate) const SERVICE_TOKEN_HEADER: &str = "x-pyratite-service-token";
 

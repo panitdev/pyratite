@@ -187,16 +187,6 @@ diesel::table! {
 diesel::table! {
     use crate::db::sql_types::*;
 
-    rate_limit_window (key, window_start) {
-        key -> Text,
-        window_start -> TimestamptzSqlite,
-        count -> Int4,
-    }
-}
-
-diesel::table! {
-    use crate::db::sql_types::*;
-
     oauth_client (client_id) {
         client_id -> Text,
         client_secret_hash -> Nullable<Bytea>,

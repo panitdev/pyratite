@@ -11,6 +11,7 @@ use axum::{
 };
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
+use pyratite::router::{EngineRateLimiter, RateLimitConfig};
 use pyratite::{EmbeddedConfig, EmbeddedProvider};
 use pyratite_engine::{Password, ServiceToken, Username};
 use pyratite_server::api::{AppState, service_v1};
@@ -88,12 +89,19 @@ async fn service_identifiers_are_scoped_and_legacy_username_requests_fail() {
         )
         .await
         .unwrap();
-    let app = service_v1::router(Arc::new(AppState {
-        engine: engine.clone(),
-        provider: provider.clone(),
-        oauth_access_ttl: None,
-        bare_identifier_directory: Some(open),
-    }));
+    // This fixture exercises many registrations through one legacy caller.
+    let mut config = RateLimitConfig::default();
+    config.register.max_attempts = 20;
+    let limiter = Arc::new(EngineRateLimiter::new(engine.clone(), config));
+    let app = service_v1::router_with_limiter(
+        Arc::new(AppState {
+            engine: engine.clone(),
+            provider: provider.clone(),
+            oauth_access_ttl: None,
+            bare_identifier_directory: Some(open),
+        }),
+        limiter,
+    );
     let token = token.expose_secret();
     for (directory, identifier) in [
         (open, "ALICE@OPEN.TEST"),
@@ -303,5 +311,119 @@ async fn service_identifiers_are_scoped_and_legacy_username_requests_fail() {
         .await
         .0,
         StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+#[cfg_attr(
+    feature = "postgres",
+    ignore = "requires PostgreSQL with CREATE DATABASE"
+)]
+async fn direct_auth_limits_clients_accounts_and_legacy_services() {
+    let db = test_db::TestDb::new();
+    let provider = Arc::new(
+        EmbeddedProvider::new(EmbeddedConfig {
+            database_url: db.url().into(),
+            pepper: "test-pepper".to_string().into(),
+            session_ttl: Duration::from_secs(3600),
+            bare_identifier_directory: None,
+        })
+        .await
+        .unwrap(),
+    );
+    let engine = provider.engine();
+    let open = engine.list_directories().await.unwrap()[0].id;
+    engine.attach_domain(open, "open.test", true).await.unwrap();
+    let token = ServiceToken::generate();
+    engine
+        .create_service("test", token.hash(), vec!["direct_auth".into()], vec![])
+        .await
+        .unwrap();
+    let policy = pyratite::router::RateLimitPolicy {
+        window: Duration::from_secs(86400 * 365),
+        max_attempts: 1,
+    };
+    let config = RateLimitConfig {
+        authenticate: policy,
+        register: policy,
+        ..Default::default()
+    };
+    let limiter = Arc::new(EngineRateLimiter::new(engine.clone(), config));
+    let app = service_v1::router_with_limiter(
+        Arc::new(AppState {
+            engine,
+            provider,
+            oauth_access_ttl: None,
+            bare_identifier_directory: Some(open),
+        }),
+        limiter,
+    );
+
+    let attempt = |path: &str, identifier: &str, ips: &[&str]| {
+        let mut req = Request::post(path)
+            .header("authorization", format!("Bearer {}", token.expose_secret()))
+            .header("content-type", "application/json")
+            .header(
+                "x-forwarded-for",
+                if identifier == "charlie" {
+                    "192.0.2.8"
+                } else {
+                    "192.0.2.9"
+                },
+            );
+        for ip in ips {
+            req = req.header(pyratite::CLIENT_IP_HEADER, *ip);
+        }
+        let body =
+            json!({"identifier":identifier, "password":"test secret", "display_name":"Test"});
+        let response = app
+            .clone()
+            .oneshot(req.body(Body::from(body.to_string())).unwrap());
+        async move {
+            let response = response.await.unwrap();
+            let status = response.status();
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+                let error: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(error["error"], "rate_limited");
+                assert!(error["retry_after"].as_u64().unwrap() > 0);
+            }
+            status
+        }
+    };
+    let login = "/authenticate/password";
+    let first = &["192.0.2.1"];
+    let second = &["2001:db8::1"];
+    let limited = StatusCode::TOO_MANY_REQUESTS;
+    assert_eq!(
+        attempt(login, "alice", &["bad"]).await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        attempt(login, "alice", &["192.0.2.1", "192.0.2.2"]).await,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        attempt(login, "alice", first).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(attempt(login, "bob", &["::ffff:192.0.2.1"]).await, limited);
+    assert_eq!(attempt(login, "ALICE@open.test", second).await, limited);
+    assert_eq!(
+        attempt(login, "bob", &["192.0.2.3"]).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        attempt(login, "nobody@missing.test", &[]).await,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(attempt(login, "charlie", &[]).await, limited);
+    assert_eq!(
+        attempt("/register", "new@missing.test", first).await,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        attempt("/register-and-authenticate", "new", first).await,
+        limited
     );
 }

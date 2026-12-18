@@ -185,6 +185,7 @@ diesel::table! {
         key -> Text,
         window_start -> Timestamptz,
         count -> Int4,
+        expires_at -> Timestamptz,
     }
 }
 

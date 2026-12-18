@@ -5,7 +5,7 @@ pub mod service_v1;
 use std::sync::Arc;
 
 use axum::{Router, http::StatusCode, routing::get};
-use pyratite::router::{BrowserRouterConfig, PostgresRateLimiter, RateLimitConfig};
+use pyratite::router::{BrowserRouterConfig, EngineRateLimiter, RateLimitConfig};
 use pyratite::{AuthProvider, EmbeddedProvider};
 use tower_http::trace::TraceLayer;
 use tracing::warn;
@@ -56,11 +56,9 @@ fn check_startup_coherence(
     if config.allow_served_inline && !config.dev {
         warn!(
             "PYRATITE_ALLOW_SERVED_INLINE=1: served+inline is acknowledged (architecture.md §6). \
-             Credential entry is proxied through the consuming service's origin — central sees \
-             that service's IP, not the browser's. Thread a trusted X-Forwarded-For into the \
-             rate limiter, or accept coarsened per-client limiting. Password transit through the \
-             service origin is incremental risk, not categorical: every service already holds \
-             pyratite_service_token and can mint or introspect sessions."
+             Credential entry is proxied through the consuming service's origin. Configure \
+             the browser_proxy grant and trusted client IP forwarding for per-IP limits. \
+             Only enable this for services trusted to handle user passwords."
         );
     }
 
@@ -129,7 +127,7 @@ pub async fn router(
     };
     check_startup_coherence(&config, &return_origins, oauth_resource_count)?;
 
-    let rate_limiter = Arc::new(PostgresRateLimiter::new(
+    let rate_limiter = Arc::new(EngineRateLimiter::new(
         Arc::clone(&engine),
         RateLimitConfig::default(),
     ));
@@ -157,7 +155,7 @@ pub async fn router(
         auth_ui_origin: config.auth_ui_origin.clone(),
         session_cors_origins: config.session_cors_origins.clone(),
         browser_public_origin: config.browser_public_origin.clone(),
-        rate_limiter: Some(rate_limiter),
+        rate_limiter: Some(rate_limiter.clone()),
         return_origins: Some(return_origins),
         bare_identifier_directory: config.bare_identifier_directory,
         factor_policy: Some(config.factor_policy),
@@ -170,7 +168,7 @@ pub async fn router(
 
     Ok(Router::new()
         .route("/health", get(|| async { StatusCode::NO_CONTENT }))
-        .nest("/v1", service_v1::router(state))
+        .nest("/v1", service_v1::router_with_limiter(state, rate_limiter))
         .merge(browser_router)
         .layer(TraceLayer::new_for_http()))
 }

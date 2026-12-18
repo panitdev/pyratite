@@ -25,7 +25,7 @@ pub use embedded::{EmbeddedConfig, EmbeddedProvider};
 #[cfg(feature = "test-provider")]
 pub use test_provider::{TestConfig, TestProvider};
 
-pub use remote::{RemoteConfig, RemoteProvider};
+pub use remote::{CLIENT_IP_HEADER, RemoteConfig, RemoteProvider};
 
 pub use pyratite_engine::types::{
     AuthError, AuthMethod, BrowserSessionToken, Identity, IdentityClaims, IdentityId, IdentityLink, IdentityState,

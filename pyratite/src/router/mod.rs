@@ -24,7 +24,9 @@ pub use oauth_as::{
     HttpDocumentFetcher, OauthAsConfig, is_public_ip,
 };
 pub(crate) use proxy::{ProxyConfig, proxy_browser_router};
-pub use rate_limit::{PostgresRateLimiter, RateLimitConfig, RateLimitPolicy, RateLimiter};
+#[allow(deprecated)]
+pub use rate_limit::PostgresRateLimiter;
+pub use rate_limit::{EngineRateLimiter, RateLimitConfig, RateLimitPolicy, RateLimiter};
 #[cfg(feature = "test-provider")]
 pub(crate) use test::test_browser_router;
 

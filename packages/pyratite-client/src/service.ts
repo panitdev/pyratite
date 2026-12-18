@@ -55,6 +55,9 @@ export interface DirectoryDomain {
  * a link, `external_link` to link and unlink, and `domain_read` for domains.
  * A missing grant is `forbidden`.
  *
+ * For direct authentication, supply clientIp from a trusted connection or
+ * proxy. Omitting it shares one IP budget across the service.
+ *
  * Errors are {@link PyratiteError}s, with the response's `status`.
  */
 export class PyratiteServiceClient implements AuthProvider {
@@ -132,25 +135,26 @@ export class PyratiteServiceClient implements AuthProvider {
   }
 
   /** Requires `direct_auth`. */
-  async register(request: RegisterRequest): Promise<Identity> {
-    return this.request<Identity>("/v1/register", "POST", request);
+  async register(request: RegisterRequest, clientIp?: string): Promise<Identity> {
+    return this.request<Identity>("/v1/register", "POST", request, clientIp);
   }
 
   /** Requires `direct_auth`. The issued token belongs on the server. */
-  async registerAndAuthenticate(request: RegisterRequest): Promise<IssuedSession> {
-    return this.request<IssuedSession>("/v1/register-and-authenticate", "POST", request);
+  async registerAndAuthenticate(request: RegisterRequest, clientIp?: string): Promise<IssuedSession> {
+    return this.request<IssuedSession>("/v1/register-and-authenticate", "POST", request, clientIp);
   }
 
   /** Requires `direct_auth`. The issued token belongs on the server. */
-  async authenticatePassword(identifier: string, password: string): Promise<IssuedSession>;
+  async authenticatePassword(identifier: string, password: string, clientIp?: string): Promise<IssuedSession>;
   /** @deprecated Pass `identifier` and `password` as arguments, as {@link AuthProvider} does. */
   async authenticatePassword(body: ServicePasswordSubmit): Promise<IssuedSession>;
   async authenticatePassword(
     identifier: string | ServicePasswordSubmit,
     password?: string,
+    clientIp?: string,
   ): Promise<IssuedSession> {
     const body = typeof identifier === "string" ? { identifier, password } : identifier;
-    return this.request<IssuedSession>("/v1/authenticate/password", "POST", body);
+    return this.request<IssuedSession>("/v1/authenticate/password", "POST", body, clientIp);
   }
 
   /** Requires `external_auth`. */
@@ -206,11 +210,12 @@ export class PyratiteServiceClient implements AuthProvider {
     );
   }
 
-  private async request<T>(path: string, method: string, body?: unknown): Promise<T> {
+  private async request<T>(path: string, method: string, body?: unknown, clientIp?: string): Promise<T> {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.serviceToken}`,
       Accept: "application/json",
     };
+    if (clientIp !== undefined) headers["X-Pyratite-Client-IP"] = clientIp;
     if (body !== undefined) headers["Content-Type"] = "application/json";
     const response = await this.fetch(`${this.baseUrl}${path}`, {
       method,

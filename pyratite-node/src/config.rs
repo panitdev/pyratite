@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use napi_derive::napi;
 use pyratite::router::{
-    BrowserRouterConfig, DEFAULT_MAINTENANCE_INTERVAL, FactorPolicy, PostgresRateLimiter,
+    BrowserRouterConfig, DEFAULT_MAINTENANCE_INTERVAL, FactorPolicy, EngineRateLimiter,
     RateLimitConfig,
 };
 use pyratite::{EmbeddedConfig, EmbeddedProvider};
@@ -95,7 +95,7 @@ impl RouterPlan {
         config.auth_ui_origin = self.auth_ui_origin.clone();
         config.session_cors_origins = self.session_cors_origins.clone();
         config.browser_public_origin = self.browser_public_origin.clone();
-        config.rate_limiter = Some(Arc::new(PostgresRateLimiter::new(
+        config.rate_limiter = Some(Arc::new(EngineRateLimiter::new(
             provider.engine(),
             RateLimitConfig::default(),
         )));
