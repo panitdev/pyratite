@@ -15,6 +15,7 @@ use diesel_async::{RunQueryDsl, scoped_futures::ScopedFutureExt};
 use rand::Rng;
 use totp_rs::{Algorithm, Secret, TOTP};
 
+use crate::audit::{AuditActor, audit_conn};
 use crate::models::{
     CredentialPassphraseRow, CredentialTotpRow, NewCredentialPassphrase, NewCredentialTotp,
 };
@@ -278,6 +279,29 @@ impl Engine {
         crate::db::transaction(&mut *conn, |conn| {
             self.remove_totp_conn(conn, identity_id, None).scope_boxed()
         })
+        .await?;
+        Ok(())
+    }
+
+    /// [`Engine::remove_totp`] on behalf of `actor`, with a `totp_removed`
+    /// audit entry. An enrollment that was never confirmed goes as well; the
+    /// entry says which it was. `NotFound` when there is neither.
+    pub async fn remove_totp_as(
+        &self,
+        actor: AuditActor,
+        identity: &Identity,
+    ) -> Result<(), AuthError> {
+        let mut conn = self.conn().await?;
+        crate::db::transaction(&mut *conn, |conn| {
+            async move {
+                let confirmed_at = self
+                    .remove_totp_conn(conn, identity.id, None)
+                    .await?
+                    .ok_or(AuthError::NotFound)?;
+                audit_removal(conn, actor, "totp_removed", identity, confirmed_at).await
+            }
+            .scope_boxed()
+        })
         .await
     }
 
@@ -292,15 +316,18 @@ impl Engine {
         crate::db::transaction(&mut *conn, |conn| {
             self.remove_totp_conn(conn, identity_id, Some(code)).scope_boxed()
         })
-        .await
+        .await?;
+        Ok(())
     }
 
+    /// Returns when the removed TOTP was confirmed, or `None` if there was
+    /// none to remove.
     async fn remove_totp_conn(
         &self,
         conn: &mut crate::db::DbConn,
         identity_id: IdentityId,
         code: Option<&str>,
-    ) -> Result<(), AuthError> {
+    ) -> Result<Option<Option<DateTime<Utc>>>, AuthError> {
         // Flows before the TOTP row: the order a completing login locks them.
         let waiting = crate::db::lock!(for_update, login_flow::table
             .filter(login_flow::identity_id.eq(identity_id.as_uuid().db()))
@@ -317,10 +344,11 @@ impl Engine {
             .set(login_flow::state.eq("expired"))
             .execute(conn)
             .await?;
-        diesel::delete(credential_totp::table.find(identity_id.as_uuid().db()))
-            .execute(conn)
-            .await?;
-        Ok(())
+        Ok(diesel::delete(credential_totp::table.find(identity_id.as_uuid().db()))
+            .returning(credential_totp::confirmed_at)
+            .get_result(conn)
+            .await
+            .optional()?)
     }
 
     /// Drop a TOTP enrollment that was never confirmed. Leaves a confirmed
@@ -574,6 +602,38 @@ impl Engine {
         Ok(())
     }
 
+    /// [`Engine::remove_passphrase`] on behalf of `actor`, with a
+    /// `passphrase_removed` audit entry. An enrollment that was never
+    /// confirmed goes as well; the entry says which it was. `NotFound` when
+    /// there is neither.
+    ///
+    /// A login or recovery that has verified the passphrase but not completed
+    /// fails: completing one share-locks the passphrase and compares it with
+    /// the one verified. One that holds that lock already completes first.
+    /// Existing sessions stay valid.
+    pub async fn remove_passphrase_as(
+        &self,
+        actor: AuditActor,
+        identity: &Identity,
+    ) -> Result<(), AuthError> {
+        let mut conn = self.conn().await?;
+        crate::db::transaction(&mut *conn, |conn| {
+            async move {
+                let confirmed_at = diesel::delete(
+                    credential_passphrase::table.find(identity.id.as_uuid().db()),
+                )
+                .returning(credential_passphrase::confirmed_at)
+                .get_result(conn)
+                .await
+                .optional()?
+                .ok_or(AuthError::NotFound)?;
+                audit_removal(conn, actor, "passphrase_removed", identity, confirmed_at).await
+            }
+            .scope_boxed()
+        })
+        .await
+    }
+
     pub async fn has_passphrase(&self, identity_id: IdentityId) -> Result<bool, AuthError> {
         let mut conn = self.conn().await?;
         let count: i64 = credential_passphrase::table
@@ -611,6 +671,26 @@ impl Engine {
         let mut conn = self.conn().await?;
         factor_status_conn(&mut conn, identity_id).await
     }
+}
+
+async fn audit_removal(
+    conn: &mut crate::db::DbConn,
+    actor: AuditActor,
+    action: &str,
+    identity: &Identity,
+    confirmed_at: Option<DateTime<Utc>>,
+) -> Result<(), AuthError> {
+    audit_conn(
+        conn,
+        actor,
+        action,
+        serde_json::json!({
+            "identity_id": identity.id.to_string(),
+            "username": identity.username.as_str(),
+        }),
+        Some(serde_json::json!({ "confirmed": confirmed_at.is_some() })),
+    )
+    .await
 }
 
 /// A TOTP code is missing from a request that needs one.

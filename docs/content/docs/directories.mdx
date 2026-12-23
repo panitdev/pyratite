@@ -124,6 +124,32 @@ Signing in through a linked external provider (`POST /v1/authenticate/link`) ask
 
 `POST /v1/factors/passphrase/confirm` takes `{ "passphrase": "…", "code": "123456" }` while TOTP is on, because a passphrase signs in without a code. Generating the passphrase, or another one, needs no code. Without a required code, either request fails with `validation_error`.
 
+#### Removing a factor as an operator
+
+For a user who lost their authenticator and has no passphrase, or whose factors may not be their own:
+
+```sh
+pyratite-server identity remove-totp alice
+pyratite-server identity remove-passphrase alice
+```
+
+Both take `--directory-id <id>`, required when there is more than one directory, and also remove an enrollment that was never confirmed. They print plain text, not JSON. If there is no such identity, or nothing to remove, the command fails and changes nothing. The audit log records `totp_removed` or `passphrase_removed`.
+
+- **`remove-totp`** ends logins that wait for a code. The user starts again and signs in with the password alone.
+- **`remove-passphrase`** stops logins and recoveries with the passphrase, including those that have not completed yet.
+
+Neither ends existing sessions. `identity reset-password` ends all sessions and connected apps' access, but leaves TOTP and the passphrase in place, and a passphrase can set a new password. If someone else may have had access to the account, disable it first, so that nobody can sign in or enroll a factor in between:
+
+```sh
+pyratite-server identity disable alice
+pyratite-server identity remove-passphrase alice
+pyratite-server identity remove-totp alice
+pyratite-server identity reset-password alice
+pyratite-server identity enable alice
+```
+
+If a removal reports that there is nothing to remove, continue with the next command. Leave out `remove-totp` if the user still has the authenticator and enrolled it themselves. The user signs in with the temporary password and can then enroll again.
+
 ### Direct authentication limits
 
 Services with `direct_auth` should set `X-Pyratite-Client-IP` on `POST /v1/authenticate/password`, `POST /v1/authenticate/totp`, `POST /v1/register` and `POST /v1/register-and-authenticate`. Supply one IPv4 or IPv6 address from the connection or a trusted proxy. Overwrite any value supplied by the browser. Pyratite ignores `X-Forwarded-For` on these routes and rejects invalid or repeated client IP headers with HTTP 422.

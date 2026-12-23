@@ -33,6 +33,45 @@ pub enum IdentityCommand {
         )]
         directory_id: Option<uuid::Uuid>,
     },
+    /// Remove TOTP, confirmed or not, and end logins that wait for a code
+    RemoveTotp {
+        #[arg(help = "Username of the identity")]
+        username: String,
+        #[arg(
+            long,
+            help = "Directory UUID; required when more than one directory exists"
+        )]
+        directory_id: Option<uuid::Uuid>,
+    },
+    /// Remove the passphrase, so that it no longer signs in or recovers the account
+    RemovePassphrase {
+        #[arg(help = "Username of the identity")]
+        username: String,
+        #[arg(
+            long,
+            help = "Directory UUID; required when more than one directory exists"
+        )]
+        directory_id: Option<uuid::Uuid>,
+    },
+}
+
+/// The identity a factor command names.
+async fn find_identity(
+    engine: &Engine,
+    username: &str,
+    directory_id: Option<uuid::Uuid>,
+) -> anyhow::Result<Identity> {
+    let directory_id = match directory_id {
+        Some(id) => id,
+        None => engine.single_directory_id().await?,
+    };
+    let username = Username::new(username)?;
+    match engine.get_identity_by_username(directory_id, &username).await {
+        Err(AuthError::NotFound) => {
+            anyhow::bail!("no identity named {username} in directory {directory_id}")
+        }
+        found => Ok(found?),
+    }
 }
 
 pub async fn identity(cmd: IdentityCommand, engine: Arc<Engine>) -> anyhow::Result<()> {
@@ -138,6 +177,42 @@ pub async fn identity(cmd: IdentityCommand, engine: Arc<Engine>) -> anyhow::Resu
                 .await?;
 
             println!("Identity {} enabled.", username);
+        }
+        IdentityCommand::RemoveTotp {
+            username,
+            directory_id,
+        } => {
+            let ident = find_identity(&engine, &username, directory_id).await?;
+            let actor = pyratite_engine::audit::AuditActor::Operator {
+                name: std::env::var("USER").unwrap_or_else(|_| "unknown".into()),
+            };
+            match engine.remove_totp_as(actor, &ident).await {
+                Err(AuthError::NotFound) => {
+                    anyhow::bail!("{} has no TOTP; nothing changed", ident.username)
+                }
+                removed => removed?,
+            }
+
+            println!("TOTP removed for {}.", ident.username);
+            println!("Logins waiting for a code have ended. Existing sessions stay valid.");
+        }
+        IdentityCommand::RemovePassphrase {
+            username,
+            directory_id,
+        } => {
+            let ident = find_identity(&engine, &username, directory_id).await?;
+            let actor = pyratite_engine::audit::AuditActor::Operator {
+                name: std::env::var("USER").unwrap_or_else(|_| "unknown".into()),
+            };
+            match engine.remove_passphrase_as(actor, &ident).await {
+                Err(AuthError::NotFound) => {
+                    anyhow::bail!("{} has no passphrase; nothing changed", ident.username)
+                }
+                removed => removed?,
+            }
+
+            println!("Passphrase removed for {}.", ident.username);
+            println!("It no longer signs in or recovers the account. Existing sessions stay valid.");
         }
     }
 
