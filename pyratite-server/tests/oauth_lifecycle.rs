@@ -487,6 +487,98 @@ async fn a_registrar_manages_only_its_own_registrations() {
     assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
 
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires Postgres with CREATE DATABASE via DATABASE_URL")]
+async fn creation_and_update_check_the_same_input() {
+    // Its own database: dynamic clients are offered every resource's scopes.
+    let db = test_db::TestDb::new();
+    let h = harness_at(db.url(), false, |mut settings| {
+        settings.allow_dynamic_registration = true;
+        settings
+    })
+    .await;
+    let token = &h.service_token;
+    let many = |range: std::ops::Range<i32>| range.map(|i| format!("s{i}")).collect::<Vec<_>>();
+
+    let updated = uri(&h, "updated");
+    register(&h, &registrar(&h, "parity").await.1, &updated, &["mcp:read"]).await;
+    for (i, (input, accepted)) in [
+        (json!({ "scopes": [] }), false),
+        (json!({ "scopes": [""] }), false),
+        (json!({ "scopes": ["has space"] }), false),
+        (json!({ "scopes": ["a", "openid"] }), false),
+        (json!({ "scopes": ["profile"] }), false),
+        (json!({ "scopes": ["offline_access"] }), false),
+        (json!({ "scopes": ["s".repeat(129)] }), false),
+        (json!({ "scopes": many(0..101) }), false),
+        (json!({ "scopes": ["a"], "scope_descriptions": { "b": "Stray" } }), false),
+        (json!({ "scopes": ["a"], "scope_descriptions": { "a": "x".repeat(2001) } }), false),
+        (json!({ "scopes": ["a"], "scope_descriptions": { "a": 1 } }), false),
+        (json!({ "scopes": many(0..100) }), true),
+        (json!({ "scopes": ["b", "a", "b"], "scope_descriptions": { "a": "Read" } }), true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut create = input.clone();
+        create["resource_uri"] = json!(uri(&h, &format!("created-{i}")));
+        let created = call(&h, "POST", "/v1/oauth/resources", token, Some(create)).await;
+        let patched = patch(&h, token, &updated, input.clone()).await;
+        let expected = if accepted {
+            [StatusCode::CREATED, StatusCode::OK]
+        } else {
+            [StatusCode::UNPROCESSABLE_ENTITY; 2]
+        };
+        assert_eq!([created.status(), patched.status()], expected, "{input}");
+        if accepted {
+            let (created, patched) = (body_json(created).await, body_json(patched).await);
+            assert_eq!(created["scopes"], patched["scopes"]);
+            assert_eq!(created["scope_descriptions"], patched["scope_descriptions"]);
+        }
+    }
+
+    // Embedded callers and the CLI pass through the same check.
+    let service = h.engine.list_services().await.unwrap()[0].id;
+    for (scopes, descriptions) in [
+        (vec!["openid".to_string()], json!({})),
+        (vec!["a".to_string()], json!({ "a": 1 })),
+    ] {
+        let created = h
+            .engine
+            .create_oauth_resource(&uri(&h, "embedded"), service, scopes, descriptions)
+            .await;
+        assert!(matches!(created, Err(pyratite_engine::AuthError::Validation(_))));
+    }
+
+    // A client's own list has the same syntax and size. It may be empty or
+    // name identity scopes.
+    for (scopes, status) in [
+        (json!(many(0..101)), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!(["has space"]), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!([""]), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!([]), StatusCode::CREATED),
+        (json!(["openid", "profile", "a"]), StatusCode::CREATED),
+    ] {
+        let body = json!({
+            "client_name": "Parity",
+            "redirect_uris": [CLIENT_REDIRECT],
+            "scopes": scopes,
+        });
+        let created = call(&h, "POST", "/v1/oauth/clients", token, Some(body)).await;
+        assert_eq!(created.status(), status, "{scopes}");
+    }
+
+    // Dynamic registration without a scope still records everything on offer.
+    let body = json!({ "resource_uri": uri(&h, "more"), "scopes": many(100..200) });
+    let created = call(&h, "POST", "/v1/oauth/resources", token, Some(body)).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let body = json!({ "redirect_uris": [CLIENT_REDIRECT] });
+    let registered = h.post_json("/oauth2/register", body, None).await;
+    assert_eq!(registered.status(), StatusCode::CREATED);
+    let scope = body_json(registered).await["scope"].as_str().unwrap().to_owned();
+    assert!(scope.split(' ').count() >= 200);
+}
+
 // -- PATCH invalidation ----------------------------------------------------
 
 #[tokio::test]

@@ -281,12 +281,10 @@ async fn insert_resource(
     cimd_open: bool,
 ) -> Result<OauthResource, AuthError> {
     let canonical = canonicalize_resource_uri(resource_uri)?;
-    if !scope_descriptions.is_object() {
-        return Err(AuthError::Validation(ValidationError::Field {
-            field: "scope_descriptions",
-            message: "must be a JSON object of {scope: description}".into(),
-        }));
-    }
+    // The same rules as an update.
+    let scopes = super::lifecycle::validate_scopes(scopes)?;
+    super::lifecycle::validate_descriptions(&scope_descriptions)?;
+    super::lifecycle::validate_described_scopes(&scope_descriptions, &scopes)?;
 
     let row: OauthResourceRow = diesel::insert_into(oauth_resource::table)
         .values(NewOauthResource {

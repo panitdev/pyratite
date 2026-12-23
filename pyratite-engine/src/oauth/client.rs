@@ -110,11 +110,16 @@ impl Engine {
 
     async fn insert_client(
         &self,
-        spec: NewOauthClient,
+        mut spec: NewOauthClient,
         registrar: Option<RegistrarBinding>,
         scope_ceiling_explicit: bool,
     ) -> Result<(OauthClient, Option<ClientSecret>), AuthError> {
         validate_client(&spec)?;
+        // A snapshot of the defaults on offer is not input, and it can name
+        // the scopes of any number of resources.
+        if scope_ceiling_explicit {
+            spec.scopes = super::lifecycle::validate_scope_list(spec.scopes)?;
+        }
         let audiences = spec
             .audiences
             .as_deref()

@@ -283,10 +283,10 @@ fn valid_scope_token(scope: &str) -> bool {
         && scope.chars().all(|c| c.is_ascii_graphic() && c != '"' && c != '\\')
 }
 
-fn validate_scopes(scopes: Vec<String>) -> Result<Vec<String>, AuthError> {
-    if scopes.is_empty() {
-        return Err(field("scopes", "a resource must offer at least one scope"));
-    }
+/// Checks the size and syntax of a scope list and drops duplicates. This is
+/// the whole rule for a client, which may list identity scopes or nothing;
+/// [`validate_scopes`] adds what a resource must meet.
+pub(super) fn validate_scope_list(scopes: Vec<String>) -> Result<Vec<String>, AuthError> {
     if scopes.len() > MAX_LIST_LEN {
         return Err(field("scopes", format!("at most {MAX_LIST_LEN} scopes are allowed")));
     }
@@ -299,12 +299,6 @@ fn validate_scopes(scopes: Vec<String>) -> Result<Vec<String>, AuthError> {
                 "a scope is a non-empty run of printable characters with no spaces",
             ));
         }
-        if PSEUDO_SCOPES.contains(&scope.as_str()) {
-            return Err(field(
-                "scopes",
-                format!("`{scope}` is an identity scope, not a resource scope"),
-            ));
-        }
         if seen.insert(scope.clone()) {
             out.push(scope);
         }
@@ -312,7 +306,23 @@ fn validate_scopes(scopes: Vec<String>) -> Result<Vec<String>, AuthError> {
     Ok(out)
 }
 
-fn validate_descriptions(value: &serde_json::Value) -> Result<(), AuthError> {
+/// The scopes a resource is created with or updated to. `email` is allowed
+/// here: a new resource may define its own, and the update refuses to add it.
+pub(super) fn validate_scopes(scopes: Vec<String>) -> Result<Vec<String>, AuthError> {
+    if scopes.is_empty() {
+        return Err(field("scopes", "a resource must offer at least one scope"));
+    }
+    let scopes = validate_scope_list(scopes)?;
+    if let Some(scope) = scopes.iter().find(|s| PSEUDO_SCOPES.contains(&s.as_str())) {
+        return Err(field(
+            "scopes",
+            format!("`{scope}` is an identity scope, not a resource scope"),
+        ));
+    }
+    Ok(scopes)
+}
+
+pub(super) fn validate_descriptions(value: &serde_json::Value) -> Result<(), AuthError> {
     let Some(map) = value.as_object() else {
         return Err(field(
             "scope_descriptions",
@@ -327,6 +337,22 @@ fn validate_descriptions(value: &serde_json::Value) -> Result<(), AuthError> {
         return Err(field(
             "scope_descriptions",
             "descriptions must be strings of bounded length",
+        ));
+    }
+    Ok(())
+}
+
+/// Every description must be for one of the resource's scopes.
+pub(super) fn validate_described_scopes(
+    descriptions: &serde_json::Value,
+    scopes: &[String],
+) -> Result<(), AuthError> {
+    if let Some(map) = descriptions.as_object()
+        && let Some(stray) = map.keys().find(|k| !scopes.contains(k))
+    {
+        return Err(field(
+            "scope_descriptions",
+            format!("`{stray}` is not one of the resource's scopes"),
         ));
     }
     Ok(())
@@ -500,13 +526,8 @@ impl Engine {
                 let new_cimd = cimd.unwrap_or_else(|| old.allowed_cimd_client_ids.clone());
                 let new_cimd_open = patch.cimd_open.unwrap_or(old.cimd_open);
                 let new_dcr = dcr.unwrap_or(old.dcr_enabled);
-                if let Some(map) = descriptions.as_ref().and_then(|d| d.as_object())
-                    && let Some(stray) = map.keys().find(|k| !new_scopes.contains(k))
-                {
-                    return Err(field(
-                        "scope_descriptions",
-                        format!("`{stray}` is not one of the resource's scopes"),
-                    ));
+                if let Some(d) = &descriptions {
+                    validate_described_scopes(d, &new_scopes)?;
                 }
                 let mut new_descriptions =
                     descriptions.unwrap_or_else(|| old.scope_descriptions.clone());
