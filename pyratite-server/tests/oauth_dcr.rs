@@ -259,3 +259,53 @@ async fn the_sweep_removes_registrations_that_were_never_used() {
     assert!(removed >= 1);
     assert!(h.engine.get_oauth_client(&client_id).await.is_err());
 }
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn repeated_grant_types_are_stored_once() {
+    let h = dcr_harness().await;
+    let grant_types = ["refresh_token", "authorization_code"];
+    let resp = h
+        .post_json(
+            "/oauth2/register",
+            json!({
+                "redirect_uris": ["https://client.example/cb"],
+                "grant_types": grant_types.repeat(500),
+            }),
+            None,
+        )
+        .await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    let body = body_json(resp).await;
+    assert_eq!(body["grant_types"], json!(grant_types));
+
+    let client = h
+        .engine
+        .get_oauth_client(body["client_id"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(client.grant_types, grant_types);
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn a_registration_body_is_limited_in_size() {
+    let h = dcr_harness().await;
+    // As many redirect URIs as are allowed, each as long as is allowed.
+    let redirect_uris: Vec<String> = (0..10)
+        .map(|i| format!("{:x<2000}", format!("https://client.example/{i}/")))
+        .collect();
+    for (padding, status) in [
+        (0, StatusCode::CREATED),
+        (64 * 1024, StatusCode::PAYLOAD_TOO_LARGE),
+    ] {
+        let resp = h
+            .post_json(
+                "/oauth2/register",
+                json!({ "redirect_uris": redirect_uris, "software_id": "x".repeat(padding) }),
+                None,
+            )
+            .await;
+        assert_eq!(resp.status(), status);
+    }
+}

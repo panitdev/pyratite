@@ -174,7 +174,9 @@ pub(crate) fn root_router(state: Arc<AsState>) -> Router {
         // The response carries a fresh `client_secret`: a credential, so §5.1.
         oauth2 = oauth2.route(
             "/oauth2/register",
-            post(register::register).layer(axum::middleware::map_response(super::no_store)),
+            post(register::register)
+                .layer(axum::extract::DefaultBodyLimit::max(register::MAX_BODY_BYTES))
+                .layer(axum::middleware::map_response(super::no_store)),
         );
     }
 

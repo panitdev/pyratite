@@ -5,6 +5,8 @@
 //! can produce is deliberately bounded:
 //!
 //! - rate-limited per IP through the existing limiter;
+//! - a request body of at most [`MAX_BODY_BYTES`], and repeated grant types
+//!   stored once;
 //! - `registration_source='dynamic'`, `trust_state='untrusted'`,
 //!   `first_party=false`, none of which this endpoint can set otherwise;
 //! - scope capped by what service resources and DCR-opted-in delegated
@@ -36,6 +38,9 @@ use super::AsState;
 use super::error::{OauthError, OauthErrorCode};
 use crate::router::Client;
 use crate::router::browser::ClientOf;
+
+/// Room for every field at its longest, and for metadata that is ignored.
+pub(super) const MAX_BODY_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct RegisterBody {
@@ -164,6 +169,7 @@ async fn run(
         grant_types: body
             .grant_types
             .filter(|g| !g.is_empty())
+            .map(distinct)
             .unwrap_or_else(|| {
                 vec![
                     "authorization_code".to_string(),
@@ -219,4 +225,11 @@ async fn run(
     }
 
     Ok((StatusCode::CREATED, Json(response)).into_response())
+}
+
+/// `values` without repeats, in the order given.
+fn distinct(mut values: Vec<String>) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    values.retain(|value| seen.insert(value.clone()));
+    values
 }
