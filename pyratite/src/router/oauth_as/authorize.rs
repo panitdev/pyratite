@@ -23,6 +23,7 @@ use pyratite_engine::{AuthError, Session, SessionToken};
 use super::AsState;
 use super::error::{
     OauthErrorCode, authorize_error_page, authorize_error_redirect, build_redirect,
+    server_error_text,
 };
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -86,7 +87,9 @@ pub(super) async fn authorize_query(
             Err(AuthError::NotFound) => {
                 return authorize_error_page(OauthErrorCode::InvalidClient, "unknown client");
             }
-            Err(e) => return authorize_error_page(OauthErrorCode::ServerError, &e.to_string()),
+            Err(e) => {
+                return authorize_error_page(OauthErrorCode::ServerError, &server_error_text(&e));
+            }
         }
     };
 
@@ -146,7 +149,7 @@ pub(super) async fn authorize_query(
             .engine
             .oauth_userinfo_resource()
             .await
-            .map_err(|e| (OauthErrorCode::ServerError, e.to_string()))
+            .map_err(|e| (OauthErrorCode::ServerError, server_error_text(&e)))
     } else {
         resolve_resource(state, query.resource.as_deref()).await
     };
@@ -247,7 +250,7 @@ pub(super) async fn authorize_query(
             );
             return Redirect::to(&login).into_response();
         }
-        Err(error) => return fail(OauthErrorCode::ServerError, &error.to_string()),
+        Err(error) => return fail(OauthErrorCode::ServerError, &server_error_text(&error)),
     };
 
     // --- Phase 4: consent. ---
@@ -265,7 +268,7 @@ pub(super) async fn authorize_query(
         {
             Ok(Some(consent)) => !scopes.iter().all(|s| consent.scopes.contains(s)),
             Ok(None) => true,
-            Err(e) => return fail(OauthErrorCode::ServerError, &e.to_string()),
+            Err(e) => return fail(OauthErrorCode::ServerError, &server_error_text(&e)),
         }
     };
 
@@ -302,7 +305,7 @@ pub(super) async fn authorize_query(
             Err(e) => {
                 return match admission_refusal(&e) {
                     Some((code, message)) => fail(code, message),
-                    None => fail(OauthErrorCode::ServerError, &e.to_string()),
+                    None => fail(OauthErrorCode::ServerError, &server_error_text(&e)),
                 };
             }
         };
@@ -319,7 +322,7 @@ pub(super) async fn authorize_query(
     if let Some(metadata) = &cimd
         && let Err(e) = state.engine.sync_cimd_grant_types(metadata).await
     {
-        return fail(OauthErrorCode::ServerError, &e.to_string());
+        return fail(OauthErrorCode::ServerError, &server_error_text(&e));
     }
     let grant = AuthorizationGrant {
         client_id: client.client_id.clone(),
@@ -342,7 +345,7 @@ pub(super) async fn authorize_query(
         ),
         Err(error) => match admission_refusal(&error) {
             Some((code, message)) => fail(code, message),
-            None => fail(OauthErrorCode::ServerError, &error.to_string()),
+            None => fail(OauthErrorCode::ServerError, &server_error_text(&error)),
         },
     }
 }
@@ -374,7 +377,7 @@ async fn resolve_cimd_client(
     match state.engine.cimd_client_is_revoked(client_id).await {
         Ok(false) => {}
         Ok(true) => return Err(page(OauthErrorCode::InvalidClient, "unknown client")),
-        Err(e) => return Err(page(OauthErrorCode::ServerError, &e.to_string())),
+        Err(e) => return Err(page(OauthErrorCode::ServerError, &server_error_text(&e))),
     }
     match state.cimd.resolve(client_id).await {
         Ok(metadata) => Ok((OauthClient::from_cimd(&metadata, &resource), metadata)),
@@ -480,7 +483,7 @@ async fn resolve_resource(
         Err(AuthError::NotFound) => {
             Err((OauthErrorCode::InvalidTarget, INELIGIBLE_TARGET.to_string()))
         }
-        Err(e) => Err((OauthErrorCode::ServerError, e.to_string())),
+        Err(e) => Err((OauthErrorCode::ServerError, server_error_text(&e))),
     }
 }
 

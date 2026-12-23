@@ -144,7 +144,7 @@ pub(crate) fn sign_access_token(
     header.typ = Some(ACCESS_TOKEN_TYPE.to_string());
 
     let token = jsonwebtoken::encode(&header, &claims, &encoding_key(key))
-        .map_err(|e| OauthError::server(&format!("failed to sign access token: {e}")))?;
+        .map_err(|e| signing_failed("access", &e))?;
 
     Ok(MintedAccessToken {
         token,
@@ -160,7 +160,12 @@ pub(crate) fn sign_id_token(
     header.kid = Some(key.kid.clone());
 
     jsonwebtoken::encode(&header, &claims, &encoding_key(key))
-        .map_err(|e| OauthError::server(&format!("failed to sign id token: {e}")))
+        .map_err(|e| signing_failed("id", &e))
+}
+
+fn signing_failed(kind: &str, error: &jsonwebtoken::errors::Error) -> OauthError {
+    tracing::error!(%error, kind, "failed to sign a token");
+    OauthError::server("the token could not be signed")
 }
 
 fn encoding_key(key: &SigningKeyMaterial) -> EncodingKey {

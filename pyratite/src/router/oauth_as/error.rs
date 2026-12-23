@@ -145,6 +145,18 @@ impl IntoResponse for OauthError {
     }
 }
 
+/// The text a client is given for an unexpected error. The detail of an
+/// internal one can name tables, hosts or files, so it goes to the log only.
+pub(crate) fn server_error_text(error: &AuthError) -> String {
+    match error {
+        AuthError::Internal(detail) => {
+            tracing::error!(error = ?detail, "internal error in an OAuth request");
+            "internal server error".to_string()
+        }
+        other => other.to_string(),
+    }
+}
+
 impl From<AuthError> for OauthError {
     fn from(e: AuthError) -> Self {
         match e {
@@ -173,7 +185,7 @@ impl From<AuthError> for OauthError {
                 format!("rate limited; retry in {}s", retry_after.as_secs()),
             ),
             AuthError::Validation(v) => Self::new(OauthErrorCode::InvalidRequest, v.to_string()),
-            other => Self::server(&other.to_string()),
+            other => Self::server(&server_error_text(&other)),
         }
     }
 }
