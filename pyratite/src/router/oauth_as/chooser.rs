@@ -3,6 +3,8 @@ use super::{
     AsState,
     authorize::{AuthorizeQuery, authorize_query, resolve_authorization_session},
 };
+use crate::router::Client;
+use crate::router::browser::{ClientOf, limit_flow_start};
 use crate::router::error::ApiError;
 use axum::{
     Json,
@@ -32,12 +34,14 @@ fn chooser_credential(headers: &HeaderMap) -> Result<Option<ChooserCredential>, 
 
 pub(super) async fn start_request(
     state: &AsState,
+    caller: Client,
     headers: &HeaderMap,
     query: &AuthorizeQuery,
     resource: &pyratite_engine::oauth::OauthResource,
     scopes: &[String],
     force_picker: bool,
 ) -> Result<Response, ApiError> {
+    limit_flow_start(state.rate_limiter.as_ref(), caller).await?;
     // A browser cookie that cannot be used is replaced, as in a plain sign-in.
     // Nothing else is tried in its place while the browser still sends it.
     let existing = match crate::extract::sign_in_browser_cookie(headers) {
@@ -112,6 +116,7 @@ pub(crate) struct Choice {
 
 pub(crate) async fn choose_account(
     State(state): State<Arc<AsState>>,
+    ClientOf(caller): ClientOf,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(choice): Json<Choice>,
@@ -135,6 +140,7 @@ pub(crate) async fn choose_account(
                 serde_json::from_value(payload).map_err(|e| AuthError::Internal(e.into()))?;
             let response = authorize_query(
                 &state,
+                caller,
                 query,
                 &headers,
                 None,
@@ -150,7 +156,10 @@ pub(crate) async fn choose_account(
                 .map_err(|e| AuthError::Internal(e.into()))?
                 .to_owned()
         }
-        (None, Some(true), None, _) => chooser_login_url(&state, &token, &id).await?,
+        (None, Some(true), None, _) => {
+            limit_flow_start(state.rate_limiter.as_ref(), caller).await?;
+            chooser_login_url(&state, &token, &id).await?
+        }
         _ => {
             return Err(AuthError::Validation(pyratite_engine::ValidationError::Field {
                 field: "account_id",
@@ -164,6 +173,7 @@ pub(crate) async fn choose_account(
 
 pub(crate) async fn resume_login(
     State(state): State<Arc<AsState>>,
+    ClientOf(caller): ClientOf,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
@@ -181,6 +191,7 @@ pub(crate) async fn resume_login(
     let query = serde_json::from_value(payload).map_err(|e| AuthError::Internal(e.into()))?;
     Ok(authorize_query(
         &state,
+        caller,
         query,
         &headers,
         None,

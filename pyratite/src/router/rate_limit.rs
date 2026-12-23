@@ -70,6 +70,9 @@ pub struct RateLimitConfig {
     /// identity and per address, successes included.
     pub step_up: RateLimitPolicy,
     pub register: RateLimitPolicy,
+    /// Login, authorization and consent flows started per address. Each is
+    /// stored until it expires, and nobody has to be signed in to start one.
+    pub flow_start: RateLimitPolicy,
     /// Submitted login flow steps per address, successes included.
     pub flow_submit: RateLimitPolicy,
     /// RFC 7591 dynamic client registration. Unauthenticated by
@@ -92,6 +95,7 @@ impl Default for RateLimitConfig {
             recover_address: per(15, 20),
             step_up: per(15, 10),
             register: per(60, 5),
+            flow_start: per(10, 300),
             flow_submit: per(10, 600),
             oauth_register: per(60, 10),
         }
@@ -176,6 +180,7 @@ impl EngineRateLimiter {
             },
             "step_up" => each(config.step_up),
             "register" => each(config.register),
+            "flow_start" => each(config.flow_start),
             "flow_submit" => each(config.flow_submit),
             "oauth_register" => each(config.oauth_register),
             _ => Limits::default(),

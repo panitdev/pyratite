@@ -26,6 +26,8 @@ use super::error::{
     OauthErrorCode, authorize_error_page, authorize_error_redirect, build_redirect,
     server_error_text,
 };
+use crate::router::Client;
+use crate::router::browser::{ClientOf, limit_flow_start};
 
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct AuthorizeQuery {
@@ -45,6 +47,7 @@ pub(crate) struct AuthorizeQuery {
 
 pub(crate) async fn authorize(
     State(state): State<Arc<AsState>>,
+    ClientOf(caller): ClientOf,
     query: Result<Query<AuthorizeQuery>, axum::extract::rejection::QueryRejection>,
     headers: axum::http::HeaderMap,
     uri: axum::http::Uri,
@@ -57,11 +60,12 @@ pub(crate) async fn authorize(
             return authorize_error_page(OauthErrorCode::InvalidRequest, &rejection.body_text());
         }
     };
-    authorize_query(&state, query, &headers, Some(uri), None, None).await
+    authorize_query(&state, caller, query, &headers, Some(uri), None, None).await
 }
 
 pub(super) async fn authorize_query(
     state: &AsState,
+    caller: Client,
     query: AuthorizeQuery,
     headers: &HeaderMap,
     original: Option<axum::http::Uri>,
@@ -209,6 +213,9 @@ pub(super) async fn authorize_query(
         {
             return fail(code, message);
         }
+        if let AuthError::RateLimited { .. } = error.0 {
+            return fail(OauthErrorCode::TemporarilyUnavailable, TOO_MANY_REQUESTS);
+        }
         error.into_response()
     };
     if original.is_some() && picker {
@@ -218,7 +225,7 @@ pub(super) async fn authorize_query(
                 "account selection is unavailable",
             );
         }
-        return start_request(state, headers, &query, &resource, &scopes, true)
+        return start_request(state, caller, headers, &query, &resource, &scopes, true)
             .await
             .unwrap_or_else(chooser_error);
     }
@@ -236,7 +243,7 @@ pub(super) async fn authorize_query(
                 );
             }
             if state.multi_account {
-                return start_request(state, headers, &query, &resource, &scopes, false)
+                return start_request(state, caller, headers, &query, &resource, &scopes, false)
                     .await
                     .unwrap_or_else(chooser_error);
             }
@@ -281,6 +288,13 @@ pub(super) async fn authorize_query(
             );
         }
 
+        match limit_flow_start(state.rate_limiter.as_ref(), caller).await {
+            Ok(()) => {}
+            Err(AuthError::RateLimited { .. }) => {
+                return fail(OauthErrorCode::TemporarilyUnavailable, TOO_MANY_REQUESTS);
+            }
+            Err(e) => return fail(OauthErrorCode::ServerError, &server_error_text(&e)),
+        }
         let flow = match state
             .engine
             .create_consent_flow(ConsentFlowRequest {
@@ -416,6 +430,8 @@ pub(crate) fn admission_refusal(e: &AuthError) -> Option<(OauthErrorCode, &'stat
 /// resource exists, is delegated, or is merely not approved for this client.
 pub(crate) const INELIGIBLE_TARGET: &str =
     "this client is not permitted to request tokens for the requested resource";
+
+const TOO_MANY_REQUESTS: &str = "too many requests; try again in a few minutes";
 
 /// Mints a code and builds the success redirect. Shared with the consent
 /// decision endpoint, which reaches this point by a different road.

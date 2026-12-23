@@ -383,6 +383,7 @@ enum LoginIntent {
 
 async fn start_login(
     State(state): State<Arc<EmbeddedState>>,
+    ClientOf(client): ClientOf,
     Query(query): Query<LoginQuery>,
     headers: axum::http::HeaderMap,
 ) -> Result<Response, ApiError> {
@@ -445,6 +446,11 @@ async fn start_login(
         }
     };
 
+    if query.intent.is_some() && !state.multi_account {
+        return Err(AuthError::Forbidden.into());
+    }
+
+    limit_flow_start(state.rate_limiter.as_ref(), client).await?;
     let flow = if state.multi_account {
         state
             .engine
@@ -456,9 +462,6 @@ async fn start_login(
             )
             .await?
     } else {
-        if query.intent.is_some() {
-            return Err(AuthError::Forbidden.into());
-        }
         state.engine.create_login_flow(return_to).await?
     };
 
@@ -477,6 +480,15 @@ async fn start_login(
 
     let redirect_url = format!("{}/login?flow={}", state.auth_ui_origin, flow.id);
     Ok(Redirect::to(&redirect_url).into_response())
+}
+
+/// Count a flow about to be stored. Sign-in and OAuth share one limit.
+pub(crate) async fn limit_flow_start(
+    limiter: &dyn RateLimiter,
+    client: Client,
+) -> Result<(), AuthError> {
+    limiter.check("flow", "flow_start", client, None).await?;
+    Ok(())
 }
 
 async fn get_flow(

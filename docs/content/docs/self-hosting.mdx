@@ -121,6 +121,8 @@ Back up the pepper (`PYRATITE_PEPPER`) separately from the database. Password ha
 
 Rate limits count each client by its address, and behind a reverse proxy every request arrives from the proxy's. Set `PYRATITE_TRUSTED_PROXIES` to the addresses or CIDR ranges of the proxy, separated by commas, for example `172.18.0.0/16`, and Pyratite takes the client's address from `X-Forwarded-For` instead. Without the setting the header is ignored and everyone shares one limit. Name only networks where nothing but the proxy can connect, since any host in them can state any address. The proxy must add the address it was called from to the header, as Traefik, Caddy and nginx with `$proxy_add_x_forwarded_for` do.
 
+Besides the limits on passwords and registrations in [Directory administration](./directories), one address can start 300 login, authorization and consent flows and submit 600 login steps in 10 minutes. Beyond that Pyratite answers with HTTP 429, or sends the OAuth client the error `temporarily_unavailable`.
+
 ## Upgrading from Surge
 
 Pyratite was called Surge before 0.1. A Pyratite server works with clients and services that still use the old names:
