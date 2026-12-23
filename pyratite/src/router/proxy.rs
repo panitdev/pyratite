@@ -149,16 +149,14 @@ async fn proxy_handler(
 ) -> Response {
     let path_and_query = uri.path_and_query().map(|pq| pq.as_str()).unwrap_or("/");
 
-    let upstream_url = format!(
-        "{}{}",
-        config.upstream_base_url.as_str().trim_end_matches('/'),
-        path_and_query,
-    );
+    let Some(upstream_url) = upstream_url(&config.upstream_base_url, path_and_query) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
 
     let Ok(upstream_method) = reqwest::Method::from_bytes(method.as_str().as_bytes()) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    let mut upstream_req = config.client.request(upstream_method, &upstream_url);
+    let mut upstream_req = config.client.request(upstream_method, upstream_url.clone());
 
     let listing = uri.path() == "/v1/accounts";
     if listing {
@@ -249,6 +247,57 @@ async fn proxy_handler(
     };
 
     (status, response_headers, resp_body).into_response()
+}
+
+/// The upstream URL for a request path: the base URL with the path appended
+/// exactly as it was received. `None` when the path has a segment that
+/// [`is_plain_segment`] refuses, or when URL parsing would rewrite it.
+fn upstream_url(base: &Url, path_and_query: &str) -> Option<Url> {
+    let path = path_and_query.split('?').next().unwrap_or_default();
+    if !path.strip_prefix('/')?.split('/').all(is_plain_segment) {
+        return None;
+    }
+
+    let url = Url::parse(&format!(
+        "{}{path_and_query}",
+        base.as_str().trim_end_matches('/')
+    ))
+    .ok()?;
+    let expected_path = format!("{}{path}", base.path().trim_end_matches('/'));
+    (url.origin() == base.origin() && url.path() == expected_path).then_some(url)
+}
+
+/// Whether every server reads this path segment as the same single name.
+///
+/// Percent-encoding is fine, except where decoding it would give a separator,
+/// a dot segment, a control character, or another percent sign (and so a
+/// second round of decoding). No proxied route takes a value that needs any
+/// of these: flow ids are `aeg_f_` and base62, account ids are UUIDs.
+fn is_plain_segment(segment: &str) -> bool {
+    let mut decoded = Vec::with_capacity(segment.len());
+    let mut bytes = segment.bytes();
+    while let Some(byte) = bytes.next() {
+        if byte != b'%' {
+            decoded.push(byte);
+            continue;
+        }
+        let mut digit = || bytes.next().and_then(|b| char::from(b).to_digit(16));
+        let (Some(high), Some(low)) = (digit(), digit()) else {
+            return false;
+        };
+        match (high * 16 + low) as u8 {
+            b'%' => return false,
+            byte => decoded.push(byte),
+        }
+    }
+    // Not UTF-8 includes the overlong encodings of `.` and `/`.
+    let Ok(decoded) = std::str::from_utf8(&decoded) else {
+        return false;
+    };
+    // Some servers drop `;parameters` before they resolve dot segments.
+    let name = decoded.split(';').next().unwrap_or_default();
+    !matches!(name, "" | "." | "..")
+        && !decoded.contains(|c: char| matches!(c, '/' | '\\') || c.is_control())
 }
 
 /// The browser's address, when the server was bound with
@@ -419,6 +468,62 @@ mod tests {
         })
     }
 
+    #[test]
+    fn upstream_urls_keep_the_base_and_the_request_as_received() {
+        for (base, prefix) in [
+            ("http://up.example", "http://up.example"),
+            ("http://up.example/", "http://up.example"),
+            ("https://up.example:8443/auth", "https://up.example:8443/auth"),
+            ("https://up.example/a%2Fb/auth/", "https://up.example/a%2Fb/auth"),
+            ("http://[::1]:3000/auth", "http://[::1]:3000/auth"),
+        ] {
+            let base = Url::parse(base).unwrap();
+            for request in [
+                "/v1/whoami",
+                "/v1/login?",
+                "/v1/flows/aeg_f_0aZ9",
+                "/v1/flows/aeg%5Ff%5f0aZ9/identify",
+                "/v1/flows/a..b",
+                "/v1/flows/...",
+                "/v1/flows/.a",
+                "/v1/flows/%ED%95%9C%20%3F%23",
+                "/v1/flows/https%3A",
+                "/v1/accounts/00000000-0000-0000-0000-000000000001",
+                "/v1/login?return_to=https%3A%2F%2Fapp.example%2F..%2Fa%5Cb%252F&x=/../\\&&y",
+            ] {
+                assert_eq!(
+                    upstream_url(&base, request).unwrap().as_str(),
+                    format!("{prefix}{request}")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn upstream_urls_need_plain_path_segments() {
+        for base in ["http://up.example", "http://up.example/auth/"] {
+            let base = Url::parse(base).unwrap();
+            for segment in [
+                "", ".", "..", "%2e", "%2E%2e", ".%2E", "%2e.", "..;", "..;a=b", "%2e%2e%3Bx", ";x",
+                "\\", "..\\..\\x", "a\\b", "%5c", "%5C..", "a%2fb", "..%2Fx", "%2f",
+                "%252e%252e", "%252f", "%255C", "%25", "a%25b", "%c0%ae%c0%ae", "%c0%af", "%ff",
+                ".%09.", ".\t.", "%00", "a%0d%0ab", "%7f", "%", "%2", "%zz", "%+2", "a\"b", "a{b",
+                "a b", "한",
+            ] {
+                for request in [
+                    format!("/v1/flows/{segment}"),
+                    format!("/v1/flows/{segment}/identify"),
+                    format!("/v1/flows/{segment}?a=b"),
+                ] {
+                    assert!(upstream_url(&base, &request).is_none(), "{request}");
+                }
+            }
+            for request in ["", "v1/whoami", "@other.example/v1", ":81/v1", "//other.example/v1"] {
+                assert!(upstream_url(&base, request).is_none(), "{request}");
+            }
+        }
+    }
+
     /// The application's own mount prefix is local addressing. Upstream
     /// serves `/v1/...` and 404s on anything else, so the prefix must not
     /// survive the hop.
@@ -444,6 +549,50 @@ mod tests {
         assert_eq!(
             captured.lock().unwrap().path,
             "/v1/login?return_to=https://app.example.com/"
+        );
+    }
+
+    /// Both on its own and under a mount prefix, a path that is not plain is
+    /// answered here, whatever route it matched.
+    #[tokio::test]
+    async fn only_plain_paths_are_forwarded() {
+        use tower::ServiceExt;
+
+        let (mut upstream, captured) = spawn_upstream().await;
+        upstream.set_path("/auth");
+        let app = test_router(upstream.clone())
+            .merge(Router::new().nest("/api/pyratite", test_router(upstream)));
+
+        for prefix in ["", "/api/pyratite"] {
+            for (method, path) in [
+                ("GET", "/v1/flows/..\\..\\..\\other"),
+                ("GET", "/v1/flows/%2e%2E"),
+                ("GET", "/v1/flows/..%5cother"),
+                ("GET", "/v1/flows/%252e%252e%252fother"),
+                ("POST", "/v1/flows/../identify"),
+                ("POST", "/v1/flows/..\\..\\other/password"),
+                ("DELETE", "/v1/accounts/..%2F..%2Fother"),
+            ] {
+                let request = axum::http::Request::builder()
+                    .method(method)
+                    .uri(format!("{prefix}{path}"))
+                    .body(Body::empty())
+                    .unwrap();
+                let response = app.clone().oneshot(request).await.unwrap();
+                assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{prefix}{path}");
+                assert_eq!(captured.lock().unwrap().path, "", "{prefix}{path}");
+            }
+        }
+
+        let request = axum::http::Request::builder()
+            .uri("/api/pyratite/v1/flows/aeg%5Ff_1?x=%2F..%5C")
+            .body(Body::empty())
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            captured.lock().unwrap().path,
+            "/auth/v1/flows/aeg%5Ff_1?x=%2F..%5C"
         );
     }
 
