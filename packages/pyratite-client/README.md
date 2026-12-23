@@ -101,7 +101,9 @@ const result = await pyratite.register(signup.flow_id, {
 The Pyratite auth UI receives the flow ID in its `consent_flow` query parameter.
 Call `getConsentFlow(flowId)` to load the client, resource, and requested
 scopes before prompting the user. Use `client.dynamically_registered` to
-indicate when the client's name and logo are untrusted.
+indicate when the client's name and logo are untrusted, and show
+`redirect.origin`, the site that receives the approval. `redirect.loopback` is
+true when that is an app on the user's own device.
 
 After the user decides, submit their selection and follow the OAuth callback.
 Omit `scopes` to approve all requested scopes.

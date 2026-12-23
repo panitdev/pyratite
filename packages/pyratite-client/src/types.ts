@@ -256,6 +256,11 @@ export interface ConsentFlow {
     resource_uri: string;
     registration_source: "service" | "delegated" | "unknown";
   };
+  /**
+   * Where approval sends the browser: the redirect URI's origin, and whether
+   * that is the user's own device. Absent from older servers.
+   */
+  redirect?: { origin: string; loopback: boolean };
   scopes: { scope: string; description: string | null }[];
   expires_at: string;
 }

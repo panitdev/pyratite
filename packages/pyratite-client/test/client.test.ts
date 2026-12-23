@@ -77,6 +77,7 @@ describe("OAuth consent", () => {
         publisher_host: "app.example.com",
       },
       resource: { resource_uri: "https://api.example.com", registration_source: "delegated" },
+      redirect: { origin: "https://app.example.com", loopback: false },
       scopes: [{ scope: "read", description: null }],
       expires_at: "2026-11-23T00:05:00Z",
     };

@@ -12,7 +12,7 @@ pub use token::{
     AuthorizationCode, BrowserSessionToken, ClientId, ClientSecret, FlowId, PendingLogin, PendingLoginToken, RefreshToken, ResetToken, ServiceToken,
     SessionToken,
 };
-pub(crate) use text::{validate_avatar_url, validate_display_name};
+pub(crate) use text::{has_misleading_characters, validate_avatar_url, validate_display_name};
 pub use text::MAX_DISPLAY_NAME_CHARS;
 pub(crate) use username::RESERVED_NAMES;
 pub use username::{NamePolicy, Username, UsernameError};

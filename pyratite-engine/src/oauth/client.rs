@@ -587,6 +587,12 @@ pub(super) fn validate_client(spec: &NewOauthClient) -> Result<(), AuthError> {
             format!("must be at most {MAX_CLIENT_NAME_LEN} bytes"),
         ));
     }
+    if has_misleading_characters(&spec.client_name) {
+        return Err(field(
+            "client_name",
+            "must not contain control, bidirectional or zero-width characters",
+        ));
+    }
     for (name, uri) in [("client_uri", &spec.client_uri), ("logo_uri", &spec.logo_uri)] {
         if let Some(uri) = uri {
             if uri.len() > MAX_URI_LEN {
@@ -651,6 +657,9 @@ pub fn validate_redirect_uri(uri: &str) -> Result<(), AuthError> {
     if parsed.fragment().is_some() {
         return Err(field("redirect_uris", "must not carry a fragment"));
     }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(field("redirect_uris", "must not carry a username or password"));
+    }
     match parsed.scheme() {
         "https" => Ok(()),
         "http" => {
@@ -669,6 +678,26 @@ pub fn validate_redirect_uri(uri: &str) -> Result<(), AuthError> {
             format!("unsupported scheme: {other}"),
         )),
     }
+}
+
+/// Where an authorization sends the browser, for the consent screen to show.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RedirectDestination {
+    /// Scheme, host and any explicit port. Never a username or password.
+    pub origin: String,
+    /// The host is this device, as for native apps.
+    pub loopback: bool,
+}
+
+/// The destination of a registered redirect URI; `None` if it is not a URL.
+pub fn redirect_destination(uri: &str) -> Option<RedirectDestination> {
+    let url = url::Url::parse(uri).ok()?;
+    let loopback = match url.host()? {
+        url::Host::Domain(host) => host == "localhost" || host.ends_with(".localhost"),
+        url::Host::Ipv4(ip) => ip.is_loopback(),
+        url::Host::Ipv6(ip) => ip.is_loopback(),
+    };
+    Some(RedirectDestination { origin: url.origin().ascii_serialization(), loopback })
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -693,6 +722,29 @@ mod tests {
         assert!(validate_redirect_uri("ftp://client.example/cb").is_err());
         assert!(validate_redirect_uri("https://client.example/cb#frag").is_err());
         assert!(validate_redirect_uri("not a url").is_err());
+        for userinfo in ["user@", "user:pw@", ":pw@", "good.example%2F@"] {
+            assert!(validate_redirect_uri(&format!("https://{userinfo}client.example/cb")).is_err());
+            assert!(validate_redirect_uri(&format!("http://{userinfo}127.0.0.1/cb")).is_err());
+        }
+        assert!(validate_redirect_uri("https://client.example/@user?next=a@b").is_ok());
+    }
+
+    #[test]
+    fn redirect_destinations_name_the_origin_and_loopback_hosts() {
+        for (uri, origin, loopback) in [
+            ("https://client.example/cb?x=1", "https://client.example", false),
+            ("https://client.example:8443/cb", "https://client.example:8443", false),
+            ("https://good.example@client.example/cb", "https://client.example", false),
+            ("https://bücher.example/cb", "https://xn--bcher-kva.example", false),
+            ("https://localhost.example/cb", "https://localhost.example", false),
+            ("http://127.0.0.1:53821/cb", "http://127.0.0.1:53821", true),
+            ("http://[::1]:9000/cb", "http://[::1]:9000", true),
+            ("http://localhost/cb", "http://localhost", true),
+        ] {
+            let expected = RedirectDestination { origin: origin.into(), loopback };
+            assert_eq!(redirect_destination(uri), Some(expected), "{uri}");
+        }
+        assert_eq!(redirect_destination("not a url"), None);
     }
 
     #[test]

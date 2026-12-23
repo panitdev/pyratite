@@ -27,7 +27,7 @@ pub use chooser::ChooserCredential;
 pub use cimd::{
     parse_cimd_document, validate_cimd_client_id, CimdMetadata, MAX_CIMD_DOCUMENT_BYTES,
 };
-pub use client::{validate_redirect_uri, MAX_REGISTRAR_RESOURCES};
+pub use client::{redirect_destination, validate_redirect_uri, RedirectDestination, MAX_REGISTRAR_RESOURCES};
 pub use code::{AuthorizationSession, verify_pkce, AUTHORIZATION_CODE_TTL_SECS};
 pub use consent::ConsentFlowRequest;
 pub use eligibility::{

@@ -43,6 +43,7 @@ async fn the_consent_screen_is_told_the_client_registered_itself() {
     assert!(body["client"]["publisher_host"].is_null());
     assert_eq!(body["resource"]["resource_uri"], h.resource_uri);
     assert_eq!(body["resource"]["registration_source"], "service");
+    assert_eq!(body["redirect"], json!({ "origin": "https://client.oauth.test", "loopback": false }));
     assert_eq!(body["scopes"][0]["scope"], "mcp:read");
     assert_eq!(body["scopes"][0]["description"], "Read your data");
     assert!(body["csrf_token"].as_str().is_some());
@@ -272,4 +273,83 @@ async fn disconnecting_an_app_kills_its_refresh_tokens() {
 
     let listed = body_json(h.get("/v1/account/connections", Some(&session)).await).await;
     assert_eq!(listed["connections"].as_array().unwrap().len(), 0);
+}
+
+/// Every way to register a client, metadata documents aside (see
+/// `pyratite_engine::oauth::cimd`).
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn registration_refuses_misleading_names_and_redirect_uris() {
+    let h = harness_with(|mut settings| {
+        settings.allow_dynamic_registration = true;
+        settings
+    })
+    .await;
+    for (name, redirect, accepted) in [
+        ("Mail\u{202e}liaM", CLIENT_REDIRECT, false),
+        ("Ma\u{200b}il", CLIENT_REDIRECT, false),
+        ("Mail\nTrusted", CLIENT_REDIRECT, false),
+        ("Mail", "https://trusted.test@client.oauth.test/cb", false),
+        ("Mail", "http://user:pw@127.0.0.1:7000/cb", false),
+        ("بريد 👩\u{200d}💻", CLIENT_REDIRECT, true),
+    ] {
+        let mut body = json!({ "client_name": name, "redirect_uris": [redirect] });
+        let dynamic = h.post_json("/oauth2/register", body.clone(), None).await;
+        body["scopes"] = json!(["mcp:read"]);
+        let service = axum::http::Request::post("/v1/oauth/clients")
+            .header("authorization", format!("Bearer {}", h.service_token))
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap();
+        let service = tower::ServiceExt::oneshot(h.app.clone(), service).await.unwrap();
+        let expected = if accepted {
+            [StatusCode::CREATED; 2]
+        } else {
+            [StatusCode::BAD_REQUEST, StatusCode::UNPROCESSABLE_ENTITY]
+        };
+        assert_eq!([dynamic.status(), service.status()], expected, "{name:?} {redirect}");
+    }
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn a_client_stored_earlier_keeps_working() {
+    use diesel::{ExpressionMethods, QueryDsl};
+    use diesel_async::RunQueryDsl;
+    use pyratite_engine::db::ToDb;
+    use pyratite_engine::schema::oauth_client;
+
+    let h = harness().await;
+    let session = h.sign_in().await;
+    let client_id = h.client(false).await;
+    let redirect = "http://user:pw@127.0.0.1:7000/cb";
+    diesel::update(oauth_client::table.find(&client_id))
+        .set((
+            oauth_client::client_name.eq("Old\u{202e}name"),
+            oauth_client::redirect_uris.eq(vec![redirect].db()),
+        ))
+        .execute(&mut h.db().await)
+        .await
+        .unwrap();
+
+    let pkce = Pkce::generate();
+    let uri = h
+        .authorize_uri(&client_id, &pkce, Some(&h.resource_uri), Some("mcp:read"))
+        .replace(&percent_encode(CLIENT_REDIRECT), &percent_encode(redirect));
+    let target = location(&h.get(&uri, Some(&session)).await);
+    let flow_id = query_param(&target, "consent_flow").expect("consent screen");
+    let path = format!("/v1/oauth/consent/{flow_id}");
+    let flow = body_json(h.get(&path, Some(&session)).await).await;
+    assert_eq!(flow["redirect"], json!({ "origin": "http://127.0.0.1:7000", "loopback": true }));
+    let approval = json!({ "approve": true, "csrf_token": flow["csrf_token"] });
+    let approved = body_json(h.post_json(&path, approval, Some(&session)).await).await;
+    let code = query_param(approved["redirect_to"].as_str().unwrap(), "code").unwrap();
+    let form = [
+        ("grant_type", "authorization_code"),
+        ("code", code.as_str()),
+        ("redirect_uri", redirect),
+        ("client_id", client_id.as_str()),
+        ("code_verifier", pkce.verifier.as_str()),
+    ];
+    assert_eq!(h.post_form("/oauth2/token", &form).await.status(), StatusCode::OK);
 }

@@ -651,6 +651,7 @@ mod tests {
         assert!(with("redirect_uris", serde_json::json!(["http://app.example/cb"])).is_err());
         assert!(with("redirect_uris", serde_json::json!(["https://*.app.example/cb"])).is_err());
         assert!(with("redirect_uris", serde_json::json!(["https://app.example/cb#f"])).is_err());
+        assert!(with("redirect_uris", serde_json::json!(["https://user@app.example/cb"])).is_err());
         assert!(with("redirect_uris", serde_json::json!([])).is_err());
         assert!(with("redirect_uris", serde_json::json!("https://app.example/cb")).is_err());
         assert!(with("logo_uri", serde_json::json!("javascript:alert(1)")).is_err());
@@ -660,6 +661,8 @@ mod tests {
         assert!(with("response_types", serde_json::json!(["token"])).is_err());
         assert!(with("response_types", serde_json::json!(["code"])).is_ok());
         assert!(with("client_name", serde_json::json!("x".repeat(500))).is_err());
+        assert!(with("client_name", serde_json::json!("App\u{202E}ppA")).is_err());
+        assert!(with("client_name", serde_json::json!("앱 👩\u{200D}💻")).is_ok());
         let huge = vec![b' '; MAX_CIMD_DOCUMENT_BYTES + 1];
         assert!(parse_cimd_document(ID, &huge).is_err());
     }

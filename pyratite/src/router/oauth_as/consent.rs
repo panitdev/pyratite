@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::json;
 use pyratite_engine::AuthError;
 use pyratite_engine::oauth::{
-    AuthorizationGrant, EMAIL_SCOPE, client_may_use_resource, is_identity_scope,
+    AuthorizationGrant, EMAIL_SCOPE, client_may_use_resource, is_identity_scope, redirect_destination,
 };
 
 use super::AsState;
@@ -81,6 +81,9 @@ pub(crate) async fn get_consent_flow(
             "resource_uri": resource.resource_uri,
             "registration_source": resource.registration_source,
         },
+        // Where approval sends the browser. A client's name can say anything;
+        // this is where the code goes.
+        "redirect": redirect_destination(&flow.redirect_uri),
         "scopes": scopes,
         "expires_at": flow.expires_at,
     }))
