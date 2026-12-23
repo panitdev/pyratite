@@ -1,4 +1,5 @@
 //! Service-facing API (v1).
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::Arc;
 use pyratite::CLIENT_IP_HEADER;
@@ -837,7 +838,7 @@ pub(crate) struct CreateOauthResourceBody {
     registration_source: Option<ResourceSource>,
     scopes: Vec<String>,
     #[serde(default)]
-    scope_descriptions: Option<serde_json::Value>,
+    scope_descriptions: Option<BTreeMap<String, String>>,
     #[serde(default)]
     cimd_open: bool,
 }
@@ -894,7 +895,7 @@ pub(crate) async fn create_oauth_resource(
             &body.resource_uri,
             owner,
             body.scopes,
-            body.scope_descriptions.unwrap_or_else(|| json!({})),
+            json!(body.scope_descriptions.unwrap_or_default()),
             body.cimd_open,
         )
         .await?;
@@ -1014,7 +1015,7 @@ pub(crate) struct UpdateOauthResourceBody {
     #[serde(default)]
     scopes: Option<Vec<String>>,
     #[serde(default)]
-    scope_descriptions: Option<serde_json::Value>,
+    scope_descriptions: Option<BTreeMap<String, String>>,
     #[serde(default)]
     allowed_cimd_client_ids: Option<Vec<String>>,
     #[serde(default)]
@@ -1066,7 +1067,7 @@ pub(crate) async fn update_oauth_resource(
             precondition(&query, &headers)?,
             ResourcePatch {
                 scopes: body.scopes,
-                scope_descriptions: body.scope_descriptions,
+                scope_descriptions: body.scope_descriptions.map(|map| json!(map)),
                 allowed_cimd_client_ids: body.allowed_cimd_client_ids,
                 cimd_open: body.cimd_open,
                 dcr_enabled: body.dcr_enabled,

@@ -237,6 +237,58 @@ async fn administrators_manage_legacy_registrations_and_others_need_a_grant() {
     );
 }
 
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn scope_descriptions_are_a_map_of_strings() {
+    let h = harness().await;
+    let post = "/v1/oauth/resources";
+    // Embedded JSON text may not itself embed JSON text.
+    let embed = |text: String| json!({ "$serde_json::private::RawValue": text });
+    let deep = embed(embed("0".into()).to_string());
+    let mut create = resource(&format!("{}-described", h.resource_uri));
+    let mut nested = json!("Read");
+    for _ in 0..240 {
+        nested = json!([nested]);
+    }
+    for description in [deep.clone(), embed(nested.to_string()), json!({ "en": "Read" }), json!(null)] {
+        create["scope_descriptions"] = json!({ "mcp:read": description });
+        assert_eq!(
+            status(&h, "POST", post, &h.service_token, Some(create.clone())).await,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+
+    // Descriptions are optional.
+    let mut undescribed = resource(&format!("{}-undescribed", h.resource_uri));
+    undescribed["scope_descriptions"] = json!(null);
+    let resp = call(&h, "POST", post, &h.service_token, Some(undescribed)).await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    assert_eq!(body_json(resp).await["scope_descriptions"], json!({}));
+
+    create["scope_descriptions"] = json!({ "mcp:read": "Read" });
+    let resp = call(&h, "POST", post, &h.service_token, Some(create.clone())).await;
+    assert_eq!(resp.status(), StatusCode::CREATED);
+    assert_eq!(
+        body_json(resp).await["scope_descriptions"],
+        json!({ "mcp:read": "Read" })
+    );
+
+    let path = format!(
+        "{post}/{}",
+        percent_encode(create["resource_uri"].as_str().unwrap())
+    );
+    for (descriptions, expected) in [
+        (json!({ "mcp:read": deep }), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!({ "mcp:read": { "en": "Read" } }), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!({ "mcp:read": null }), StatusCode::UNPROCESSABLE_ENTITY),
+        (json!({ "mcp:read": "Read it all" }), StatusCode::OK),
+        (json!({}), StatusCode::OK),
+    ] {
+        let body = Some(json!({ "scope_descriptions": descriptions }));
+        assert_eq!(status(&h, "PATCH", &path, &h.service_token, body).await, expected);
+    }
+}
+
 fn client_body(first_party: bool, resources: Value) -> Value {
     json!({
         "client_name": "dev app",
