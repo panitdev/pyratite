@@ -221,8 +221,8 @@ async fn authorization_code_grant(
         state,
         &client,
         &refresh_grant,
+        &code,
         grant.nonce.as_deref(),
-        true,
         issued_at,
     )
     .await
@@ -355,8 +355,8 @@ async fn end_grant(state: &AsState, client: &OauthClient, successor: &RefreshTok
 /// The shared eligibility rule, applied to the registration a grant is bound
 /// to. A registration that no longer exists is a dead grant (`invalid_grant`);
 /// one the client may no longer use is an `invalid_target`. This is the early,
-/// cheap answer; the authoritative check is the one `issue_refresh_token`
-/// makes under the registration's lock.
+/// cheap answer; the authoritative check is the one
+/// `issue_refresh_token_for_code` makes under the registration's lock.
 async fn ensure_eligible(
     state: &AsState,
     client: &OauthClient,
@@ -384,24 +384,21 @@ async fn ensure_eligible(
 }
 
 /// Mints the access token (and, when in play, the ID token) plus a fresh
-/// refresh token for a brand-new grant.
+/// refresh token for a brand-new grant. Nothing is handed over unless the
+/// refresh token, whose issue re-checks the authorization, was written.
 async fn issue_token_response(
     state: &AsState,
     client: &OauthClient,
     grant: &RefreshGrant,
+    code: &AuthorizationCode,
     nonce: Option<&str>,
-    issue_refresh: bool,
     issued_at: i64,
 ) -> Result<Response, OauthError> {
     let body = build_token_body(state, client, grant, nonce, true, issued_at).await?;
 
-    if !issue_refresh {
-        return Ok(Json(body).into_response());
-    }
-
     let refresh = state
         .engine
-        .issue_refresh_token(grant, state.config.refresh_ttl)
+        .issue_refresh_token_for_code(code, grant, state.config.refresh_ttl)
         .await
         .map_err(|e| match e {
             // A policy change landed between the check above and the write.
@@ -415,7 +412,7 @@ async fn issue_token_response(
             ),
             AuthError::InvalidToken => OauthError::new(
                 OauthErrorCode::InvalidGrant,
-                "the resource or the session this grant was issued for is no longer valid",
+                "the authorization this code was issued for is no longer valid",
             ),
             other => OauthError::from(other),
         })?;

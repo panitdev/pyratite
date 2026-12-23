@@ -77,16 +77,22 @@ impl Engine {
     /// bound to the identity rather than to the session that authorized it
     /// (internal/oauth-as.md §7), so nothing else here would end it, and a
     /// revoke-everything that left connected apps refreshing would be a lie.
-    /// Both writes land in one transaction; the returned count is sessions,
-    /// which is what every existing caller reports.
+    /// Authorization codes and consent requests go with them. It all lands in
+    /// one transaction; the returned count is sessions, which is what every
+    /// existing caller reports, and 0 for an identity that does not exist.
     pub async fn revoke_all_sessions(&self, identity_id: IdentityId) -> Result<u64, AuthError> {
         let mut conn = self.conn().await?;
         let identity_uuid = *identity_id.as_uuid();
 
         crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
+                match crate::identity::lock_identity(conn, identity_uuid).await {
+                    Err(AuthError::NotFound) => return Ok(0),
+                    other => other?,
+                }
                 let affected = revoke_identity_sessions(conn, identity_uuid).await?;
                 crate::oauth::revoke_identity_tokens(conn, identity_uuid).await?;
+                crate::oauth::remove_pending_grants(conn, identity_uuid, None).await?;
                 Ok(affected)
             }
             .scope_boxed()

@@ -124,9 +124,9 @@ pub(crate) struct PendingGrants {
 }
 
 /// Ends an identity's authorizations that have not become tokens yet, for one
-/// client or for all: its authorization codes and consent requests. A code
-/// already redeemed whose first refresh token is not written yet is refused by
-/// `issue_refresh_token` once the session behind it is revoked.
+/// client or for all: its authorization codes and consent requests. Codes
+/// already redeemed go too, so that `issue_refresh_token_for_code` refuses one
+/// whose first refresh token is not written yet.
 ///
 /// Call after `crate::identity::lock_identity` in the same transaction, or a
 /// code minted concurrently can survive on PostgreSQL.

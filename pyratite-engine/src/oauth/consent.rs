@@ -170,9 +170,10 @@ impl Engine {
     }
 
     /// Disconnect an app: revokes every consent this identity gave the client
-    /// and every refresh token issued under them, in one transaction. A
+    /// and every refresh token issued under them, and removes the client's
+    /// authorization codes and consent requests for it, in one transaction. A
     /// disconnect that left the tokens alive would be a lie told in a
-    /// settings screen.
+    /// settings screen. `NotFound` if there was nothing to end.
     pub async fn revoke_connection(
         &self,
         identity_id: IdentityId,
@@ -185,6 +186,7 @@ impl Engine {
 
         crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
+                crate::identity::lock_identity(conn, identity_uuid).await?;
                 let affected = diesel::update(
                     oauth_consent::table
                         .filter(oauth_consent::identity_id.eq(identity_uuid.db()))
@@ -207,9 +209,16 @@ impl Engine {
                 .await
                 .map_err(|e| AuthError::Internal(e.into()))?;
 
+                let pending =
+                    super::remove_pending_grants(conn, identity_uuid, Some(&client_id)).await?;
+
                 // A first-party client has no consent row, so "nothing to
-                // revoke" is only true when there were no tokens either.
-                if affected == 0 && tokens == 0 {
+                // revoke" is only true when there was nothing else either.
+                if affected == 0
+                    && tokens == 0
+                    && pending.codes == 0
+                    && pending.consent_flows == 0
+                {
                     return Err(AuthError::NotFound);
                 }
                 Ok(())

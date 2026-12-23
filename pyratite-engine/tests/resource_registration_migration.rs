@@ -456,10 +456,14 @@ async fn exercise(url: String) {
             .await,
         Err(AuthError::InvalidToken)
     ));
-    // The seeded grants name a session that never had a row; issuing needs one.
+    // The seeded grants name a session that never had a row, and nobody has
+    // approved the client at the new registration; issuing needs both.
     conn.batch_execute(&format!(
         "INSERT INTO pyratite.session (id, token_hash, identity_id, authenticated_via, issued_at, expires_at)
-         VALUES ('{SESSION}', sha256('session'::bytea), '{IDENTITY}', '\"password\"', now(), now() + interval '1 hour')"
+         VALUES ('{SESSION}', sha256('session'::bytea), '{IDENTITY}', '\"password\"', now(), now() + interval '1 hour');
+         INSERT INTO pyratite.oauth_consent (client_id, identity_id, registration_id, resource_uri, scopes)
+         VALUES ('{CLIENT}', '{IDENTITY}', '{}', '{KEPT}', '{{mcp:read}}')",
+        replacement.registration_id
     ))
     .unwrap();
     let current = RefreshGrant {

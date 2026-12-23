@@ -139,26 +139,33 @@ impl Engine {
         self.get_identity(id).await
     }
 
+    /// Disabling an identity also removes its authorization codes and consent
+    /// requests, so enabling it again does not bring them back. Its sessions
+    /// and refresh tokens are refused while it is disabled; use
+    /// [`Engine::revoke_all_sessions`] to end them for good.
     pub async fn set_identity_state(
         &self,
         id: IdentityId,
         state: IdentityState,
     ) -> Result<(), AuthError> {
-        let mut conn = self.conn().await?;
-
-        let affected = diesel::update(identity::table.find(id.as_uuid().db()))
-            .set((
-                identity::state.eq(state.to_string()),
-                identity::updated_at.eq(Utc::now()),
-            ))
-            .execute(&mut conn)
-            .await
-            .map_err(|e| AuthError::Internal(e.into()))?;
-
-        if affected == 0 {
-            return Err(AuthError::NotFound);
-        }
-        Ok(())
+        crate::db::transaction(&mut *self.conn().await?, |conn| {
+            async move {
+                lock_identity(conn, *id.as_uuid()).await?;
+                diesel::update(identity::table.find(id.as_uuid().db()))
+                    .set((
+                        identity::state.eq(state.to_string()),
+                        identity::updated_at.eq(Utc::now()),
+                    ))
+                    .execute(conn)
+                    .await?;
+                if state == IdentityState::Disabled {
+                    crate::oauth::remove_pending_grants(conn, *id.as_uuid(), None).await?;
+                }
+                Ok(())
+            }
+            .scope_boxed()
+        })
+        .await
     }
 }
 

@@ -8,6 +8,8 @@
 //! connection would silently break whenever the 72-hour browser session it
 //! was born from expired, which is not a security property, just an outage.
 //! The first refresh token is the exception: it needs that session unrevoked.
+//! It also needs the code it is issued for to be still on record, which every
+//! revocation removes.
 //! Explicit revocation still cascades: `revoke_all_sessions` ("log this
 //! person out everywhere"), setting a new password, disconnecting the app,
 //! and revoking the client all kill the grant.
@@ -22,7 +24,9 @@ use uuid::Uuid;
 use super::{now, RefreshGrant};
 use crate::db::DbConn;
 use crate::models::{NewOauthRefreshToken, OauthRefreshTokenRow};
-use crate::schema::{oauth_client, oauth_consent, oauth_refresh_token, session};
+use crate::schema::{
+    identity, oauth_authorization_code, oauth_client, oauth_consent, oauth_refresh_token, session,
+};
 use crate::types::*;
 use crate::Engine;
 
@@ -51,12 +55,41 @@ impl Engine {
     /// registration, in the transaction that writes the token (see
     /// `lifecycle`): `Forbidden` if the client may no longer use it,
     /// `ScopeNotGranted` if it no longer offers a scope of the grant,
-    /// `InvalidToken` if it is gone. The session that authorized the grant is
-    /// checked in the same way: `InvalidToken` if it was revoked since. Its
-    /// expiry does not matter, here or later.
+    /// `InvalidToken` if it is gone. What authorized the grant is checked in
+    /// the same way, and `InvalidToken` is returned if the identity is
+    /// disabled, the session was revoked since (its expiry does not matter,
+    /// here or later), or the client needs a consent and has none.
+    ///
+    /// To redeem an authorization code use
+    /// [`Engine::issue_refresh_token_for_code`], which also notices access
+    /// that was ended and granted again in between.
     pub async fn issue_refresh_token(
         &self,
         grant: &RefreshGrant,
+        ttl: std::time::Duration,
+    ) -> Result<RefreshToken, AuthError> {
+        self.issue_first_refresh_token(grant, None, ttl).await
+    }
+
+    /// [`Engine::issue_refresh_token`] for a grant that
+    /// [`Engine::consume_authorization_code`] returned for `code`.
+    /// Disconnecting the app, ending all of the identity's access and
+    /// disabling it remove its codes, redeemed ones included, so
+    /// `InvalidToken` also means one of those happened since.
+    pub async fn issue_refresh_token_for_code(
+        &self,
+        code: &AuthorizationCode,
+        grant: &RefreshGrant,
+        ttl: std::time::Duration,
+    ) -> Result<RefreshToken, AuthError> {
+        self.issue_first_refresh_token(grant, Some(code.hash()), ttl)
+            .await
+    }
+
+    async fn issue_first_refresh_token(
+        &self,
+        grant: &RefreshGrant,
+        code_hash: Option<Vec<u8>>,
         ttl: std::time::Duration,
     ) -> Result<RefreshToken, AuthError> {
         let policy = self.eligibility_policy();
@@ -77,15 +110,21 @@ impl Engine {
                     other => other,
                 })?;
                 lock_grant_owner(conn, *grant.identity_id.as_uuid()).await?;
-                session::table
-                    .find(grant.session_id.db())
-                    .filter(session::identity_id.eq(grant.identity_id.as_uuid().db()))
-                    .filter(session::revoked_at.is_null())
-                    .select(session::id)
-                    .first::<Uuid>(conn)
-                    .await
-                    .optional()?
-                    .ok_or(AuthError::InvalidToken)?;
+                check_authorization(conn, grant).await?;
+                if let Some(code_hash) = code_hash {
+                    oauth_authorization_code::table
+                        .find(code_hash)
+                        .filter(oauth_authorization_code::client_id.eq(&grant.client_id))
+                        .filter(
+                            oauth_authorization_code::identity_id
+                                .eq(grant.identity_id.as_uuid().db()),
+                        )
+                        .select(oauth_authorization_code::issued_at)
+                        .first::<chrono::DateTime<Utc>>(conn)
+                        .await
+                        .optional()?
+                        .ok_or(AuthError::InvalidToken)?;
+                }
                 insert_refresh_token(conn, grant, None, ttl).await
             }
             .scope_boxed()
@@ -397,6 +436,43 @@ async fn lock_grant_owner(conn: &mut DbConn, identity_id: Uuid) -> Result<(), Au
             AuthError::NotFound => AuthError::InvalidToken,
             other => other,
         })
+}
+
+/// Whether what authorized a new grant still stands: an active identity, an
+/// unrevoked session and, unless the client is first-party, a consent. Call
+/// after [`lock_grant_owner`], whose lock everything that ends these takes too.
+///
+/// The consent only has to exist. Its scopes are those of the latest approval,
+/// which can differ from the ones approved for a code issued just before it.
+async fn check_authorization(conn: &mut DbConn, grant: &RefreshGrant) -> Result<(), AuthError> {
+    let identity_id = grant.identity_id.as_uuid().db();
+    session::table
+        .inner_join(identity::table)
+        .filter(session::id.eq(grant.session_id.db()))
+        .filter(session::revoked_at.is_null())
+        .filter(identity::id.eq(identity_id))
+        .filter(identity::state.eq(IdentityState::Active.to_string()))
+        .select(session::id)
+        .first::<Uuid>(conn)
+        .await
+        .optional()?
+        .ok_or(AuthError::InvalidToken)?;
+    let first_party: bool = oauth_client::table
+        .find(&grant.client_id)
+        .select(oauth_client::first_party)
+        .first(conn)
+        .await?;
+    if !first_party {
+        oauth_consent::table
+            .find((&grant.client_id, identity_id, grant.registration_id.db()))
+            .filter(oauth_consent::revoked_at.is_null())
+            .select(oauth_consent::granted_at)
+            .first::<chrono::DateTime<Utc>>(conn)
+            .await
+            .optional()?
+            .ok_or(AuthError::InvalidToken)?;
+    }
+    Ok(())
 }
 
 async fn insert_refresh_token(
