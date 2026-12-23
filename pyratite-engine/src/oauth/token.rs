@@ -7,9 +7,10 @@
 //! checks identity state rather than session liveness — otherwise every MCP
 //! connection would silently break whenever the 72-hour browser session it
 //! was born from expired, which is not a security property, just an outage.
+//! The first refresh token is the exception: it needs that session unrevoked.
 //! Explicit revocation still cascades: `revoke_all_sessions` ("log this
-//! person out everywhere"), disconnecting the app, and revoking the client
-//! all kill the grant.
+//! person out everywhere"), setting a new password, disconnecting the app,
+//! and revoking the client all kill the grant.
 
 use chrono::{Duration, Utc};
 use crate::db::ToDb;
@@ -21,7 +22,7 @@ use uuid::Uuid;
 use super::{now, RefreshGrant};
 use crate::db::DbConn;
 use crate::models::{NewOauthRefreshToken, OauthRefreshTokenRow};
-use crate::schema::{oauth_client, oauth_consent, oauth_refresh_token};
+use crate::schema::{oauth_client, oauth_consent, oauth_refresh_token, session};
 use crate::types::*;
 use crate::Engine;
 
@@ -50,7 +51,9 @@ impl Engine {
     /// registration, in the transaction that writes the token (see
     /// `lifecycle`): `Forbidden` if the client may no longer use it,
     /// `ScopeNotGranted` if it no longer offers a scope of the grant,
-    /// `InvalidToken` if it is gone.
+    /// `InvalidToken` if it is gone. The session that authorized the grant is
+    /// checked in the same way: `InvalidToken` if it was revoked since. Its
+    /// expiry does not matter, here or later.
     pub async fn issue_refresh_token(
         &self,
         grant: &RefreshGrant,
@@ -73,6 +76,16 @@ impl Engine {
                     AuthError::NotFound => AuthError::InvalidToken,
                     other => other,
                 })?;
+                lock_grant_owner(conn, *grant.identity_id.as_uuid()).await?;
+                session::table
+                    .find(grant.session_id.db())
+                    .filter(session::identity_id.eq(grant.identity_id.as_uuid().db()))
+                    .filter(session::revoked_at.is_null())
+                    .select(session::id)
+                    .first::<Uuid>(conn)
+                    .await
+                    .optional()?
+                    .ok_or(AuthError::InvalidToken)?;
                 insert_refresh_token(conn, grant, None, ttl).await
             }
             .scope_boxed()
@@ -131,9 +144,13 @@ impl Engine {
                 async move {
                     // The registration is locked before the token row, never
                     // after: see `lifecycle` for why the order matters.
-                    let (registration_id, token_scopes): (Uuid, Vec<String>) = oauth_refresh_token::table
+                    let (registration_id, owner_id, token_scopes): (Uuid, Uuid, Vec<String>) = oauth_refresh_token::table
                         .find(&token_hash)
-                        .select((oauth_refresh_token::registration_id, oauth_refresh_token::scopes))
+                        .select((
+                            oauth_refresh_token::registration_id,
+                            oauth_refresh_token::identity_id,
+                            oauth_refresh_token::scopes,
+                        ))
                         .first(conn)
                         .await
                         .map_err(|e| match e {
@@ -149,6 +166,10 @@ impl Engine {
                             Err(AuthError::NotFound) => return Err(AuthError::InvalidToken),
                             Err(other) => return Err(other),
                         };
+
+                    // Whoever revokes the identity's tokens under its lock
+                    // either sees the successor written below or is seen here.
+                    lock_grant_owner(conn, owner_id).await?;
 
                     let row: OauthRefreshTokenRow = crate::db::lock!(for_update, oauth_refresh_token::table
                         .find(&token_hash)
@@ -366,6 +387,16 @@ impl Engine {
         .map_err(|e| AuthError::Internal(e.into()))?;
         Ok(deleted as u64)
     }
+}
+
+/// Taken before the token row; see `crate::identity::lock_identity`.
+async fn lock_grant_owner(conn: &mut DbConn, identity_id: Uuid) -> Result<(), AuthError> {
+    crate::identity::lock_identity_shared(conn, identity_id)
+        .await
+        .map_err(|e| match e {
+            AuthError::NotFound => AuthError::InvalidToken,
+            other => other,
+        })
 }
 
 async fn insert_refresh_token(

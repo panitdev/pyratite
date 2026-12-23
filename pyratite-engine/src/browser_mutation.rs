@@ -14,7 +14,7 @@ use crate::{AuthError, BrowserSessionToken, Engine, SessionId};
 
 /// Locks a live browser session by token. Call only inside `crate::db::transaction`: on SQLite the row lock is a
 /// no-op and that transaction's write lock (`BEGIN IMMEDIATE`) stands in for it.
-async fn lock_browser(
+pub(crate) async fn lock_browser(
     conn: &mut DbConn,
     token: &BrowserSessionToken,
 ) -> Result<Option<Uuid>, AuthError> {
@@ -29,6 +29,31 @@ async fn lock_browser(
         .optional()?)
 }
 
+/// Revokes a browser session, already locked by the caller, if none of its
+/// accounts is signed in any more. Returns whether it did.
+pub(crate) async fn revoke_empty_browser(conn: &mut DbConn, id: Uuid) -> Result<bool, AuthError> {
+    let now = Utc::now();
+    // Expired and revoked members linger until the sweep.
+    let remaining = member::table
+        .inner_join(session::table.inner_join(identity::table))
+        .filter(member::browser_session_id.eq(id.db()))
+        .filter(session::expires_at.gt(now))
+        .filter(session::revoked_at.is_null())
+        .filter(identity::state.eq("active"))
+        .select(member::account_id)
+        .first::<Uuid>(conn)
+        .await
+        .optional()?;
+    if remaining.is_some() {
+        return Ok(false);
+    }
+    diesel::update(browser::table.find(id.db()))
+        .set(browser::revoked_at.eq(now))
+        .execute(conn)
+        .await?;
+    Ok(true)
+}
+
 impl Engine {
     pub async fn set_default_account(
         &self,
@@ -40,6 +65,15 @@ impl Engine {
                     let id = lock_browser(conn, token)
                         .await?
                         .ok_or(AuthError::InvalidToken)?;
+                    let owner = member::table
+                        .find((id.db(), account.db()))
+                        .select(member::identity_id)
+                        .first::<Uuid>(conn)
+                        .await
+                        .optional()?
+                        .ok_or(AuthError::NotFound)?;
+                    // The query below would lock the session first.
+                    crate::identity::lock_identity_shared(conn, owner).await?;
                     let live = crate::db::lock!(for_share, member::table
                         .find((id.db(), account.db()))
                         .inner_join(session::table.inner_join(identity::table))
@@ -103,25 +137,7 @@ impl Engine {
                     .execute(conn)
                     .await?;
                     diesel::delete(membership).execute(conn).await?;
-                    // Expired and revoked members linger until the sweep.
-                    let remaining = member::table
-                        .inner_join(session::table.inner_join(identity::table))
-                        .filter(member::browser_session_id.eq(id.db()))
-                        .filter(session::expires_at.gt(now))
-                        .filter(session::revoked_at.is_null())
-                        .filter(identity::state.eq("active"))
-                        .select(member::account_id)
-                        .first::<Uuid>(conn)
-                        .await
-                        .optional()?;
-                    if remaining.is_some() {
-                        return Ok(false);
-                    }
-                    diesel::update(browser::table.find(id.db()))
-                        .set(browser::revoked_at.eq(now))
-                        .execute(conn)
-                        .await?;
-                    Ok(true)
+                    revoke_empty_browser(conn, id).await
                 }
                 .scope_boxed()
             })

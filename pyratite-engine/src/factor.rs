@@ -518,10 +518,12 @@ impl Engine {
         passphrase: &str,
     ) -> Result<(Identity, crate::PassphraseProof), AuthError> {
         let mut conn = self.conn().await?;
-        let result: Result<(crate::models::IdentityRow, CredentialPassphraseRow), _> =
+        type Found = (crate::models::IdentityRow, CredentialPassphraseRow, Option<String>);
+        let result: Result<Found, _> =
             crate::schema::identity::table
                 .inner_join(crate::schema::address::table)
                 .inner_join(credential_passphrase::table)
+                .left_join(crate::schema::credential_password::table)
                 .filter(crate::schema::address::local_part.eq(username.as_str()))
                 .filter(
                     crate::schema::identity::directory_id
@@ -532,18 +534,25 @@ impl Engine {
                 .select((
                     crate::models::IdentityRow::as_select(),
                     CredentialPassphraseRow::as_select(),
+                    crate::schema::credential_password::hash.nullable(),
                 ))
                 .first(&mut conn)
                 .await;
 
         match result {
-            Ok((identity_row, cred_row)) => {
+            Ok((identity_row, cred_row, password)) => {
                 self.verify_secret(&cred_row.hash, &Self::canonical_passphrase(passphrase))?;
                 let identity = crate::identity::row_to_identity(identity_row)?;
                 if identity.state == IdentityState::Disabled {
                     return Err(AuthError::IdentityDisabled);
                 }
-                let proof = crate::PassphraseProof { id: identity.id, version: crate::login_completion::credential_version(&cred_row.hash) };
+                let proof = crate::PassphraseProof {
+                    id: identity.id,
+                    version: crate::login_completion::credential_version(&cred_row.hash),
+                    password_version: password
+                        .as_deref()
+                        .map(crate::login_completion::credential_version),
+                };
                 Ok((identity, proof))
             }
             Err(diesel::result::Error::NotFound) => {

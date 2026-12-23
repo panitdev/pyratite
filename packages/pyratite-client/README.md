@@ -159,6 +159,12 @@ The password no longer removes TOTP. Without a code, both calls fail with
 `validation_error`. A code works once, so after a wrong one, or after signing
 in with it, wait for the next.
 
+`changePassword` signs the user out everywhere, including the browser that made
+the change, and ends connected apps' access. Every later call for that account
+returns HTTP 401, so send the user to sign in again. In multi-account mode the
+browser's other accounts stay signed in. `recoverPassword` ends the same access
+and then signs the user in with a new session.
+
 After calling `identify` on a fresh login flow, `submitPassphrase` provides standalone passphrase
 login and `recoverPassword` provides passphrase-authorized password recovery.
 

@@ -202,7 +202,8 @@ export class PyratiteClient {
 
   /**
    * Unauthenticated password recovery authorized by the passphrase
-   * (`POST /v1/flows/{id}/recover`). Sets a new password and logs the user in.
+   * (`POST /v1/flows/{id}/recover`). Sets a new password, ends the user's
+   * other sessions and connected apps' access, and logs the user in.
    */
   async recoverPassword(
     flowId: string,
@@ -318,6 +319,9 @@ export class PyratiteClient {
    * Changes the password for the logged-in user (`POST /v1/account/password`).
    * `stepUp` is the passphrase if the user has one, otherwise their current
    * password.
+   *
+   * On success the user is signed out everywhere, here included, and connected
+   * apps lose their access. Send them to sign in again.
    */
   async changePassword(stepUp: string, newPassword: string): Promise<void> {
     await this.authed("/v1/account/password", "POST", {

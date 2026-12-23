@@ -415,7 +415,7 @@ async fn issue_token_response(
             ),
             AuthError::InvalidToken => OauthError::new(
                 OauthErrorCode::InvalidGrant,
-                "the resource this grant was issued for is no longer registered",
+                "the resource or the session this grant was issued for is no longer valid",
             ),
             other => OauthError::from(other),
         })?;

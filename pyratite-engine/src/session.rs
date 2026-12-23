@@ -81,24 +81,13 @@ impl Engine {
     /// which is what every existing caller reports.
     pub async fn revoke_all_sessions(&self, identity_id: IdentityId) -> Result<u64, AuthError> {
         let mut conn = self.conn().await?;
-        let now = Utc::now();
         let identity_uuid = *identity_id.as_uuid();
 
         crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
-                let affected = diesel::update(
-                    session::table
-                        .filter(session::identity_id.eq(identity_uuid.db()))
-                        .filter(session::revoked_at.is_null()),
-                )
-                .set(session::revoked_at.eq(now))
-                .execute(conn)
-                .await
-                .map_err(|e| AuthError::Internal(e.into()))?;
-
+                let affected = revoke_identity_sessions(conn, identity_uuid).await?;
                 crate::oauth::revoke_identity_tokens(conn, identity_uuid).await?;
-
-                Ok(affected as u64)
+                Ok(affected)
             }
             .scope_boxed()
         })
@@ -177,6 +166,23 @@ impl Engine {
         })
         .await
     }
+}
+
+/// Revokes every session of an identity; returns how many were not yet revoked.
+pub(crate) async fn revoke_identity_sessions(
+    conn: &mut DbConn,
+    identity_id: uuid::Uuid,
+) -> Result<u64, AuthError> {
+    let affected = diesel::update(
+        session::table
+            .filter(session::identity_id.eq(identity_id.db()))
+            .filter(session::revoked_at.is_null()),
+    )
+    .set(session::revoked_at.eq(Utc::now()))
+    .execute(conn)
+    .await
+    .map_err(|e| AuthError::Internal(e.into()))?;
+    Ok(affected as u64)
 }
 
 /// Connection-taking core shared by `mint_session` and

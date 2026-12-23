@@ -24,6 +24,9 @@ pub struct PasswordProof {
 pub struct PassphraseProof {
     pub(crate) id: IdentityId,
     pub(crate) version: Vec<u8>,
+    /// The password at the time, if any. Setting a new one ends logins in
+    /// progress, whichever credential they use.
+    pub(crate) password_version: Option<Vec<u8>>,
 }
 
 /// Evidence verified by the credential-entry handler before finishing this flow.
@@ -299,6 +302,21 @@ impl Engine {
                         if Some(&credential_version(&hash)) != version {
                             return Err(AuthError::InvalidCredentials);
                         }
+                        if let VerifiedLogin::Passphrase(proof) | VerifiedLogin::Recover(proof, _) =
+                            &verified
+                        {
+                            // The identity lock above keeps the password still.
+                            let password = pw::table
+                                .find(id.as_uuid().db())
+                                .select(pw::hash)
+                                .first::<String>(conn)
+                                .await
+                                .optional()?;
+                            if password.as_deref().map(credential_version) != proof.password_version
+                            {
+                                return Err(AuthError::InvalidCredentials);
+                            }
+                        }
                         if let VerifiedLogin::Totp(_, code) = &verified {
                             self.verify_totp_conn(conn, id, code).await?;
                         }
@@ -318,8 +336,23 @@ impl Engine {
                         identity
                     }
                 };
-                if let Some(hash) = password_hash {
-                    crate::credential::insert_password(conn, identity.id, &hash).await?;
+                let mut audit_detail = audit_detail;
+                match (&verified, password_hash) {
+                    (VerifiedLogin::Register(_), Some(hash)) => {
+                        crate::credential::insert_password(conn, identity.id, &hash).await?;
+                    }
+                    (_, Some(hash)) => {
+                        // Before the new session is minted, which survives.
+                        let ended =
+                            crate::credential::replace_password(conn, identity.id, &hash).await?;
+                        if let Some(detail) = audit_detail
+                            .get_or_insert_with(|| serde_json::json!({}))
+                            .as_object_mut()
+                        {
+                            detail.insert("ended".into(), serde_json::json!(ended));
+                        }
+                    }
+                    (_, None) => {}
                 }
                 let identity_id = *identity.id.as_uuid();
                 let issued =

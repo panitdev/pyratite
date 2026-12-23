@@ -58,13 +58,17 @@ impl AuthorizationSession {
         // caller runs this inside `crate::db::transaction`, which on SQLite
         // holds the write lock instead, so no browser mutation interleaves.
         let expires_at = match self {
-            Self::Legacy(token) => crate::db::lock!(for_share, live_session
-                .filter(session::token_hash.eq(token.hash()))
+            Self::Legacy(token) => {
+                lock_owner(conn, identity_id).await?;
+                crate::db::lock!(
+                    for_share,
+                    live_session.filter(session::token_hash.eq(token.hash()))
                 )
                 .first(conn)
                 .await
                 .optional()?
-                .ok_or(AuthError::InvalidToken)?,
+                .ok_or(AuthError::InvalidToken)?
+            }
             Self::Member(token, account_id) => {
                 let (browser_id, browser_expiry) = crate::db::lock!(for_share, browser::table
                     .filter(browser::token_hash.eq(token.hash()))
@@ -84,6 +88,7 @@ impl AuthorizationSession {
                     .await
                     .optional()?
                     .ok_or(AuthError::InvalidToken)?;
+                lock_owner(conn, identity_id).await?;
                 let session_expiry = crate::db::lock!(for_share, live_session)
                     .first(conn)
                     .await
@@ -97,6 +102,57 @@ impl AuthorizationSession {
         }
         Ok(expires_at)
     }
+}
+
+/// Taken before the session row; see `crate::identity::lock_identity`.
+async fn lock_owner(
+    conn: &mut crate::db::DbConn,
+    identity_id: IdentityId,
+) -> Result<(), AuthError> {
+    crate::identity::lock_identity_shared(conn, *identity_id.as_uuid())
+        .await
+        .map_err(|e| match e {
+            AuthError::NotFound => AuthError::InvalidToken,
+            other => other,
+        })
+}
+
+/// Rows removed by [`remove_pending_grants`].
+pub(crate) struct PendingGrants {
+    pub codes: u64,
+    pub consent_flows: u64,
+}
+
+/// Ends an identity's authorizations that have not become tokens yet, for one
+/// client or for all: its authorization codes and consent requests. A code
+/// already redeemed whose first refresh token is not written yet is refused by
+/// `issue_refresh_token` once the session behind it is revoked.
+///
+/// Call after `crate::identity::lock_identity` in the same transaction, or a
+/// code minted concurrently can survive on PostgreSQL.
+pub(crate) async fn remove_pending_grants(
+    conn: &mut crate::db::DbConn,
+    identity_id: uuid::Uuid,
+    client_id: Option<&str>,
+) -> Result<PendingGrants, AuthError> {
+    use crate::schema::oauth_consent_flow;
+    let mut codes = diesel::delete(oauth_authorization_code::table)
+        .filter(oauth_authorization_code::identity_id.eq(identity_id.db()))
+        .into_boxed();
+    let mut flows = diesel::delete(oauth_consent_flow::table)
+        .filter(oauth_consent_flow::identity_id.eq(identity_id.db()))
+        .into_boxed();
+    if let Some(client_id) = client_id {
+        codes = codes.filter(oauth_authorization_code::client_id.eq(client_id));
+        flows = flows.filter(oauth_consent_flow::client_id.eq(client_id));
+    }
+    // Consent flows first: minting consumes a flow before it writes the code.
+    let consent_flows = flows.execute(conn).await? as u64;
+    let codes = codes.execute(conn).await? as u64;
+    Ok(PendingGrants {
+        codes,
+        consent_flows,
+    })
 }
 
 impl Engine {

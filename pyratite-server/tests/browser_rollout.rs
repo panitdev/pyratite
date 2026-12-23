@@ -208,23 +208,7 @@ async fn rollout(remote: bool) {
         .unwrap()
         .to_owned();
     assert_eq!(body_json(default).await["id"], old_work["id"]);
-    let write = "/v1/account/password";
-    let adopted_work_password = "updated adopted Work password";
-    assert_eq!(
-        call(
-            &app,
-            Method::POST,
-            write,
-            &cookie,
-            None,
-            Some(json!({
-                "step_up":first_password, "new_password":adopted_work_password
-            }))
-        )
-        .await
-        .status(),
-        StatusCode::NO_CONTENT
-    );
+    let write = "/v1/factors/totp/enroll";
     let accounts =
         body_json(call(&app, Method::GET, "/v1/accounts", &cookie, None, None).await).await;
     let personal = accounts["accounts"]
@@ -236,7 +220,7 @@ async fn rollout(remote: bool) {
         .as_str()
         .unwrap();
 
-    // The Work tab starts consent and opens a password form before the
+    // The Work tab starts consent and opens a settings form before the
     // Personal tab changes the default. Both requests carry the shared cookie.
     let client = h.client(false).await;
     let uri = h.authorize_uri(
@@ -272,40 +256,20 @@ async fn rollout(remote: bool) {
         .status()
         .is_success()
     );
-    for (pin, current_password, new_password) in [
-        (
-            Some(work.as_str()),
-            adopted_work_password,
-            "changed Work password",
-        ),
-        (None, first_password, "changed Personal password"),
-    ] {
+    let work_name = old_work["identity"]["username"].as_str().unwrap();
+    for (pin, name) in [(Some(work.as_str()), work_name), (None, &personal_name)] {
         let response = call(
             &app,
             Method::POST,
             write,
             &cookie,
             pin,
-            Some(json!({"step_up":current_password,"new_password":new_password})),
+            Some(json!({"step_up":first_password})),
         )
         .await;
-        assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    }
-    for (pin, password) in [
-        (&work[..], "changed Work password"),
-        (personal, "changed Personal password"),
-    ] {
-        let info =
-            body_json(call(&app, Method::GET, "/v1/whoami", &cookie, Some(pin), None).await).await;
-        let identity =
-            pyratite::IdentityId::from_uuid(info["identity"]["id"].as_str().unwrap().parse().unwrap());
-        h.engine
-            .verify_password_by_id(
-                identity,
-                &pyratite::Password::new(password.to_owned().into()).unwrap(),
-            )
-            .await
-            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let uri = body_json(response).await["otpauth_uri"].to_string();
+        assert!(uri.contains(name), "{uri}");
     }
     let decision = body_json(
         call(
@@ -353,13 +317,7 @@ async fn rollout(remote: bool) {
     for pin in [None, Some(personal)] {
         for (method, path, body) in [
             (Method::GET, "/v1/whoami", None),
-            (
-                Method::POST,
-                write,
-                Some(
-                    json!({"step_up":"changed Personal password","new_password":"unavailable account"}),
-                ),
-            ),
+            (Method::POST, write, Some(json!({"step_up":first_password}))),
             (Method::POST, "/v1/logout", None),
         ] {
             assert_eq!(
@@ -395,7 +353,7 @@ async fn rollout(remote: bool) {
             write,
             &cookie,
             Some(personal),
-            Some(json!({"step_up":"changed Work password","new_password":"unavailable account"}))
+            Some(json!({"step_up":first_password}))
         )
         .await
         .status(),

@@ -3,9 +3,10 @@ use crate::db::ToDb;
 use argon2::{Algorithm, Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, Version};
 use chrono::Utc;
 use diesel::prelude::*;
-use diesel_async::RunQueryDsl;
+use diesel_async::{RunQueryDsl, scoped_futures::ScopedFutureExt};
 use secrecy::ExposeSecret;
 
+use crate::audit::{AuditActor, audit_conn};
 use crate::db::DbConn;
 use crate::models::{CredentialPasswordRow, NewCredentialPassword};
 use crate::schema::credential_password;
@@ -18,15 +19,126 @@ const ARGON2_P_COST: u32 = 4;
 
 const DUMMY_HASH_BODY: &str = "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHRzb21lc2FsdA$RJfkWz2fZi2V7fUgT0FSQe0DxW/N4mCvIJZ3VJZupYE";
 
+/// What replacing a password ended, as recorded in the audit log.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub(crate) struct EndedAccess {
+    sessions_revoked: u64,
+    refresh_tokens_revoked: u64,
+    codes_removed: u64,
+    consent_flows_removed: u64,
+}
+
 impl Engine {
+    /// Set an identity's password and, in the same transaction, end all access
+    /// it had: every session, refresh token, unredeemed authorization code and
+    /// undecided consent request. Logins still in progress cannot complete.
+    ///
+    /// Writes no audit entry; see [`Engine::reset_password`] and
+    /// [`Engine::change_password`].
     pub async fn set_password(
         &self,
         identity_id: IdentityId,
         password: &Password,
     ) -> Result<(), AuthError> {
         let hash = self.hash_password(password)?;
-        let mut conn = self.conn().await?;
-        insert_password(&mut conn, identity_id, &hash).await
+        crate::db::transaction(&mut *self.conn().await?, |conn| {
+            async move {
+                replace_password(conn, identity_id, &hash).await?;
+                Ok(())
+            }
+            .scope_boxed()
+        })
+        .await
+    }
+
+    /// [`Engine::set_password`] on behalf of `actor`, with a `reset_password`
+    /// audit entry.
+    pub async fn reset_password(
+        &self,
+        actor: AuditActor,
+        identity: &Identity,
+        password: &Password,
+    ) -> Result<(), AuthError> {
+        let hash = self.hash_password(password)?;
+        crate::db::transaction(&mut *self.conn().await?, |conn| {
+            async move {
+                let ended = replace_password(conn, identity.id, &hash).await?;
+                audit_conn(
+                    conn,
+                    actor,
+                    "reset_password",
+                    serde_json::json!({
+                        "identity_id": identity.id.to_string(),
+                        "username": identity.username.as_str(),
+                    }),
+                    Some(serde_json::json!(ended)),
+                )
+                .await
+            }
+            .scope_boxed()
+        })
+        .await
+    }
+
+    /// [`Engine::set_password`] by the user, signed in as `session`, with a
+    /// `change_password` audit entry. `session` ends too. It must still be
+    /// live: a change that waited for another one fails with `InvalidToken`.
+    ///
+    /// `browser` is the browser session `session` belongs to, if any. Its
+    /// other accounts stay signed in; when none is, it is revoked. Returns
+    /// whether that happened. Other browser sessions keep their token, so the
+    /// user can sign in again there.
+    pub async fn change_password(
+        &self,
+        session: &Session,
+        browser: Option<&BrowserSessionToken>,
+        password: &Password,
+    ) -> Result<bool, AuthError> {
+        use crate::schema::session as stored;
+
+        let hash = self.hash_password(password)?;
+        let id = session.identity.id;
+        crate::db::transaction(&mut *self.conn().await?, |conn| {
+            async move {
+                let browser = match browser {
+                    Some(token) => Some(
+                        crate::browser_mutation::lock_browser(conn, token)
+                            .await?
+                            .ok_or(AuthError::InvalidToken)?,
+                    ),
+                    None => None,
+                };
+                crate::identity::lock_identity(conn, *id.as_uuid()).await?;
+                stored::table
+                    .find(session.id.as_uuid().db())
+                    .filter(stored::identity_id.eq(id.as_uuid().db()))
+                    .filter(stored::revoked_at.is_null())
+                    .filter(stored::expires_at.gt(Utc::now()))
+                    .select(stored::id)
+                    .first::<uuid::Uuid>(conn)
+                    .await
+                    .optional()?
+                    .ok_or(AuthError::InvalidToken)?;
+                let ended = replace_password(conn, id, &hash).await?;
+                let browser_ended = match browser {
+                    Some(browser) => {
+                        crate::browser_mutation::revoke_empty_browser(conn, browser).await?
+                    }
+                    None => false,
+                };
+                audit_conn(
+                    conn,
+                    AuditActor::Identity { id: id.to_string() },
+                    "change_password",
+                    serde_json::json!({ "identity_id": id.to_string() }),
+                    Some(serde_json::json!(ended)),
+                )
+                .await?;
+                Ok(browser_ended)
+            }
+            .scope_boxed()
+        })
+        .await
     }
 
     /// Verify only within the bound directory. None performs the ordinary
@@ -203,8 +315,29 @@ fn off_async_worker<R>(f: impl FnOnce() -> R) -> R {
     }
 }
 
-/// Connection-taking core of [`Engine::set_password`], reused inside the
-/// atomic `create_identity_and_session` transaction (session.rs).
+/// Connection-taking core of [`Engine::set_password`]. Call only inside
+/// `crate::db::transaction`.
+pub(crate) async fn replace_password(
+    conn: &mut DbConn,
+    identity_id: IdentityId,
+    hash: &str,
+) -> Result<EndedAccess, AuthError> {
+    let id = *identity_id.as_uuid();
+    crate::identity::lock_identity(conn, id).await?;
+    insert_password(conn, identity_id, hash).await?;
+    let sessions_revoked = crate::session::revoke_identity_sessions(conn, id).await?;
+    let refresh_tokens_revoked = crate::oauth::revoke_identity_tokens(conn, id).await?;
+    let pending = crate::oauth::remove_pending_grants(conn, id, None).await?;
+    Ok(EndedAccess {
+        sessions_revoked,
+        refresh_tokens_revoked,
+        codes_removed: pending.codes,
+        consent_flows_removed: pending.consent_flows,
+    })
+}
+
+/// Writes the hash and nothing else. Only for an identity created in the same
+/// transaction; any other password goes through [`replace_password`].
 pub(crate) async fn insert_password(
     conn: &mut DbConn,
     identity_id: IdentityId,

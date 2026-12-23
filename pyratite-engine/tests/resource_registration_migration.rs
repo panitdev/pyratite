@@ -456,6 +456,12 @@ async fn exercise(url: String) {
             .await,
         Err(AuthError::InvalidToken)
     ));
+    // The seeded grants name a session that never had a row; issuing needs one.
+    conn.batch_execute(&format!(
+        "INSERT INTO pyratite.session (id, token_hash, identity_id, authenticated_via, issued_at, expires_at)
+         VALUES ('{SESSION}', sha256('session'::bytea), '{IDENTITY}', '\"password\"', now(), now() + interval '1 hour')"
+    ))
+    .unwrap();
     let current = RefreshGrant {
         registration_id: replacement.registration_id,
         ..stale

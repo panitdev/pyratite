@@ -40,6 +40,7 @@ pub use lifecycle::{
 };
 pub use resource::canonicalize_resource_uri;
 pub use token::RotatedRefresh;
+pub(crate) use code::remove_pending_grants;
 pub(crate) use token::revoke_identity_tokens;
 
 use chrono::{DateTime, Utc};

@@ -65,24 +65,20 @@ pub async fn identity(cmd: IdentityCommand, engine: Arc<Engine>) -> anyhow::Resu
                     .collect()
             };
             let temp_password = Password::new(secrecy::SecretString::from(temp_raw.clone()))?;
-            engine.set_password(ident.id, &temp_password).await?;
-            engine.revoke_all_sessions(ident.id).await?;
-
-            println!("Temporary password for {}: {}", username, temp_raw);
-            println!("All existing sessions revoked.");
-            println!("Deliver this password to the user out-of-band.");
-            println!("The user should change it after login.");
-
             engine
-                .audit(
+                .reset_password(
                     pyratite_engine::audit::AuditActor::Operator {
                         name: std::env::var("USER").unwrap_or_else(|_| "unknown".into()),
                     },
-                    "reset_password",
-                    serde_json::json!({"identity_id": ident.id.to_string(), "username": username.as_str()}),
-                    None,
+                    &ident,
+                    &temp_password,
                 )
                 .await?;
+
+            println!("Temporary password for {}: {}", username, temp_raw);
+            println!("All existing sessions and connected apps' access revoked.");
+            println!("Deliver this password to the user out-of-band.");
+            println!("The user should change it after login.");
         }
         IdentityCommand::Disable {
             username,

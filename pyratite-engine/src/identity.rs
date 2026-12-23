@@ -162,6 +162,44 @@ impl Engine {
     }
 }
 
+/// Locks an identity so that nothing can be issued to it until the caller's
+/// transaction ends; `NotFound` if there is none.
+///
+/// On PostgreSQL every new session, authorization code and refresh token takes
+/// a key-share lock on its identity through its foreign key, so one written
+/// concurrently either commits before this returns, where the caller's next
+/// statement sees it, or waits for the caller to commit.
+///
+/// Lock order: login flow or OAuth registration, browser session, identity,
+/// then sessions, codes and tokens. Call only inside `crate::db::transaction`,
+/// whose write lock stands in for the row lock on SQLite.
+pub(crate) async fn lock_identity(conn: &mut DbConn, id: Uuid) -> Result<(), AuthError> {
+    crate::db::lock!(
+        for_update,
+        identity::table.find(id.db()).select(identity::id)
+    )
+    .first::<Uuid>(conn)
+    .await
+    .optional()?
+    .map(drop)
+    .ok_or(AuthError::NotFound)
+}
+
+/// The issuing side of [`lock_identity`]: take it before the session, code or
+/// token row that authorizes the new one, so that the two sides wait for each
+/// other instead of deadlocking.
+pub(crate) async fn lock_identity_shared(conn: &mut DbConn, id: Uuid) -> Result<(), AuthError> {
+    crate::db::lock!(
+        for_share,
+        identity::table.find(id.db()).select(identity::id)
+    )
+    .first::<Uuid>(conn)
+    .await
+    .optional()?
+    .map(drop)
+    .ok_or(AuthError::NotFound)
+}
+
 /// Connection-taking core of [`Engine::create_identity`], reused inside the
 /// atomic `create_identity_and_session` transaction (session.rs) so the
 /// identity insert shares one connection/transaction with the rest.

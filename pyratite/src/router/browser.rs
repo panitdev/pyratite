@@ -1143,10 +1143,13 @@ async fn remove_passphrase(
     Ok(Json(json!({ "policy": policy })).into_response())
 }
 
+/// Ends every session of the identity, this one included, so the response
+/// clears this browser's cookies. Other accounts signed in here stay.
 async fn change_password(
     State(state): State<Arc<EmbeddedState>>,
     MaybeClientIp(ip): MaybeClientIp,
     resolved: ResolvedSession,
+    headers: HeaderMap,
     Json(body): Json<ChangePassword>,
 ) -> Result<Response, ApiError> {
     let session = resolved.session;
@@ -1156,8 +1159,19 @@ async fn change_password(
 
     let new_password = Password::new(SecretString::from(body.new_password))
         .map_err(|e| AuthError::Validation(ValidationError::from(e)))?;
-    state.engine.set_password(id, &new_password).await?;
-    Ok(StatusCode::NO_CONTENT.into_response())
+    let browser = match resolved.account_id {
+        Some(_) => browser_cookie(&headers)?,
+        None => None,
+    };
+    let ended = state
+        .engine
+        .change_password(&session, browser.as_ref(), &new_password)
+        .await?;
+    let mut jar = CookieJar::new().add(removal_cookie(&state.cookie_domain));
+    if ended {
+        jar = jar.add(browser_removal_cookie(&state.cookie_domain));
+    }
+    Ok((jar, StatusCode::NO_CONTENT).into_response())
 }
 
 #[derive(Deserialize)]
