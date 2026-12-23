@@ -59,11 +59,46 @@ pyratite-server svc create --name herald --grant introspect identity_read domain
 
 `svc` has no command to change an existing service's grants. Create a new service and rotate its token, or update `pyratite.service.grants` (`service.grants` on SQLite) directly while the service is stopped.
 
+### Password sign-in with TOTP
+
+When the account has TOTP, `POST /v1/authenticate/password` issues no session. It answers HTTP 401 with a token for the second step:
+
+```json
+{ "error": "totp_required", "login_token": "aeg_f_…", "expires_at": "2026-12-23T09:10:00Z" }
+```
+
+Ask the user for a code and send both to `POST /v1/authenticate/totp`, which also needs `direct_auth`:
+
+```json
+{ "login_token": "aeg_f_…", "code": "123456" }
+```
+
+A valid code returns the usual `{ session, token }`. The login token works once, for ten minutes, and only for the service that submitted the password.
+
+| Error | Meaning |
+| --- | --- |
+| `invalid_credentials` | Wrong or already used code. The user can try again |
+| `session_expired` | Ten minutes or five wrong codes have passed. Start again with the password |
+| `invalid_token` | The login token is unknown, already used, or belongs to another service |
+| `rate_limited` | The account has had ten code checks in 15 minutes, counted together with browser sign-in and account settings |
+
+In Rust, `authenticate_password` fails with `AuthError::TotpRequired(login)`, and `authenticate_totp(&login.token, code)` completes it. In TypeScript, `authenticatePassword` rejects with the code `totp_required`, and `authenticateTotp(error.pendingLogin.login_token, code)` completes it. Both work the same embedded and served.
+
+Signing in through a linked external provider (`POST /v1/authenticate/link`) asks for no code, even when the account has TOTP: the service vouches that the provider has verified the user. Turn on two-factor authentication at that provider if you need it there.
+
+**Upgrading.** Earlier versions issued a session for the password alone. Until your app handles `totp_required`, its users with TOTP cannot sign in through its own password form. Upgrade the server before its clients: a new client against an old server still gets a session without a code, and cannot tell. Sessions and refresh tokens issued before the upgrade stay valid. To end an account's sessions and grants, call `POST /v1/identities/{id}/revoke-sessions` with the `revoke` grant.
+
+### Changing second factors
+
+`DELETE /v1/factors/totp` takes `{ "code": "123456" }`, or `{ "step_up": "<passphrase>" }` when the account has a passphrase. The password no longer removes TOTP. Existing sessions stay valid.
+
+`POST /v1/factors/passphrase/confirm` takes `{ "passphrase": "…", "code": "123456" }` while TOTP is on, because a passphrase signs in without a code. Generating the passphrase, or another one, needs no code. Without a required code, either request fails with `validation_error`.
+
 ### Direct authentication limits
 
-Services with `direct_auth` should set `X-Pyratite-Client-IP` on `POST /v1/authenticate/password`, `POST /v1/register` and `POST /v1/register-and-authenticate`. Supply one IPv4 or IPv6 address from the connection or a trusted proxy. Overwrite any value supplied by the browser. Pyratite ignores `X-Forwarded-For` on these routes and rejects invalid or repeated client IP headers with HTTP 422.
+Services with `direct_auth` should set `X-Pyratite-Client-IP` on `POST /v1/authenticate/password`, `POST /v1/authenticate/totp`, `POST /v1/register` and `POST /v1/register-and-authenticate`. Supply one IPv4 or IPv6 address from the connection or a trusted proxy. Overwrite any value supplied by the browser. Pyratite ignores `X-Forwarded-For` on these routes and rejects invalid or repeated client IP headers with HTTP 422.
 
-In Rust, call `remote.with_client_ip(ip)` on a `RemoteProvider` for each request. In TypeScript, pass the IP as the last argument to `authenticatePassword(identifier, password, ip)`, `register(request, ip)` or `registerAndAuthenticate(request, ip)`.
+In Rust, call `remote.with_client_ip(ip)` on a `RemoteProvider` for each request. In TypeScript, pass the IP as the last argument to `authenticatePassword(identifier, password, ip)`, `authenticateTotp(loginToken, code, ip)`, `register(request, ip)` or `registerAndAuthenticate(request, ip)`.
 
 The defaults allow 10 password attempts per 15 minutes and 5 registrations per hour across both registration routes. The limits apply independently to the IP and the directory-scoped username. If the header is absent, all callers using the same service share its address budget. HTTP 429 includes `retry_after` in seconds.
 

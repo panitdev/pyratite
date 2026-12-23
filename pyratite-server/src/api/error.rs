@@ -19,6 +19,7 @@ impl IntoResponse for ApiError {
             AuthError::SessionExpired => (StatusCode::UNAUTHORIZED, "session_expired"),
             AuthError::IdentityDisabled => (StatusCode::FORBIDDEN, "identity_disabled"),
             AuthError::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
+            AuthError::TotpRequired(_) => (StatusCode::UNAUTHORIZED, "totp_required"),
             AuthError::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             AuthError::SignupNotAllowed => (StatusCode::FORBIDDEN, "signup_not_allowed"),
             AuthError::UsernameTaken => (StatusCode::CONFLICT, "username_taken"),
@@ -42,6 +43,10 @@ impl IntoResponse for ApiError {
         let mut body = json!({ "error": code });
         if let AuthError::RateLimited { retry_after } = &self.0 {
             body["retry_after"] = json!(retry_after.as_secs());
+        }
+        if let AuthError::TotpRequired(login) = &self.0 {
+            body["login_token"] = json!(login.token.expose_secret());
+            body["expires_at"] = json!(login.expires_at);
         }
         if let AuthError::ResourceReserved(until) = &self.0 {
             body["reserved_until"] = json!(until);

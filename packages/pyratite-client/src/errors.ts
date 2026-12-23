@@ -1,3 +1,5 @@
+import type { PendingLogin } from "./provider.js";
+
 /**
  * Machine-readable error codes returned by the Pyratite API (docs/api/errors).
  * Stable across releases — branch on these, not on `message`.
@@ -6,6 +8,7 @@ export type PyratiteErrorCode =
   | "invalid_service_token"
   | "missing_service_token"
   | "invalid_credentials"
+  | "totp_required"
   | "session_expired"
   | "invalid_token"
   | "identity_disabled"
@@ -33,18 +36,25 @@ export class PyratiteError extends Error {
   readonly status: number;
   /** Present only on `rate_limited` — seconds until the next request is allowed. */
   readonly retryAfter?: number;
+  /**
+   * Present only on `totp_required` from a password sign-in: pass its
+   * `login_token` to `authenticateTotp`.
+   */
+  readonly pendingLogin?: PendingLogin;
 
   constructor(
     code: PyratiteErrorCode,
     status: number,
     message?: string,
     retryAfter?: number,
+    pendingLogin?: PendingLogin,
   ) {
     super(message ?? code);
     this.name = "PyratiteError";
     this.code = code;
     this.status = status;
     this.retryAfter = retryAfter;
+    this.pendingLogin = pendingLogin;
   }
 
   /** `rate_limited`, `unavailable`, and `timeout` are safe to retry with backoff. */
@@ -74,16 +84,21 @@ export async function errorFromResponse(response: Response): Promise<PyratiteErr
   }
 
   if (typeof body === "object" && body !== null && "error" in body) {
-    const { error, message, retry_after } = body as {
+    const { error, message, retry_after, login_token, expires_at } = body as {
       error: string;
       message?: string;
       retry_after?: number;
+      login_token?: string;
+      expires_at?: string;
     };
     return new PyratiteError(
       error as PyratiteErrorCode,
       response.status,
       message,
       retry_after,
+      login_token !== undefined && expires_at !== undefined
+        ? { login_token, expires_at }
+        : undefined,
     );
   }
 

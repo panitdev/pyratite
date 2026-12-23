@@ -147,6 +147,11 @@ export interface TotpEnrollment {
   secret: string;
 }
 
+/** What authorizes removing TOTP: a current code, or the passphrase. */
+export type RemoveTotpProof =
+  | { code: string; step_up?: never }
+  | { step_up: string; code?: never };
+
 /** Returned once from `POST /v1/factors/passphrase` — never recoverable after. */
 export interface PassphraseResult {
   /** The generated 6-word Diceware passphrase. */

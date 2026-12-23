@@ -29,6 +29,14 @@ export interface IssuedSession {
   token: string;
 }
 
+/** A password sign-in that waits for a TOTP code. */
+export interface PendingLogin {
+  /** Works once, and only for the service or instance it was issued to. */
+  login_token: string;
+  /** ISO 8601. */
+  expires_at: string;
+}
+
 /** A browser credential resolved to one of its accounts. */
 export interface BrowserSession {
   /** The browser-local account selector. */
@@ -83,7 +91,8 @@ export interface RegisterRequest {
  *
  * Every method rejects with an `Error` whose `code` says what failed
  * (`invalid_token`, `invalid_credentials`, `not_found`, `forbidden`, ...),
- * with `retryAfter` in seconds on `rate_limited`. Branch on `code`: the error
+ * with `retryAfter` in seconds on `rate_limited` and `pendingLogin` on
+ * `totp_required`. Branch on `code`: the error
  * classes differ between implementations.
  */
 export interface AuthProvider {
@@ -125,13 +134,28 @@ export interface AuthProvider {
   /**
    * Signs in with a password. An identifier that resolves to nobody fails
    * like a wrong password: `invalid_credentials`.
+   *
+   * With TOTP on there is no session yet: this rejects with `totp_required`
+   * and a `pendingLogin` ({@link PendingLogin}). Ask the user for a code and
+   * call {@link authenticateTotp}.
    */
   authenticatePassword(identifier: string, password: string): Promise<IssuedSession>;
 
   /**
+   * Completes a sign-in that {@link authenticatePassword} left pending.
+   *
+   * A wrong or already used code is `invalid_credentials`, and the user can
+   * try again. After five of them, or ten minutes, it is `session_expired`:
+   * start again with the password. An unknown or used token is
+   * `invalid_token`.
+   */
+  authenticateTotp(loginToken: string, code: string): Promise<IssuedSession>;
+
+  /**
    * Signs in through an external account the caller has already verified,
    * creating the identity from `seed` on first sight. A returning link
-   * ignores `seed`.
+   * ignores `seed`. It asks for no TOTP code, even with TOTP on: the external
+   * provider vouches for the user.
    */
   authenticateByLink(provider: string, subject: string, seed: LinkSeed): Promise<LinkAuth>;
 

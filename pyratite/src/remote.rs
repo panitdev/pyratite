@@ -86,6 +86,14 @@ impl RemoteProvider {
 
     fn map_error(status: reqwest::StatusCode, body: &serde_json::Value) -> AuthError {
         let error_code = body.get("error").and_then(|v| v.as_str()).unwrap_or("");
+        // Handled apart from the rest: its body carries a token, which must
+        // not reach a log.
+        if error_code == "totp_required" {
+            return Self::pending_login(body).map_or_else(
+                || AuthError::Internal(anyhow::anyhow!("malformed totp_required response")),
+                AuthError::TotpRequired,
+            );
+        }
         let err: AuthError = match error_code {
             "invalid_token" => AuthError::InvalidToken,
             "session_expired" => AuthError::SessionExpired,
@@ -115,6 +123,13 @@ impl RemoteProvider {
             );
         }
         err
+    }
+
+    fn pending_login(body: &serde_json::Value) -> Option<PendingLogin> {
+        Some(PendingLogin {
+            token: PendingLoginToken::from_raw(body.get("login_token")?.as_str()?)?,
+            expires_at: body.get("expires_at")?.as_str()?.parse().ok()?,
+        })
     }
 
     fn token_cache_key(token: &SessionToken) -> Vec<u8> {
@@ -340,6 +355,24 @@ impl AuthProvider for RemoteProvider {
             .json(&serde_json::json!({
                 "identifier": identifier,
                 "password": password.expose(),
+            }))
+            .send()
+            .await
+            .map_err(Self::map_reqwest_err)?;
+
+        Self::parse_issued_session(resp).await
+    }
+
+    async fn authenticate_totp(
+        &self,
+        login: &PendingLoginToken,
+        code: &str,
+    ) -> Result<IssuedSession, AuthError> {
+        let resp = self
+            .direct_auth("/v1/authenticate/totp")
+            .json(&serde_json::json!({
+                "login_token": login.expose_secret(),
+                "code": code,
             }))
             .send()
             .await

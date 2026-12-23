@@ -485,6 +485,14 @@ mod tests {
         }
         assert_stale(&engine, single, VerifiedLogin::Password(first)).await;
 
+        let phrase = engine
+            .begin_passphrase_enrollment(identity.id)
+            .await
+            .unwrap();
+        engine
+            .confirm_passphrase(identity.id, &phrase, None)
+            .await
+            .unwrap();
         let enrolled = engine.begin_totp_enrollment(identity.id).await.unwrap();
         let secret = totp_rs::Secret::Encoded(enrolled.secret_base32)
             .to_bytes()
@@ -512,14 +520,6 @@ mod tests {
         .await;
         engine.verify_totp(identity.id, &code).await.unwrap();
 
-        let phrase = engine
-            .begin_passphrase_enrollment(identity.id)
-            .await
-            .unwrap();
-        engine
-            .confirm_passphrase(identity.id, &phrase)
-            .await
-            .unwrap();
         let (_, login) = engine
             .verify_login_passphrase_in_directory(Some(identity.directory_id), &username, &phrase)
             .await

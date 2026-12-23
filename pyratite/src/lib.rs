@@ -32,7 +32,7 @@ pub use remote::{CLIENT_IP_HEADER, RemoteConfig, RemoteProvider};
 
 pub use pyratite_engine::types::{
     AuthError, AuthMethod, BrowserSessionToken, Identity, IdentityClaims, IdentityId, IdentityLink, IdentityState,
-    IssuedSession, LinkAuth, Password, ProfilePatch, Session, SessionId,
+    IssuedSession, LinkAuth, Password, PendingLogin, PendingLoginToken, ProfilePatch, Session, SessionId,
     SessionToken, Username, ValidationError,
 };
 

@@ -25,6 +25,7 @@ export type {
   PasswordSubmitResult,
   PolicyBlock,
   RecoverSubmit,
+  RemoveTotpProof,
   RegisterSubmit,
   RegistrationInfo,
   RegistrationMode,
@@ -51,6 +52,7 @@ export type {
   IssuedSession,
   LinkAuth,
   LinkSeed,
+  PendingLogin,
   ProfilePatch,
   RegisterRequest,
 } from "./provider.js";

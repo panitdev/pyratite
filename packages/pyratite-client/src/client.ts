@@ -20,6 +20,7 @@ import type {
   RegisterSubmit,
   RegistrationInfo,
   Session,
+  RemoveTotpProof,
   TotpEnrollment,
   TotpSubmit,
 } from "./types.js";
@@ -257,13 +258,16 @@ export class PyratiteClient {
   }
 
   /**
-   * Removes TOTP (`DELETE /v1/factors/totp`). `stepUp` is the passphrase if
-   * the user has one, otherwise their current password.
+   * Removes TOTP (`DELETE /v1/factors/totp`), authorized by a current code
+   * (`{ code }`) or the passphrase (`{ step_up }`, or a plain string). The
+   * password is not accepted: without a passphrase, it has to be a code.
    */
-  async removeTotp(stepUp: string): Promise<FactorsResult> {
-    const response = await this.authed("/v1/factors/totp", "DELETE", {
-      step_up: stepUp,
-    });
+  async removeTotp(proof: RemoveTotpProof | string): Promise<FactorsResult> {
+    const response = await this.authed(
+      "/v1/factors/totp",
+      "DELETE",
+      typeof proof === "string" ? { step_up: proof } : proof,
+    );
     return (await response.json()) as FactorsResult;
   }
 
@@ -286,12 +290,15 @@ export class PyratiteClient {
    * (`POST /v1/factors/passphrase/confirm`). The user echoes the passphrase
    * back to prove they recorded it; the server verifies against the pending
    * hash and marks it confirmed.
+   *
+   * While TOTP is on, `code` is required: a current code from the
+   * authenticator. A mistyped passphrase does not use the code up.
    */
-  async confirmPassphrase(passphrase: string): Promise<FactorsResult> {
+  async confirmPassphrase(passphrase: string, code?: string): Promise<FactorsResult> {
     const response = await this.authed(
       "/v1/factors/passphrase/confirm",
       "POST",
-      { passphrase },
+      { passphrase, code },
     );
     return (await response.json()) as FactorsResult;
   }

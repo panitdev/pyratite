@@ -16,6 +16,8 @@ pub use browser_session::{BrowserAccountList, IssuedBrowserSession};
 
 mod counter;
 mod crypto;
+mod direct_login;
+pub use direct_login::DirectCaller;
 mod factor;
 mod flow;
 pub use flow::FlowInfo;
@@ -33,7 +35,7 @@ mod models;
 mod service;
 mod session;
 
-pub use factor::{FactorStatus, TotpEnrollment};
+pub use factor::{FactorStatus, TotpEnrollment, totp_code_required};
 
 use std::time::Duration;
 

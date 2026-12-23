@@ -136,6 +136,40 @@ impl std::fmt::Debug for FlowId {
     }
 }
 
+/// Names a password login that waits for a TOTP code. Useful only to the
+/// caller that started the login, and only with a valid code.
+#[derive(Clone)]
+pub struct PendingLoginToken(SecretString);
+
+impl PendingLoginToken {
+    pub fn generate() -> Self {
+        Self(SecretString::from(FlowId::generate().0))
+    }
+
+    pub fn from_raw(raw: &str) -> Option<Self> {
+        let suffix = raw.strip_prefix("aeg_f_")?;
+        (suffix.len() == 22 && suffix.bytes().all(|c| c.is_ascii_alphanumeric()))
+            .then(|| Self(SecretString::from(raw.to_owned())))
+    }
+
+    pub fn expose_secret(&self) -> &str {
+        self.0.expose_secret()
+    }
+}
+
+impl std::fmt::Debug for PendingLoginToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PendingLoginToken(aeg_f_***)")
+    }
+}
+
+/// A password login that waits for a TOTP code.
+#[derive(Debug, Clone)]
+pub struct PendingLogin {
+    pub token: PendingLoginToken,
+    pub expires_at: chrono::DateTime<chrono::Utc>,
+}
+
 pub struct ResetToken(SecretString);
 
 impl ResetToken {

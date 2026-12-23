@@ -797,6 +797,7 @@ async fn submit_totp(
         .rate_limiter
         .check("flow", "authenticate", ip, Some(&identifier_key))
         .await?;
+    state.engine.check_totp_budget(identity_id).await?;
 
     let result = finish_login(
         &state,
@@ -1047,17 +1048,44 @@ async fn confirm_totp(
     Ok(Json(json!({ "policy": policy })).into_response())
 }
 
+/// Exactly one of the two: a TOTP code, or the passphrase as `step_up`.
+#[derive(Deserialize)]
+struct RemoveTotp {
+    code: Option<String>,
+    step_up: Option<String>,
+}
+
 async fn remove_totp(
     State(state): State<Arc<EmbeddedState>>,
     MaybeClientIp(ip): MaybeClientIp,
     resolved: ResolvedSession,
-    Json(body): Json<StepUp>,
+    Json(body): Json<RemoveTotp>,
 ) -> Result<Response, ApiError> {
     let session = resolved.session;
     let id = session.identity.id;
     rate_limit_step_up(&state, ip, id).await?;
-    state.engine.verify_step_up(id, &body.step_up).await?;
-    state.engine.remove_totp(id).await?;
+    match (body.code, body.step_up) {
+        (Some(code), None) => state.engine.remove_totp_with_code(id, &code).await?,
+        (None, Some(step_up)) => {
+            let factors = state.engine.factor_status(id).await?;
+            if factors.has_passphrase {
+                state.engine.verify_passphrase(id, &step_up).await?;
+                state.engine.remove_totp(id).await?;
+            } else if factors.has_totp {
+                return Err(pyratite_engine::totp_code_required().into());
+            } else {
+                state.engine.verify_step_up(id, &step_up).await?;
+                state.engine.cancel_totp_enrollment(id).await?;
+            }
+        }
+        _ => {
+            return Err(AuthError::Validation(ValidationError::Field {
+                field: "code",
+                message: "provide either code or step_up".into(),
+            })
+            .into());
+        }
+    }
     let policy = policy_block(&state, id).await?;
     Ok(Json(json!({ "policy": policy })).into_response())
 }
@@ -1079,6 +1107,8 @@ async fn enroll_passphrase(
 #[derive(Deserialize)]
 struct ConfirmPassphrase {
     passphrase: String,
+    /// Required while TOTP is on.
+    code: Option<String>,
 }
 
 async fn confirm_passphrase(
@@ -1092,7 +1122,7 @@ async fn confirm_passphrase(
     rate_limit_step_up(&state, ip, id).await?;
     state
         .engine
-        .confirm_passphrase(id, &body.passphrase)
+        .confirm_passphrase(id, &body.passphrase, body.code.as_deref())
         .await?;
     let policy = policy_block(&state, id).await?;
     Ok(Json(json!({ "policy": policy })).into_response())

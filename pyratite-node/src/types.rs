@@ -60,6 +60,35 @@ impl From<pyratite::Identity> for Identity {
     }
 }
 
+/// A password login that waits for a TOTP code: `pendingLogin` on a
+/// `totp_required` error. Pass `login_token` to `authenticateTotp`.
+#[napi(object)]
+#[derive(Clone, PartialEq, Eq)]
+pub struct PendingLogin {
+    #[napi(js_name = "login_token")]
+    pub login_token: String,
+    #[napi(js_name = "expires_at")]
+    pub expires_at: String,
+}
+
+impl From<&pyratite::PendingLogin> for PendingLogin {
+    fn from(login: &pyratite::PendingLogin) -> Self {
+        Self {
+            login_token: login.token.expose_secret().to_string(),
+            expires_at: time(login.expires_at),
+        }
+    }
+}
+
+impl std::fmt::Debug for PendingLogin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingLogin")
+            .field("login_token", &"***")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
 /// A session, with its directory and address claims at the top level, as
 /// the service API flattens them.
 #[napi(object)]

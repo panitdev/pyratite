@@ -11,14 +11,14 @@
 use chrono::{DateTime, Utc};
 use crate::db::ToDb;
 use diesel::prelude::*;
-use diesel_async::RunQueryDsl;
+use diesel_async::{RunQueryDsl, scoped_futures::ScopedFutureExt};
 use rand::Rng;
 use totp_rs::{Algorithm, Secret, TOTP};
 
 use crate::models::{
     CredentialPassphraseRow, CredentialTotpRow, NewCredentialPassphrase, NewCredentialTotp,
 };
-use crate::schema::{credential_passphrase, credential_totp};
+use crate::schema::{credential_passphrase, credential_totp, login_flow};
 use crate::types::*;
 use crate::Engine;
 
@@ -26,6 +26,10 @@ const TOTP_DIGITS: usize = 6;
 const TOTP_SKEW: u8 = 1;
 const TOTP_STEP_SECS: u64 = 30;
 const TOTP_ISSUER: &str = "Pyratite";
+
+/// Code checks one identity gets per window, whichever way they arrive.
+const TOTP_BUDGET: u32 = 10;
+const TOTP_BUDGET_WINDOW: std::time::Duration = std::time::Duration::from_secs(900);
 
 const PASSPHRASE_WORDS: usize = 6;
 /// EFF large wordlist (7776 words, Diceware-compatible), one word per line.
@@ -145,7 +149,8 @@ impl Engine {
 
     /// Confirm a pending TOTP enrollment by verifying one code; marks it
     /// confirmed and records the used step so the same code can't immediately
-    /// be replayed as a login.
+    /// be replayed as a login. `NotFound` when nothing is pending, including
+    /// when the enrollment is already confirmed.
     pub async fn confirm_totp(
         &self,
         identity_id: IdentityId,
@@ -155,6 +160,7 @@ impl Engine {
 
         let row: CredentialTotpRow = credential_totp::table
             .find(identity_id.as_uuid().db())
+            .filter(credential_totp::confirmed_at.is_null())
             .select(CredentialTotpRow::as_select())
             .first(&mut conn)
             .await
@@ -168,16 +174,43 @@ impl Engine {
         let now = Utc::now();
         let step = Self::matching_step(&totp, code, now).ok_or(AuthError::InvalidCredentials)?;
 
-        diesel::update(credential_totp::table.find(identity_id.as_uuid().db()))
-            .set((
-                credential_totp::confirmed_at.eq(now),
-                credential_totp::last_used_step.eq(step as i64),
-                credential_totp::updated_at.eq(now),
-            ))
-            .execute(&mut conn)
-            .await
-            .map_err(|e| AuthError::Internal(e.into()))?;
+        let confirmed = diesel::update(
+            credential_totp::table
+                .find(identity_id.as_uuid().db())
+                .filter(credential_totp::confirmed_at.is_null())
+                .filter(credential_totp::secret_encrypted.eq(&row.secret_encrypted)),
+        )
+        .set((
+            credential_totp::confirmed_at.eq(now),
+            credential_totp::last_used_step.eq(step as i64),
+            credential_totp::updated_at.eq(now),
+        ))
+        .execute(&mut conn)
+        .await
+        .map_err(|e| AuthError::Internal(e.into()))?;
 
+        if confirmed == 0 {
+            return Err(AuthError::NotFound);
+        }
+        Ok(())
+    }
+
+    /// Count one TOTP code check against the identity's budget, which every
+    /// place that accepts a code shares. Call it before the transaction that
+    /// verifies the code: the count has to outlive a rollback.
+    pub async fn check_totp_budget(&self, identity_id: IdentityId) -> Result<(), AuthError> {
+        let window = self
+            .bump_and_count(&format!("totp|code|{identity_id}"), TOTP_BUDGET_WINDOW)
+            .await?;
+        if window.count > TOTP_BUDGET {
+            let elapsed = Utc::now()
+                .signed_duration_since(window.window_start)
+                .to_std()
+                .unwrap_or_default();
+            return Err(AuthError::RateLimited {
+                retry_after: TOTP_BUDGET_WINDOW.saturating_sub(elapsed),
+            });
+        }
         Ok(())
     }
 
@@ -188,7 +221,6 @@ impl Engine {
         identity_id: IdentityId,
         code: &str,
     ) -> Result<(), AuthError> {
-        use diesel_async::{scoped_futures::ScopedFutureExt};
         let mut conn = self.conn().await?;
         crate::db::transaction(&mut *conn, |conn| self.verify_totp_conn(conn, identity_id, code).scope_boxed()).await
     }
@@ -238,12 +270,69 @@ impl Engine {
         Ok(())
     }
 
+    /// Remove an identity's TOTP and end its logins that wait for a code.
+    /// Verifies nothing: the caller has established the right to do this, as
+    /// an operator or with the passphrase. Existing sessions stay valid.
     pub async fn remove_totp(&self, identity_id: IdentityId) -> Result<(), AuthError> {
         let mut conn = self.conn().await?;
+        crate::db::transaction(&mut *conn, |conn| {
+            self.remove_totp_conn(conn, identity_id, None).scope_boxed()
+        })
+        .await
+    }
+
+    /// [`Engine::remove_totp`], authorized by a current code.
+    pub async fn remove_totp_with_code(
+        &self,
+        identity_id: IdentityId,
+        code: &str,
+    ) -> Result<(), AuthError> {
+        self.check_totp_budget(identity_id).await?;
+        let mut conn = self.conn().await?;
+        crate::db::transaction(&mut *conn, |conn| {
+            self.remove_totp_conn(conn, identity_id, Some(code)).scope_boxed()
+        })
+        .await
+    }
+
+    async fn remove_totp_conn(
+        &self,
+        conn: &mut crate::db::DbConn,
+        identity_id: IdentityId,
+        code: Option<&str>,
+    ) -> Result<(), AuthError> {
+        // Flows before the TOTP row: the order a completing login locks them.
+        let waiting = crate::db::lock!(for_update, login_flow::table
+            .filter(login_flow::identity_id.eq(identity_id.as_uuid().db()))
+            .filter(login_flow::state.eq("awaiting_totp"))
+            .order(login_flow::id.asc())
+            .select(login_flow::id)
+            )
+            .load::<String>(conn)
+            .await?;
+        if let Some(code) = code {
+            self.verify_totp_conn(conn, identity_id, code).await?;
+        }
+        diesel::update(login_flow::table.filter(login_flow::id.eq_any(waiting)))
+            .set(login_flow::state.eq("expired"))
+            .execute(conn)
+            .await?;
         diesel::delete(credential_totp::table.find(identity_id.as_uuid().db()))
-            .execute(&mut conn)
-            .await
-            .map_err(|e| AuthError::Internal(e.into()))?;
+            .execute(conn)
+            .await?;
+        Ok(())
+    }
+
+    /// Drop a TOTP enrollment that was never confirmed. Leaves a confirmed
+    /// one alone.
+    pub async fn cancel_totp_enrollment(&self, identity_id: IdentityId) -> Result<(), AuthError> {
+        diesel::delete(
+            credential_totp::table
+                .find(identity_id.as_uuid().db())
+                .filter(credential_totp::confirmed_at.is_null()),
+        )
+        .execute(&mut self.conn().await?)
+        .await?;
         Ok(())
     }
 
@@ -322,11 +411,19 @@ impl Engine {
     /// Confirm a pending passphrase enrollment by echoing the passphrase back.
     /// The server verifies the hash matches the pending row before marking it
     /// confirmed — this proves the user recorded it.
+    ///
+    /// With a confirmed TOTP, `code` must be a current code. The check sits
+    /// here, where the passphrase becomes usable, so it covers enrollments
+    /// begun before TOTP was turned on. A wrong passphrase uses up no code.
     pub async fn confirm_passphrase(
         &self,
         identity_id: IdentityId,
         passphrase: &str,
+        code: Option<&str>,
     ) -> Result<(), AuthError> {
+        if code.is_none() && self.has_totp(identity_id).await? {
+            return Err(totp_code_required());
+        }
         let mut conn = self.conn().await?;
 
         let row: CredentialPassphraseRow = credential_passphrase::table
@@ -341,18 +438,51 @@ impl Engine {
             })?;
 
         self.verify_secret(&row.hash, &Self::canonical_passphrase(passphrase))?;
+        // The transaction below takes a connection of its own.
+        drop(conn);
+        if code.is_some() {
+            self.check_totp_budget(identity_id).await?;
+        }
 
-        let now = Utc::now();
-        diesel::update(credential_passphrase::table.find(identity_id.as_uuid().db()))
-            .set((
-                credential_passphrase::confirmed_at.eq(now),
-                credential_passphrase::updated_at.eq(now),
-            ))
-            .execute(&mut conn)
-            .await
-            .map_err(|e| AuthError::Internal(e.into()))?;
+        let mut conn = self.conn().await?;
+        crate::db::transaction(&mut *conn, |conn| {
+            async move {
+                let totp = crate::db::lock!(for_update, credential_totp::table
+                    .find(identity_id.as_uuid().db())
+                    .select(credential_totp::confirmed_at)
+                    )
+                    .first::<Option<DateTime<Utc>>>(conn)
+                    .await
+                    .optional()?
+                    .flatten();
+                if totp.is_some() {
+                    let code = code.ok_or_else(totp_code_required)?;
+                    self.verify_totp_conn(conn, identity_id, code).await?;
+                }
 
-        Ok(())
+                let now = Utc::now();
+                // Only the passphrase just verified: another enrollment may
+                // have replaced it meanwhile.
+                let confirmed = diesel::update(
+                    credential_passphrase::table
+                        .find(identity_id.as_uuid().db())
+                        .filter(credential_passphrase::confirmed_at.is_null())
+                        .filter(credential_passphrase::hash.eq(&row.hash)),
+                )
+                .set((
+                    credential_passphrase::confirmed_at.eq(now),
+                    credential_passphrase::updated_at.eq(now),
+                ))
+                .execute(conn)
+                .await?;
+                if confirmed == 0 {
+                    return Err(AuthError::NotFound);
+                }
+                Ok(())
+            }
+            .scope_boxed()
+        })
+        .await
     }
 
     pub async fn verify_passphrase(
@@ -451,7 +581,9 @@ impl Engine {
 
     /// Verify the step-up proof for a sensitive action: the passphrase if the
     /// identity has one, otherwise the current password. Single choke point
-    /// for password reset/change and TOTP config changes.
+    /// for password changes and enrollments. Removing a confirmed TOTP and
+    /// confirming a passphrase beside one take a TOTP code as well; see
+    /// [`Engine::remove_totp_with_code`] and [`Engine::confirm_passphrase`].
     pub async fn verify_step_up(
         &self,
         identity_id: IdentityId,
@@ -470,6 +602,14 @@ impl Engine {
         let mut conn = self.conn().await?;
         factor_status_conn(&mut conn, identity_id).await
     }
+}
+
+/// A TOTP code is missing from a request that needs one.
+pub fn totp_code_required() -> AuthError {
+    AuthError::Validation(ValidationError::Field {
+        field: "code",
+        message: "a TOTP code is required".into(),
+    })
 }
 
 pub(crate) async fn factor_status_conn(

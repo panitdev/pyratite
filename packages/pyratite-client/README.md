@@ -148,6 +148,17 @@ await pyratite.changePassword(stepUp, "new-correct-horse-battery-staple");
 current password. The client also provides `enrollPassphrase`,
 `confirmPassphrase`, `removeTotp`, and `removePassphrase`.
 
+While TOTP is on, two of these need a current code from the authenticator:
+
+```ts
+await pyratite.removeTotp({ code });                // or { step_up: passphrase }
+await pyratite.confirmPassphrase(passphrase, code); // enrollPassphrase needs none
+```
+
+The password no longer removes TOTP. Without a code, both calls fail with
+`validation_error`. A code works once, so after a wrong one, or after signing
+in with it, wait for the next.
+
 After calling `identify` on a fresh login flow, `submitPassphrase` provides standalone passphrase
 login and `recoverPassword` provides passphrase-authorized password recovery.
 
@@ -172,6 +183,20 @@ const session = await auth.verifySession(issued.token);
 await auth.revokeSession(issued.token);
 ```
 
+An account with TOTP gets no session from its password alone.
+`authenticatePassword` rejects with `totp_required`; ask for a code and
+complete the sign-in from the same service:
+
+```ts
+try {
+  issued = await auth.authenticatePassword(identifier, password);
+} catch (e) {
+  if (!(e instanceof PyratiteError) || e.code !== "totp_required") throw e;
+  // The token works once, for ten minutes and five wrong codes.
+  issued = await auth.authenticateTotp(e.pendingLogin!.login_token, await askForCode());
+}
+```
+
 The service client adds the lookups only the service API has:
 
 ```ts
@@ -190,7 +215,7 @@ with `forbidden`:
 | `revoke` | `revokeSession`, `revokeAllSessions` |
 | `identity_read` | `identity`, `identityByIdentifier`, `getIdentity`, `identityLinks` |
 | `identity_write` | `updateProfile` |
-| `direct_auth` | `register`, `registerAndAuthenticate`, `authenticatePassword` |
+| `direct_auth` | `register`, `registerAndAuthenticate`, `authenticatePassword`, `authenticateTotp` |
 | `external_auth` | `authenticateByLink` |
 | `external_link` | `linkIdentity`, `unlinkIdentity` |
 | `domain_read` | `getDomain`, `getDirectoryDomains` |
@@ -210,6 +235,7 @@ try {
   if (e instanceof PyratiteError) {
     switch (e.code) {
       case "invalid_credentials": // wrong username or password — show a generic message
+      case "totp_required":       // service API only: call authenticateTotp
       case "rate_limited":        // wait e.retryAfter seconds
       case "invalid_token":       // flow expired or already completed — restart login
     }

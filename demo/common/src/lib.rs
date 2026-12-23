@@ -9,7 +9,9 @@ use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use secrecy::SecretString;
 use serde::Deserialize;
-use pyratite::{AuthError, AuthProvider, Password, RegisterRequest, Session, SessionToken};
+use pyratite::{
+    AuthError, AuthProvider, Password, PendingLoginToken, RegisterRequest, Session, SessionToken,
+};
 use tracing::warn;
 
 const COOKIE_NAME: &str = "pyratite_session";
@@ -35,6 +37,7 @@ pub fn app(auth: Arc<dyn AuthProvider>) -> Router {
     Router::new()
         .route("/", get(home))
         .route("/login", post(login))
+        .route("/login/totp", post(login_totp))
         .route("/signup", post(signup))
         .route("/logout", post(logout))
         .route("/health", get(|| async { StatusCode::NO_CONTENT }))
@@ -45,6 +48,12 @@ pub fn app(auth: Arc<dyn AuthProvider>) -> Router {
 struct LoginForm {
     username: String,
     password: String,
+}
+
+#[derive(Deserialize)]
+struct TotpForm {
+    login_token: String,
+    code: String,
 }
 
 #[derive(Deserialize)]
@@ -89,6 +98,7 @@ async fn login(
         Ok(issued) => {
             (jar.add(session_cookie(&issued.token)), Redirect::to("/")).into_response()
         }
+        Err(AuthError::TotpRequired(login)) => render_totp_page(StatusCode::OK, &login.token, None),
         Err(error) => {
             warn!(
                 username = form.username,
@@ -96,6 +106,30 @@ async fn login(
                 variant = ?error,
                 "login failed"
             );
+            render_page(status_for(&error), None, Some(error_message(&error)))
+        }
+    }
+}
+
+/// The second step of `login` for an account with TOTP.
+async fn login_totp(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    Form(form): Form<TotpForm>,
+) -> Response {
+    let Some(login) = PendingLoginToken::from_raw(&form.login_token) else {
+        return Redirect::to("/").into_response();
+    };
+    match state.auth.authenticate_totp(&login, form.code.trim()).await {
+        Ok(issued) => {
+            (jar.add(session_cookie(&issued.token)), Redirect::to("/")).into_response()
+        }
+        // The login still waits, so the user can try another code.
+        Err(error @ AuthError::InvalidCredentials) => {
+            render_totp_page(status_for(&error), &login, Some("That code did not work."))
+        }
+        Err(error) => {
+            warn!(error = %error, "TOTP login failed");
             render_page(status_for(&error), None, Some(error_message(&error)))
         }
     }
@@ -216,6 +250,23 @@ fn error_message(error: &AuthError) -> String {
     }
 }
 
+fn render_totp_page(
+    status: StatusCode,
+    login: &PendingLoginToken,
+    error: Option<&str>,
+) -> Response {
+    let alert = error
+        .map(|message| format!(r#"<p class="error" role="alert">{}</p>"#, escape_html(message)))
+        .unwrap_or_default();
+    render_html(
+        status,
+        &format!(
+            r#"{alert}<section class="card"><h2>Enter your code</h2><form method="post" action="/login/totp"><input type="hidden" name="login_token" value="{}"><label>Authenticator code<input name="code" inputmode="numeric" autocomplete="one-time-code" required></label><button type="submit">Continue</button></form></section>"#,
+            escape_html(login.expose_secret()),
+        ),
+    )
+}
+
 fn render_page(status: StatusCode, session: Option<&Session>, error: Option<String>) -> Response {
     let content = if let Some(session) = session {
         format!(
@@ -237,6 +288,10 @@ fn render_page(status: StatusCode, session: Option<&Session>, error: Option<Stri
         )
     };
 
+    render_html(status, &content)
+}
+
+fn render_html(status: StatusCode, content: &str) -> Response {
     let html = format!(
         r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Pyratite demo</title><style>:root{{font-family:Inter,ui-sans-serif,system-ui,sans-serif;color:#17212b;background:#eef3f1}}*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;display:grid;place-items:center;padding:2rem}}.shell{{width:min(860px,100%)}}header{{margin-bottom:1.5rem}}h1{{font-size:clamp(2rem,5vw,3.5rem);line-height:1.05;margin:.25rem 0}}h2{{margin-top:0}}p{{color:#52606d}}.eyebrow{{color:#087f5b;font-weight:800;letter-spacing:.12em;text-transform:uppercase;font-size:.75rem}}main{{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:1rem}}.card{{background:white;border:1px solid #dce5e1;border-radius:18px;padding:1.5rem;box-shadow:0 18px 50px #173f3220}}form{{display:grid;gap:1rem}}label{{display:grid;gap:.4rem;font-weight:650}}input{{font:inherit;padding:.75rem;border:1px solid #b8c6c1;border-radius:9px}}input:focus{{outline:3px solid #63e6be66;border-color:#087f5b}}button{{font:inherit;font-weight:750;color:white;background:#087f5b;border:0;border-radius:9px;padding:.8rem 1rem;cursor:pointer}}button:hover{{background:#066649}}button.secondary{{background:#334e46}}.error{{background:#fff1f0;color:#a61b1b;border:1px solid #ffc9c5;border-radius:9px;padding:.8rem 1rem}}</style></head><body><div class="shell">{content}</div></body></html>"#,
     );

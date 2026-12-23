@@ -8,7 +8,7 @@ use crate::schema::login_flow;
 use crate::types::*;
 use crate::Engine;
 
-const FLOW_TTL_MINUTES: i64 = 10;
+pub(crate) const FLOW_TTL_MINUTES: i64 = 10;
 pub(crate) const FLOW_MAX_ATTEMPTS: i32 = 5;
 
 pub struct FlowInfo {
@@ -157,6 +157,10 @@ impl Engine {
                 diesel::result::Error::NotFound => AuthError::NotFound,
                 other => AuthError::Internal(other.into()),
             })?;
+        // A direct login has no browser: only its own caller completes it.
+        if row.direct_caller.is_some() {
+            return Err(AuthError::NotFound);
+        }
 
         match (row.bound_browser_id, token) {
             (Some(bound), Some(token)) => {

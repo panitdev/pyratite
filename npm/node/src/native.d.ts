@@ -30,7 +30,17 @@ export declare class Pyratite {
   register(request: RegisterRequest): Promise<Identity>
   /** Creates an identity and a session for it, or neither. */
   registerAndAuthenticate(request: RegisterRequest): Promise<IssuedSession>
+  /**
+   * Signs in with a password. With TOTP on it rejects with
+   * `totp_required` and `pendingLogin`: complete it with
+   * `authenticateTotp`.
+   */
   authenticatePassword(identifier: string, password: string): Promise<IssuedSession>
+  /**
+   * Completes a login that `authenticatePassword` left pending, with a
+   * code from the user's authenticator.
+   */
+  authenticateTotp(loginToken: string, code: string): Promise<IssuedSession>
   /**
    * Signs in through a verified external link, creating the identity
    * from `seed` on first sight.
@@ -138,6 +148,15 @@ export interface LinkAuth {
 export interface LinkSeed {
   identifier: string
   display_name: string
+}
+
+/**
+ * A password login that waits for a TOTP code: `pendingLogin` on a
+ * `totp_required` error. Pass `login_token` to `authenticateTotp`.
+ */
+export interface PendingLogin {
+  login_token: string
+  expires_at: string
 }
 
 /**

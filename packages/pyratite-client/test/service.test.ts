@@ -67,14 +67,47 @@ describe("service API", () => {
   });
 
   test("sends the trusted client IP only on the specified direct auth request", async () => {
-    const { client, requests } = mockClient(identity);
+    const { client, requests } = mockClient({ ...identity, token: "test-session-token" });
     const body = { identifier: "alice@example.com", password: "test-password", display_name: "Alice" };
     await client.authenticatePassword(body.identifier, body.password, "192.0.2.1");
     await client.register(body, "2001:db8::1");
     await client.registerAndAuthenticate(body, "192.0.2.2");
     await client.authenticatePassword(body.identifier, body.password);
+    await client.authenticateTotp("aeg_f_login", "123456", "192.0.2.3");
     expect(requests.map(req => new Headers(req.init?.headers).get("X-Pyratite-Client-IP")))
-      .toEqual(["192.0.2.1", "2001:db8::1", "192.0.2.2", null]);
+      .toEqual(["192.0.2.1", "2001:db8::1", "192.0.2.2", null, "192.0.2.3"]);
+  });
+
+  test("rejects with the pending login when the account has TOTP", async () => {
+    const pending = { login_token: "aeg_f_login", expires_at: "2026-12-23T00:10:00Z" };
+    const { client } = mockClient({ error: "totp_required", ...pending }, 401);
+    await expect(client.authenticatePassword("alice", "test-password")).rejects.toMatchObject({
+      code: "totp_required", status: 401, pendingLogin: pending,
+    });
+  });
+
+  test("completes a pending login with a code", async () => {
+    const issued = { session: { id: "session-id" }, token: "test-session-token" };
+    const { client, requests } = mockClient(issued);
+    expect(await client.authenticateTotp("aeg_f_login", "123456")).toEqual(issued as never);
+    expect(requests[0]!.url).toBe("https://auth.example.com/v1/authenticate/totp");
+    expect(requests[0]!.init?.method).toBe("POST");
+    expect(JSON.parse(requests[0]!.init?.body as string)).toEqual({ login_token: "aeg_f_login", code: "123456" });
+  });
+
+  test("takes no sign-in response without a session token", async () => {
+    for (const body of [null, {}, { status: "totp_required" }, { session: {}, token: null }, { session: {}, token: "" }]) {
+      const { client } = mockClient(body);
+      const register = { identifier: "alice", password: "test-password", display_name: "Alice" };
+      for (const call of [
+        () => client.authenticatePassword("alice", "test-password"),
+        () => client.authenticateTotp("aeg_f_login", "123456"),
+        () => client.registerAndAuthenticate(register),
+        () => client.authenticateByLink("idp", "subject", { identifier: "alice", display_name: "Alice" }),
+      ]) {
+        await expect(call()).rejects.toMatchObject({ code: "unexpected_response" });
+      }
+    }
   });
 
   test("reads domain ownership and escapes the domain path segment", async () => {

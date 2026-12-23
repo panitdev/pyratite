@@ -13,6 +13,7 @@
 // half is skipped, unless PYRATITE_REQUIRE_POSTGRES=1 makes that a failure.
 
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -111,11 +112,62 @@ async function handler(auth) {
   assert.equal(await head.text(), "");
 }
 
+/** The RFC 6238 code `offset` steps from now, for a base32 secret. */
+function totp(secret, offset) {
+  const bits = [...secret].map((c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
+  const key = Buffer.from(bits.match(/.{8}/g).map((byte) => parseInt(byte, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + offset));
+  const hash = createHmac("sha1", key).update(counter).digest();
+  const at = hash[19] & 15;
+  return String((hash.readUInt32BE(at) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
+
+// With TOTP on, the password alone gives no session; a code completes it.
+async function signInWithTotp(auth) {
+  const name = uniqueName();
+  const issued = await auth.registerAndAuthenticate({ identifier: name, password: PASSWORD, display_name: name });
+  const factor = async (path, body) => {
+    const response = await auth.handler(
+      new Request(`${ORIGIN}/v1/factors/totp/${path}`, {
+        method: "POST",
+        headers: {
+          origin: ORIGIN,
+          "content-type": "application/json",
+          "x-pyratite-csrf": "1",
+          cookie: `pyratite_session=${issued.token}`,
+        },
+        body: JSON.stringify(body),
+      }),
+    );
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const { secret } = await factor("enroll", { step_up: PASSWORD });
+  await factor("confirm", { code: totp(secret, 0) });
+
+  const pending = await auth.authenticatePassword(name, PASSWORD).then(
+    () => assert.fail("a session without a code"),
+    (error) => {
+      assert.equal(error.code, "totp_required", error.message);
+      return error.pendingLogin;
+    },
+  );
+  assert.ok(Date.parse(pending.expires_at) > Date.now());
+  await rejectsWith(auth.authenticateTotp(pending.login_token, "000000"), "invalid_credentials");
+  await rejectsWith(auth.authenticateTotp("not a login token", "000000"), "invalid_token");
+  const signedIn = await auth.authenticateTotp(pending.login_token, totp(secret, 1));
+  assert.equal(signedIn.session.identity.id, issued.session.identity.id);
+  await auth.verifySession(signedIn.token);
+  await rejectsWith(auth.authenticateTotp(pending.login_token, totp(secret, 1)), "invalid_token");
+}
+
 async function run(label, databaseUrl) {
   const auth = await embedded({ dev: true, databaseUrl, origin: ORIGIN, maintenanceIntervalSeconds: 0 });
   try {
     assert.equal(auth.backend, label);
     await trustedApi(auth);
+    await signInWithTotp(auth);
     await handler(auth);
     await auth.runMaintenance();
   } finally {

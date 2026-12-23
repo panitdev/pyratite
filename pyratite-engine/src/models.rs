@@ -145,6 +145,7 @@ pub struct LoginFlowRow {
     pub password_version: Option<Vec<u8>>,
     pub directory_id: Option<Uuid>,
     pub username: Option<String>,
+    pub direct_caller: Option<String>,
 }
 
 #[derive(Insertable)]

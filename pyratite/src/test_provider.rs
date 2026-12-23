@@ -188,6 +188,15 @@ impl AuthProvider for TestProvider {
         Ok(self.issued_session())
     }
 
+    /// `authenticate_password` never leaves a login pending here.
+    async fn authenticate_totp(
+        &self,
+        _login: &PendingLoginToken,
+        _code: &str,
+    ) -> Result<IssuedSession, AuthError> {
+        Err(AuthError::InvalidToken)
+    }
+
     /// Read-only perimeter: `GET /v1/whoami` and nothing else. The
     /// identity is fixed and every request authenticates as it, so there
     /// is no credential to enter and no session to revoke — the mutating

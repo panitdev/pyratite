@@ -1,3 +1,5 @@
+import type { PendingLogin } from "@pyratite/client";
+
 /**
  * Codes a Pyratite call can fail with. Most are the service API's, the same
  * as `@pyratite/client`'s `PyratiteErrorCode` where they overlap; the rest
@@ -13,6 +15,7 @@ export type PyratiteNodeErrorCode =
   | "session_expired"
   | "identity_disabled"
   | "invalid_credentials"
+  | "totp_required"
   | "rate_limited"
   | "signup_not_allowed"
   | "username_taken"
@@ -44,6 +47,8 @@ export interface PyratiteErrorFields {
   code: PyratiteNodeErrorCode;
   /** Seconds until a retry may succeed, on `rate_limited`. */
   retryAfter?: number;
+  /** On `totp_required`: pass its `login_token` to `authenticateTotp`. */
+  pendingLogin?: PendingLogin;
 }
 
 /** An error raised on the JS side, with the same fields as the addon's. */

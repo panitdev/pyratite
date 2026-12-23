@@ -20,6 +20,7 @@ impl IntoResponse for ApiError {
             AuthError::SessionExpired => (StatusCode::UNAUTHORIZED, "session_expired"),
             AuthError::IdentityDisabled => (StatusCode::FORBIDDEN, "identity_disabled"),
             AuthError::InvalidCredentials => (StatusCode::UNAUTHORIZED, "invalid_credentials"),
+            AuthError::TotpRequired(_) => (StatusCode::UNAUTHORIZED, "totp_required"),
             AuthError::RateLimited { .. } => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             AuthError::SignupNotAllowed => (StatusCode::FORBIDDEN, "signup_not_allowed"),
             AuthError::UsernameTaken => (StatusCode::CONFLICT, "username_taken"),

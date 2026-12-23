@@ -16,6 +16,7 @@ use serde_json::json;
 use pyratite_engine::oauth::{
     DeleteOutcome, OauthResource, ResourceManager, ResourcePatch, ResourceSource,
 };
+use pyratite_engine::DirectCaller;
 use pyratite_engine::types::*;
 use uuid::Uuid;
 
@@ -48,6 +49,7 @@ pub fn router_with_limiter(state: Arc<AppState>, limiter: Arc<dyn RateLimiter>) 
             post(register_and_authenticate),
         )
         .route("/authenticate/password", post(authenticate_password))
+        .route("/authenticate/totp", post(authenticate_totp))
         .route("/authenticate/link", post(authenticate_by_link))
         .route(
             "/identities/{id}/links",
@@ -419,20 +421,48 @@ pub(crate) async fn authenticate_password(
             Username::new("unknown").expect("valid dummy username"),
         ),
     };
-    let (identity, _) = state
-        .engine
-        .verify_login_password_in_directory(directory, &username, &password)
-        .await?;
     let issued = state
         .engine
-        .mint_session(identity.id, AuthMethod::Password)
+        .authenticate_password_direct(
+            DirectCaller::Service(auth.service_id),
+            directory,
+            &username,
+            &password,
+        )
         .await?;
-    audit_authentication(&state, &issued, "authenticate").await?;
+    Ok(issued_session(&issued))
+}
 
-    Ok(Json(json!({
+fn issued_session(issued: &IssuedSession) -> Json<serde_json::Value> {
+    Json(json!({
         "session": serde_json::to_value(&issued.session).unwrap(),
         "token": issued.token.expose_secret(),
-    })))
+    }))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AuthenticateTotpBody {
+    login_token: String,
+    code: String,
+}
+
+/// Completes a password login that answered `totp_required`. Only the service
+/// that started it can.
+pub(crate) async fn authenticate_totp(
+    State(state): State<Arc<AppState>>,
+    Extension(auth): Extension<ServiceAuth>,
+    Extension(limiter): Extension<Arc<dyn RateLimiter>>,
+    headers: HeaderMap,
+    Json(body): Json<AuthenticateTotpBody>,
+) -> Result<impl IntoResponse, ApiError> {
+    check_direct_auth(limiter.as_ref(), &auth, &headers, "authenticate").await?;
+
+    let token = PendingLoginToken::from_raw(&body.login_token).ok_or(AuthError::InvalidToken)?;
+    let issued = state
+        .engine
+        .authenticate_totp_direct(DirectCaller::Service(auth.service_id), &token, &body.code)
+        .await?;
+    Ok(issued_session(&issued))
 }
 
 async fn audit_authentication(

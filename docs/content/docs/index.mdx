@@ -20,7 +20,7 @@ Your application code sees the same `AuthProvider` trait in both modes. Choosing
 | Login flows | Browser login that identifies the user first, then completes with a password or passphrase |
 | Sessions | Cookie sessions that are minted, verified, revoked, and expired |
 | Identities | Accounts, usernames checked against a directory's name policy, and verified domains |
-| Second factors | TOTP enrollment and verification after the first credential |
+| Second factors | TOTP enrollment, and verification after a password in the browser and through the service API |
 | Passwords | Argon2id hashing with a server-side pepper |
 | Service authentication | Bearer tokens for backend calls, limited by grants |
 | OAuth | An OAuth authorization server for registered resource servers |

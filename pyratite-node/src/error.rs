@@ -9,6 +9,8 @@ use napi::bindgen_prelude::{JsObjectValue, JsValue, Object};
 use napi::{Env, Status};
 use pyratite::AuthError;
 
+use crate::types::PendingLogin;
+
 /// A failure on its way to JS: `code` is what callers branch on, `message`
 /// is for people.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +19,8 @@ pub struct NodeError {
     pub message: String,
     /// Seconds until a retry may succeed, on `rate_limited`.
     pub retry_after: Option<u64>,
+    /// What completes the login, on `totp_required`.
+    pub pending_login: Option<PendingLogin>,
 }
 
 impl NodeError {
@@ -25,6 +29,7 @@ impl NodeError {
             code,
             message: message.into(),
             retry_after: None,
+            pending_login: None,
         }
     }
 
@@ -53,6 +58,9 @@ impl NodeError {
         if let Some(seconds) = self.retry_after {
             error.set_named_property("retryAfter", seconds as f64)?;
         }
+        if let Some(login) = &self.pending_login {
+            error.set_named_property("pendingLogin", login.clone())?;
+        }
         Ok(error)
     }
 }
@@ -64,6 +72,7 @@ impl From<AuthError> for NodeError {
             AuthError::SessionExpired => "session_expired",
             AuthError::IdentityDisabled => "identity_disabled",
             AuthError::InvalidCredentials => "invalid_credentials",
+            AuthError::TotpRequired(_) => "totp_required",
             AuthError::RateLimited { .. } => "rate_limited",
             AuthError::SignupNotAllowed => "signup_not_allowed",
             AuthError::UsernameTaken => "username_taken",
@@ -92,10 +101,15 @@ impl From<AuthError> for NodeError {
             AuthError::RateLimited { retry_after } => Some(retry_after.as_secs()),
             _ => None,
         };
+        let pending_login = match &error {
+            AuthError::TotpRequired(login) => Some(login.into()),
+            _ => None,
+        };
         Self {
             code,
             message,
             retry_after,
+            pending_login,
         }
     }
 }
@@ -147,6 +161,21 @@ mod tests {
         });
         assert_eq!(error.retry_after, Some(42));
         assert_eq!(NodeError::from(AuthError::NotFound).retry_after, None);
+    }
+
+    #[test]
+    fn a_login_waiting_for_a_code_carries_its_token() {
+        let login = pyratite::PendingLogin {
+            token: pyratite::PendingLoginToken::generate(),
+            expires_at: "2026-12-23T00:00:00Z".parse().unwrap(),
+        };
+        let error = NodeError::from(AuthError::TotpRequired(login.clone()));
+        assert_eq!(error.code, "totp_required");
+        let pending = error.pending_login.unwrap();
+        assert_eq!(pending.login_token, login.token.expose_secret());
+        assert_eq!(pending.expires_at, "2026-12-23T00:00:00.000000Z");
+        assert!(!error.message.contains(login.token.expose_secret()));
+        assert!(!format!("{pending:?}").contains(login.token.expose_secret()));
     }
 
     #[test]

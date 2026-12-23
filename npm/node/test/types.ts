@@ -41,6 +41,7 @@ same<Native.Identity, Client.Identity>(true);
 same<Native.IssuedSession, Omit<Client.IssuedSession, "session"> & { session: Native.Session }>(true);
 same<Native.BrowserSession, Omit<Client.BrowserSession, "session"> & { session: Native.Session }>(true);
 same<Native.LinkAuth["created"], Client.LinkAuth["created"]>(true);
+same<Native.PendingLogin, Client.PendingLogin>(true);
 same<Native.IdentityLink, Client.IdentityLink>(true);
 same<Native.LinkSeed, Client.LinkSeed>(true);
 same<Native.ProfilePatch, Client.ProfilePatch>(true);

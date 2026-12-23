@@ -125,6 +125,7 @@ diesel::table! {
         password_version -> Nullable<Bytea>,
         directory_id -> Nullable<Uuid>,
         username -> Nullable<Text>,
+        direct_caller -> Nullable<Text>,
     }
 }
 

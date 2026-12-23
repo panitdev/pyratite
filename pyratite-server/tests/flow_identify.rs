@@ -341,7 +341,7 @@ async fn credentials_and_signup_use_only_the_immutable_binding() {
         .await
         .unwrap();
     h.engine
-        .confirm_passphrase(managed_identity.id, &phrase)
+        .confirm_passphrase(managed_identity.id, &phrase, None)
         .await
         .unwrap();
     let wrong_tenant = h.identify("alice@open.test").await;

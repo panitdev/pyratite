@@ -384,6 +384,26 @@ describe("factor management (authenticated)", () => {
     expect(new Headers(req.init?.headers).get("X-Pyratite-CSRF")).toBe("1");
   });
 
+  test("removeTotp sends a code or the passphrase as given", async () => {
+    const { client, requests } = mockClient(json({ policy }), json({ policy }));
+    await client.removeTotp({ code: "123456" });
+    await client.removeTotp({ step_up: "my passphrase" });
+    expect(requests.map((r) => JSON.parse(r.init?.body as string))).toEqual([
+      { code: "123456" },
+      { step_up: "my passphrase" },
+    ]);
+  });
+
+  test("confirmPassphrase sends a code only when there is one", async () => {
+    const { client, requests } = mockClient(json({ policy }), json({ policy }));
+    await client.confirmPassphrase("my passphrase");
+    await client.confirmPassphrase("my passphrase", "123456");
+    expect(requests.map((r) => JSON.parse(r.init?.body as string))).toEqual([
+      { passphrase: "my passphrase" },
+      { passphrase: "my passphrase", code: "123456" },
+    ]);
+  });
+
   test("changePassword posts step_up and new_password, accepts 204", async () => {
     const { client, requests } = mockClient(new Response(null, { status: 204 }));
     await client.changePassword("current-passphrase", "a-brand-new-password");

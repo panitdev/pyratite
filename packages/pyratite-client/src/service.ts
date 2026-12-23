@@ -51,7 +51,7 @@ export interface DirectoryDomain {
  * Each method needs a grant on the service token: `introspect` to verify
  * and resolve sessions, `revoke` to revoke them, `identity_read` for
  * lookups and the links list, `identity_write` for profiles, `direct_auth`
- * for registration and password sign-in, `external_auth` to sign in through
+ * for registration and password sign-in (with its TOTP step), `external_auth` to sign in through
  * a link, `external_link` to link and unlink, and `domain_read` for domains.
  * A missing grant is `forbidden`.
  *
@@ -141,10 +141,14 @@ export class PyratiteServiceClient implements AuthProvider {
 
   /** Requires `direct_auth`. The issued token belongs on the server. */
   async registerAndAuthenticate(request: RegisterRequest, clientIp?: string): Promise<IssuedSession> {
-    return this.request<IssuedSession>("/v1/register-and-authenticate", "POST", request, clientIp);
+    return this.signIn("/v1/register-and-authenticate", request, clientIp);
   }
 
-  /** Requires `direct_auth`. The issued token belongs on the server. */
+  /**
+   * Requires `direct_auth`. The issued token belongs on the server. With TOTP
+   * on it rejects with `totp_required`; complete the sign-in with
+   * {@link authenticateTotp} and the error's `pendingLogin.login_token`.
+   */
   async authenticatePassword(identifier: string, password: string, clientIp?: string): Promise<IssuedSession>;
   /** @deprecated Pass `identifier` and `password` as arguments, as {@link AuthProvider} does. */
   async authenticatePassword(body: ServicePasswordSubmit): Promise<IssuedSession>;
@@ -154,14 +158,18 @@ export class PyratiteServiceClient implements AuthProvider {
     clientIp?: string,
   ): Promise<IssuedSession> {
     const body = typeof identifier === "string" ? { identifier, password } : identifier;
-    return this.request<IssuedSession>("/v1/authenticate/password", "POST", body, clientIp);
+    return this.signIn("/v1/authenticate/password", body, clientIp);
+  }
+
+  /** Requires `direct_auth`, on the service that submitted the password. */
+  async authenticateTotp(loginToken: string, code: string, clientIp?: string): Promise<IssuedSession> {
+    return this.signIn("/v1/authenticate/totp", { login_token: loginToken, code }, clientIp);
   }
 
   /** Requires `external_auth`. */
   async authenticateByLink(provider: string, subject: string, seed: LinkSeed): Promise<LinkAuth> {
-    const { session, token, created } = await this.request<IssuedSession & { created: boolean }>(
+    const { session, token, created } = await this.signIn<IssuedSession & { created: boolean }>(
       "/v1/authenticate/link",
-      "POST",
       { provider, subject, seed: { identifier: seed.identifier, display_name: seed.display_name } },
     );
     return { issued: { session, token }, created };
@@ -208,6 +216,19 @@ export class PyratiteServiceClient implements AuthProvider {
       `/v1/directories/${segment(directoryId)}/domains`,
       "GET",
     );
+  }
+
+  /** A sign-in request. Only a response with a session token is a success. */
+  private async signIn<T extends IssuedSession = IssuedSession>(
+    path: string,
+    body: unknown,
+    clientIp?: string,
+  ): Promise<T> {
+    const issued = await this.request<T | null>(path, "POST", body, clientIp);
+    if (typeof issued?.token !== "string" || issued.token === "") {
+      throw new PyratiteError("unexpected_response", 200, "sign-in response carries no session token");
+    }
+    return issued;
   }
 
   private async request<T>(path: string, method: string, body?: unknown, clientIp?: string): Promise<T> {

@@ -79,10 +79,31 @@ pub trait AuthProvider: Send + Sync {
 
     /// Authenticate by sign-in identifier and password. An identifier that
     /// resolves to nobody fails exactly like a wrong password.
+    ///
+    /// An identity with a confirmed TOTP gets no session here: the call fails
+    /// with [`AuthError::TotpRequired`], and
+    /// [`authenticate_totp`](Self::authenticate_totp) completes the login.
     async fn authenticate_password(
         &self,
         identifier: &str,
         password: &Password,
+    ) -> Result<IssuedSession, AuthError>;
+
+    /// Complete a login that `authenticate_password` left pending, with a
+    /// code from the user's authenticator. The token works once, for ten
+    /// minutes, and only for the service or process it was issued to.
+    ///
+    /// A wrong or already used code is `InvalidCredentials`, and the login
+    /// stays pending for another try. After five of them, or once the token
+    /// is too old, it is `SessionExpired`: start again with the password. An
+    /// unknown or used token is `InvalidToken`.
+    ///
+    /// Unlike the rest of this trait, code checks are throttled: an identity
+    /// gets ten per fifteen minutes, shared with browser sign-in.
+    async fn authenticate_totp(
+        &self,
+        login: &PendingLoginToken,
+        code: &str,
     ) -> Result<IssuedSession, AuthError>;
 
     /// Sign in through an external provider, creating the identity on first
@@ -96,6 +117,9 @@ pub trait AuthProvider: Send + Sync {
     /// account itself, so reaching this method is the caller's assertion that
     /// it already established proof of control — the OAuth code exchange
     /// completed, or the emailed token came back.
+    ///
+    /// The external provider vouches for the user, so this asks for no TOTP
+    /// code, even when the identity has a confirmed TOTP.
     async fn authenticate_by_link(
         &self,
         provider: &str,

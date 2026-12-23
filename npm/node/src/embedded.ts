@@ -161,9 +161,18 @@ export class EmbeddedPyratite implements AuthProvider {
     return this.#native.registerAndAuthenticate(request);
   }
 
-  /** Signs in with a password. A wrong identifier or password is `invalid_credentials`. */
+  /**
+   * Signs in with a password. A wrong identifier or password is
+   * `invalid_credentials`. With TOTP on it rejects with `totp_required` and
+   * `pendingLogin`: complete it with {@link authenticateTotp}.
+   */
   authenticatePassword(identifier: string, password: string): Promise<IssuedSession> {
     return this.#native.authenticatePassword(identifier, password);
+  }
+
+  /** Completes a login that {@link authenticatePassword} left pending, with a TOTP code. */
+  authenticateTotp(loginToken: string, code: string): Promise<IssuedSession> {
+    return this.#native.authenticateTotp(loginToken, code);
   }
 
   /**

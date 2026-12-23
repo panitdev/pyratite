@@ -15,6 +15,11 @@ pub enum AuthError {
     #[error("invalid credentials")]
     InvalidCredentials,
 
+    /// The password is right, but the identity has a confirmed TOTP: there
+    /// is no session until the login is completed with a code.
+    #[error("TOTP code required")]
+    TotpRequired(super::PendingLogin),
+
     #[error("rate limited")]
     RateLimited { retry_after: Duration },
 

@@ -35,7 +35,7 @@ use std::sync::{Arc, Mutex};
 use napi::bindgen_prelude::{Buffer, PromiseRaw, ToNapiValue};
 use napi::Env;
 use napi_derive::napi;
-use pyratite::{AuthProvider, BrowserSessionToken, EmbeddedProvider, SessionToken};
+use pyratite::{AuthProvider, BrowserSessionToken, EmbeddedProvider, PendingLoginToken, SessionToken};
 
 use crate::config::PyratiteConfig;
 use crate::error::NodeError;
@@ -299,6 +299,9 @@ impl Pyratite {
         )
     }
 
+    /// Signs in with a password. With TOTP on it rejects with
+    /// `totp_required` and `pendingLogin`: complete it with
+    /// `authenticateTotp`.
     #[napi(ts_return_type = "Promise<IssuedSession>")]
     pub fn authenticate_password<'env>(
         &self,
@@ -312,6 +315,26 @@ impl Pyratite {
         self.call(
             env,
             move |p| async move { p.authenticate_password(&identifier, &password?).await },
+            IssuedSession::from,
+        )
+    }
+
+    /// Completes a login that `authenticatePassword` left pending, with a
+    /// code from the user's authenticator.
+    #[napi(ts_return_type = "Promise<IssuedSession>")]
+    pub fn authenticate_totp<'env>(
+        &self,
+        env: &'env Env,
+        login_token: String,
+        code: String,
+    ) -> napi::Result<PromiseRaw<'env, IssuedSession>> {
+        let login = PendingLoginToken::from_raw(&login_token);
+        self.call(
+            env,
+            move |p| async move {
+                p.authenticate_totp(&login.ok_or(pyratite::AuthError::InvalidToken)?, &code)
+                    .await
+            },
             IssuedSession::from,
         )
     }

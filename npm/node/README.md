@@ -84,6 +84,20 @@ Failures reject with an `Error` whose `code` is the service API's error code
 (`invalid_credentials`, `invalid_token`, `rate_limited` with `retryAfter`,
 ...), plus `invalid_config`, `closed` and `unsupported_platform`.
 
+An account with TOTP gets no session from its password alone:
+`authenticatePassword` rejects with `totp_required`. Ask for a code and
+complete the login:
+
+```ts
+try {
+  return await auth.authenticatePassword(identifier, password);
+} catch (error) {
+  if (error.code !== "totp_required") throw error;
+  const { login_token } = error.pendingLogin; // valid once, for ten minutes
+  return await auth.authenticateTotp(login_token, await askForCode());
+}
+```
+
 ## One instance per process
 
 Each instance holds a database pool and a maintenance sweep. Under hot

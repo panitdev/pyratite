@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use secrecy::{ExposeSecret, SecretString};
-use pyratite_engine::{Engine, EngineConfig, PepperConfig};
+use pyratite_engine::{DirectCaller, Engine, EngineConfig, PepperConfig};
 
 use crate::traits::AuthProvider;
 use crate::*;
@@ -232,27 +232,19 @@ impl AuthProvider for EmbeddedProvider {
             Some(target) => (Some(target.directory_id), target.username),
             None => (None, Username::new("unknown").expect("valid dummy username")),
         };
-        let (identity, _) = self
-            .engine
-            .verify_login_password_in_directory(directory_id, &username, password)
-            .await?;
-        let issued = self
-            .engine
-            .mint_session(identity.id, AuthMethod::Password)
-            .await?;
-
         self.engine
-            .audit(
-                pyratite_engine::audit::AuditActor::Identity {
-                    id: identity.id.to_string(),
-                },
-                "authenticate",
-                serde_json::json!({ "session_id": issued.session.id.to_string() }),
-                None,
-            )
-            .await?;
+            .authenticate_password_direct(DirectCaller::Provider, directory_id, &username, password)
+            .await
+    }
 
-        Ok(issued)
+    async fn authenticate_totp(
+        &self,
+        login: &PendingLoginToken,
+        code: &str,
+    ) -> Result<IssuedSession, AuthError> {
+        self.engine
+            .authenticate_totp_direct(DirectCaller::Provider, login, code)
+            .await
     }
 
     async fn authenticate_by_link(
