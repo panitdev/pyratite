@@ -9,7 +9,7 @@ use axum::middleware;
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use axum_extra::extract::CookieJar;
+use axum_extra::extract::{CookieJar, cookie::Cookie};
 use secrecy::SecretString;
 use serde::Deserialize;
 use serde_json::json;
@@ -1298,13 +1298,29 @@ async fn remove_browser_account(
     State(state): State<Arc<EmbeddedState>>,
     headers: HeaderMap,
     Path(account): Path<uuid::Uuid>,
-) -> Result<StatusCode, ApiError> {
+) -> Result<Response, ApiError> {
     let token = browser_cookie(&headers)?.ok_or(AuthError::InvalidToken)?;
-    state
+    let ended = state
         .engine
         .remove_browser_account(&token, account, None)
         .await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(account_removed(&state, ended))
+}
+
+/// The answer to an account leaving the browser. The cookie is cleared when
+/// that ended the browser session: a revoked cookie cannot start a login.
+fn account_removed(state: &EmbeddedState, ended: bool) -> Response {
+    let mut jar = CookieJar::new();
+    if ended {
+        jar = jar.add(browser_removal_cookie(&state.cookie_domain));
+    }
+    (jar, StatusCode::NO_CONTENT).into_response()
+}
+
+fn browser_removal_cookie(domain: &str) -> Cookie<'static> {
+    let mut cookie = removal_cookie(domain);
+    cookie.set_name(crate::extract::BROWSER_COOKIE);
+    cookie
 }
 
 async fn logout_all(
@@ -1316,10 +1332,8 @@ async fn logout_all(
     } else if let Some(token) = legacy_cookie(&headers) {
         state.engine.logout_legacy_browser(&token).await?;
     }
-    let mut browser = removal_cookie(&state.cookie_domain);
-    browser.set_name(crate::extract::BROWSER_COOKIE);
     let jar = CookieJar::new()
-        .add(browser)
+        .add(browser_removal_cookie(&state.cookie_domain))
         .add(removal_cookie(&state.cookie_domain));
     Ok((jar, StatusCode::NO_CONTENT).into_response())
 }
@@ -1332,11 +1346,11 @@ async fn logout(
     if let Some(token) = browser_cookie(&parts.headers)? {
         let resolved = resolve_request_parts(&state.provider, &mut parts, false).await?;
         let account = resolved.account_id.ok_or(AuthError::InvalidToken)?;
-        state
+        let ended = state
             .engine
             .remove_browser_account(&token, account, Some(resolved.session.id))
             .await?;
-        return Ok(StatusCode::NO_CONTENT.into_response());
+        return Ok(account_removed(&state, ended));
     }
     if parts.headers.contains_key(ACCOUNT_HEADER) {
         return Err(AuthError::InvalidToken.into());

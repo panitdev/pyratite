@@ -120,7 +120,7 @@ async fn picker_and_normal_hosted_login_resume_once_with_exact_account() {
     let login = h.get(&uri, None).await;
     let empty = browser_cookie(&login);
     let work = register(&h, &location(&login), &empty).await;
-    let cookie = browser_cookie(&work);
+    let mut cookie = browser_cookie(&work);
     assert_ne!(empty, cookie);
     let work = body_json(work).await;
     let resume = work["return_to"].as_str().unwrap();
@@ -166,21 +166,18 @@ async fn picker_and_normal_hosted_login_resume_once_with_exact_account() {
         send(&h, &path, &cookie, another, true).await.status(),
         StatusCode::UNAUTHORIZED
     );
-    let personal =
-        body_json(register(&h, login["redirect_to"].as_str().unwrap(), &cookie).await).await;
+    let personal = register(&h, login["redirect_to"].as_str().unwrap(), &cookie).await;
+    let previous = std::mem::replace(&mut cookie, browser_cookie(&personal));
+    let personal = body_json(personal).await;
+    let resume = personal["return_to"].as_str().unwrap();
+    assert_eq!(
+        send(&h, resume, &previous, None, false).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
     verify_code(
         &h,
         &client,
-        &location(
-            &send(
-                &h,
-                personal["return_to"].as_str().unwrap(),
-                &cookie,
-                None,
-                false,
-            )
-            .await,
-        ),
+        &location(&send(&h, resume, &cookie, None, false).await),
         personal["session"]["id"].as_str().unwrap(),
     )
     .await;

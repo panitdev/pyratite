@@ -51,10 +51,18 @@ pub struct CompletedLogin {
     pub adopted_legacy: bool,
     pub issued: IssuedSession,
     pub account_id: Option<Uuid>,
+    /// Set for every multi-account login: completing one replaces the browser
+    /// token, so the browser must store this one to stay signed in.
     pub browser_cookie: Option<IssuedBrowserSession>,
 }
 
 impl Engine {
+    /// Verifies and completes a login flow in one transaction.
+    ///
+    /// A multi-account login also gives the browser session a new token in
+    /// that transaction. `token` stops working at commit, with no grace
+    /// period; a login that fails leaves it valid. The browser session keeps
+    /// its ID, so its accounts, and flows other tabs started, stay with it.
     pub async fn finish_login_flow(
         &self,
         id: &str,
@@ -102,6 +110,8 @@ impl Engine {
                 }
                 let bound_username = flow.username.as_deref().ok_or(AuthError::InvalidToken)?;
                 let mut browser_cookie = None;
+                // Whether this login is the first in its browser session.
+                let mut opens_browser = false;
                 let browser_id = match (flow.login_intent.as_str(), flow.bound_browser_id, token) {
                     ("legacy", None, None) => None,
                     ("sign_in" | "add_account", Some(bound), Some(token)) if multi_account => {
@@ -127,23 +137,26 @@ impl Engine {
                         if expiry <= Utc::now() {
                             return Err(AuthError::InvalidToken);
                         }
-                        if provisional {
-                            let token = BrowserSessionToken::generate();
-                            let expires_at = issued_at + crate::browser_session::BROWSER_SESSION_TTL;
-                            diesel::update(browser::table.find(id.db()))
-                                .set((
-                                    browser::token_hash.eq(token.hash()),
-                                    browser::expires_at.eq(expires_at),
-                                    browser::provisional.eq(false),
-                                ))
-                                .execute(conn)
-                                .await?;
-                            browser_cookie = Some(IssuedBrowserSession {
-                                id,
-                                token,
-                                expires_at,
-                            });
-                        }
+                        let token = BrowserSessionToken::generate();
+                        let expires_at = if provisional {
+                            issued_at + crate::browser_session::BROWSER_SESSION_TTL
+                        } else {
+                            expiry
+                        };
+                        diesel::update(browser::table.find(id.db()))
+                            .set((
+                                browser::token_hash.eq(token.hash()),
+                                browser::expires_at.eq(expires_at),
+                                browser::provisional.eq(false),
+                            ))
+                            .execute(conn)
+                            .await?;
+                        browser_cookie = Some(IssuedBrowserSession {
+                            id,
+                            token,
+                            expires_at,
+                        });
+                        opens_browser = provisional;
                         Some(id)
                     }
                     ("add_account", None, None) if multi_account => {
@@ -203,6 +216,7 @@ impl Engine {
                         let new = crate::browser_session::create_browser_session_conn(conn).await?;
                         let id = new.id;
                         browser_cookie = Some(new);
+                        opens_browser = true;
                         Some(id)
                     }
                     _ => return Err(AuthError::InvalidToken),
@@ -344,7 +358,7 @@ impl Engine {
                             .get_result(conn)
                             .await?
                     });
-                    if browser_cookie.is_some() && flow.bound_legacy_id.is_none() {
+                    if opens_browser {
                         diesel::update(browser::table.find(browser_id.db()))
                             .set(browser::default_account_id.eq(account_id))
                             .execute(conn)

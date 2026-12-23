@@ -108,6 +108,7 @@ async fn consent_remains_bound_to_the_default_at_authorization() {
     let work = member(&h, None, registration()).await;
     let token = &work.browser_cookie.unwrap().token;
     let personal = member(&h, Some(token), registration()).await;
+    let token = &personal.browser_cookie.unwrap().token;
     let client = h.client(false).await;
     let uri = h.authorize_uri(
         &client,
@@ -172,15 +173,15 @@ async fn invalidated_members_cannot_finish_consent() {
     let mut conn = h.db().await;
     for change in ["expiry", "revocation", "reauthentication"] {
         let work = member(&h, None, registration()).await;
-        let token = &work.browser_cookie.unwrap().token;
+        let mut token = work.browser_cookie.unwrap().token;
         let account = work.account_id.unwrap();
         let flow = query_param(
-            &location(&request(&h, token, &format!("{uri}&account_id={account}"), None).await),
+            &location(&request(&h, &token, &format!("{uri}&account_id={account}"), None).await),
             "consent_flow",
         )
         .unwrap();
         let path = format!("/v1/oauth/consent/{flow}");
-        let screen = body_json(request(&h, token, &path, None).await).await;
+        let screen = body_json(request(&h, &token, &path, None).await).await;
         match change {
             "expiry" => {
                 use pyratite_engine::schema::session;
@@ -192,7 +193,7 @@ async fn invalidated_members_cannot_finish_consent() {
             }
             "revocation" => {
                 h.engine
-                    .remove_browser_account(token, account, None)
+                    .remove_browser_account(&token, account, None)
                     .await
                     .unwrap();
             }
@@ -208,12 +209,13 @@ async fn invalidated_members_cannot_finish_consent() {
                     .unwrap();
                 let replacement = member_as(
                     &h,
-                    Some(token),
+                    Some(&token),
                     &work.issued.session.identity.username,
                     VerifiedLogin::Password(proof),
                 )
                 .await;
                 assert_eq!(replacement.account_id, Some(account));
+                token = replacement.browser_cookie.unwrap().token;
             }
         }
         // Exercise the same last check for a grant that skipped the consent screen.
@@ -240,7 +242,7 @@ async fn invalidated_members_cannot_finish_consent() {
             None,
             Some(json!({"approve":true, "csrf_token":screen["csrf_token"]})),
         ] {
-            let response = request(&h, token, &path, decision).await;
+            let response = request(&h, &token, &path, decision).await;
             assert!(
                 matches!(
                     response.status(),

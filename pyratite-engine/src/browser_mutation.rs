@@ -64,12 +64,16 @@ impl Engine {
     }
 
     /// A selected logout is conditional on the exact session resolved for the request.
+    ///
+    /// Removing the last account that is still signed in also revokes the
+    /// browser session. Returns whether it did, in which case the caller
+    /// should clear the browser's cookie.
     pub async fn remove_browser_account(
         &self,
         token: &BrowserSessionToken,
         account: Uuid,
         expected: Option<SessionId>,
-    ) -> Result<(), AuthError> {
+    ) -> Result<bool, AuthError> {
         crate::db::transaction(&mut *self.conn().await?, |conn| {
                 async move {
                     let id = lock_browser(conn, token)
@@ -86,18 +90,38 @@ impl Engine {
                             return Err(AuthError::InvalidToken);
                         }
                     }
-                    if let Some(session_id) = current {
-                        diesel::update(
-                            session::table
-                                .find(session_id.db())
-                                .filter(session::revoked_at.is_null()),
-                        )
-                        .set(session::revoked_at.eq(Utc::now()))
+                    let Some(session_id) = current else {
+                        return Ok(false);
+                    };
+                    let now = Utc::now();
+                    diesel::update(
+                        session::table
+                            .find(session_id.db())
+                            .filter(session::revoked_at.is_null()),
+                    )
+                    .set(session::revoked_at.eq(now))
+                    .execute(conn)
+                    .await?;
+                    diesel::delete(membership).execute(conn).await?;
+                    // Expired and revoked members linger until the sweep.
+                    let remaining = member::table
+                        .inner_join(session::table.inner_join(identity::table))
+                        .filter(member::browser_session_id.eq(id.db()))
+                        .filter(session::expires_at.gt(now))
+                        .filter(session::revoked_at.is_null())
+                        .filter(identity::state.eq("active"))
+                        .select(member::account_id)
+                        .first::<Uuid>(conn)
+                        .await
+                        .optional()?;
+                    if remaining.is_some() {
+                        return Ok(false);
+                    }
+                    diesel::update(browser::table.find(id.db()))
+                        .set(browser::revoked_at.eq(now))
                         .execute(conn)
                         .await?;
-                        diesel::delete(membership).execute(conn).await?;
-                    }
-                    Ok(())
+                    Ok(true)
                 }
                 .scope_boxed()
             })
@@ -234,6 +258,11 @@ mod tests {
             .unwrap();
         let personal_id = personal.account_id.unwrap();
         assert!(matches!(
+            engine.set_default_account(&browser.token, work_id).await,
+            Err(AuthError::InvalidToken)
+        ));
+        let browser = personal.browser_cookie.unwrap();
+        assert!(matches!(
             engine
                 .set_default_account(&browser.token, Uuid::now_v7())
                 .await,
@@ -304,12 +333,17 @@ mod tests {
         });
         let (result, retired) = (finish.await.unwrap(), logout.await.unwrap());
         retired.unwrap();
-        match result {
-            Ok(added) => assert!(engine.verify_session(&added.issued.token).await.is_err()),
-            Err(error) => assert!(matches!(error, AuthError::InvalidToken)),
-        }
+        // Whichever takes the browser first retires the token the other holds.
+        let (browser, added) = match result {
+            Ok(added) => (added.browser_cookie.unwrap(), Some(added.issued.token)),
+            Err(AuthError::InvalidToken) => (browser, None),
+            Err(error) => panic!("unexpected login error: {error}"),
+        };
         engine.logout_browser(&browser.token).await.unwrap();
         assert!(engine.verify_session(&work.issued.token).await.is_err());
+        if let Some(added) = added {
+            assert!(engine.verify_session(&added).await.is_err());
+        }
         assert!(engine
             .resolve_browser_session(&browser.token, Some(work_id))
             .await

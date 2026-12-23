@@ -266,9 +266,7 @@ async fn list_grants_apply_directly_and_through_proxy() {
             "identity": {"id": completed.issued.session.identity.id, "username": username},
             "expires_at": completed.issued.session.expires_at,
         }));
-        if browser.is_none() {
-            browser = completed.browser_cookie;
-        }
+        browser = completed.browser_cookie;
     }
     let browser = browser.unwrap();
     for app in [&direct, &proxy] {

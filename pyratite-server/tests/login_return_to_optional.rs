@@ -329,20 +329,20 @@ async fn browser_sign_in_add_and_reauthenticate_preserve_default() {
         .unwrap();
         let response = app.clone().oneshot(submit).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        if !adding {
-            let header = response.headers()["set-cookie"].to_str().unwrap();
-            for attribute in [
-                "pyratite_browser=",
-                "HttpOnly",
-                "Secure",
-                "SameSite=Lax",
-                "Domain=canary.test",
-                "Path=/",
-            ] {
-                assert!(header.contains(attribute), "missing {attribute}");
-            }
-            cookie = header.split(';').next().unwrap().to_owned();
+        let header = response.headers()["set-cookie"].to_str().unwrap();
+        for attribute in [
+            "pyratite_browser=",
+            "HttpOnly",
+            "Secure",
+            "SameSite=Lax",
+            "Domain=canary.test",
+            "Path=/",
+        ] {
+            assert!(header.contains(attribute), "missing {attribute}");
         }
+        let previous =
+            std::mem::replace(&mut cookie, header.split(';').next().unwrap().to_owned());
+        assert_ne!(cookie, previous);
         accounts.push(
             body_json(response).await["account_id"]
                 .as_str()
@@ -605,15 +605,13 @@ async fn redirect_login_hands_membership_only_to_live_picker_origins() {
             .unwrap();
         let response = app.clone().oneshot(submit).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        if cookie.is_empty() {
-            cookie = response.headers()["set-cookie"]
-                .to_str()
-                .unwrap()
-                .split(';')
-                .next()
-                .unwrap()
-                .into();
-        }
+        cookie = response.headers()["set-cookie"]
+            .to_str()
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .into();
         let body = body_json(response).await;
         if authorized {
             let id = body["account_id"].as_str().unwrap();
