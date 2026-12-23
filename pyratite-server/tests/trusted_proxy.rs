@@ -239,22 +239,15 @@ async fn rate_limits_are_keyed_on_the_stated_client_not_the_proxy() {
 
     let (app, tokens) = test_app().await;
 
-    // `authenticate` allows 10 per address per 15-minute window, and
-    // `flow_submit` (counted twice per attempt) 20 per 10 minutes. Each
-    // attempt uses a fresh username so only the per-address buckets
-    // accumulate. The windows are fixed, not sliding: a burst that straddles
-    // a window boundary restarts its count once, which a slow (parallel,
-    // debug-build) run hits now and then. So allow two windows' worth of
-    // attempts: 11 to reach the limit, 11 more after one reset.
+    // One account allows 10 failures per address in a 15-minute window. The
+    // windows are fixed, not sliding: a burst that straddles a window
+    // boundary restarts its count once, which a slow (parallel, debug-build)
+    // run hits now and then. So allow two windows' worth of attempts: 11 to
+    // reach the limit, 11 more after one reset.
+    let username = format!("ghost-{suffix}");
     let mut noisy_status = StatusCode::OK;
-    for attempt in 0..22 {
-        noisy_status = failed_login(
-            &app,
-            &tokens.proxy,
-            &noisy,
-            &format!("ghost-{suffix}-{attempt}"),
-        )
-        .await;
+    for _ in 0..22 {
+        noisy_status = failed_login(&app, &tokens.proxy, &noisy, &username).await;
         if noisy_status == StatusCode::TOO_MANY_REQUESTS {
             break;
         }
@@ -265,13 +258,7 @@ async fn rate_limits_are_keyed_on_the_stated_client_not_the_proxy() {
         "the noisy client should have exhausted its own budget"
     );
 
-    let bystander_status = failed_login(
-        &app,
-        &tokens.proxy,
-        &bystander,
-        &format!("ghost-{suffix}-bystander"),
-    )
-    .await;
+    let bystander_status = failed_login(&app, &tokens.proxy, &bystander, &username).await;
     assert_eq!(
         bystander_status,
         StatusCode::UNAUTHORIZED,

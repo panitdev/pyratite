@@ -21,7 +21,7 @@ use std::{
 };
 use pyratite::{
     AuthProvider, EmbeddedConfig, EmbeddedProvider,
-    router::{BrowserRouterConfig, RateLimiter},
+    router::{BrowserRouterConfig, Charge, RateLimiter},
 };
 use pyratite_engine::{AuthError, Engine, Password, Username};
 use tower::ServiceExt;
@@ -37,11 +37,11 @@ impl RateLimiter for Limits {
         _: &str,
         _: Option<std::net::IpAddr>,
         key: Option<&str>,
-    ) -> Result<(), AuthError> {
+    ) -> Result<Charge, AuthError> {
         if let Some(key) = key {
             self.0.lock().unwrap().push(key.to_owned());
         }
-        Ok(())
+        Ok(Charge::default())
     }
 }
 struct Harness {

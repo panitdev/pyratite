@@ -605,9 +605,9 @@ async fn submit_password(
     let (directory_id, username) = flow_binding(&flow)?;
     let identifier_key = flow_rate_key(directory_id, &username);
 
-    state
+    let charge = state
         .rate_limiter
-        .check("flow", "authenticate", ip, Some(&identifier_key))
+        .check("login", "authenticate", ip, Some(&identifier_key))
         .await?;
 
     let password = match Password::new(SecretString::from(body.password)) {
@@ -638,6 +638,9 @@ async fn submit_password(
             return Err(e.into());
         }
     };
+
+    // Only wrong passwords count.
+    state.rate_limiter.refund(charge).await;
 
     if state.engine.has_totp(identity.id).await? {
         state.engine.set_flow_awaiting_totp(&id, proof).await?;
@@ -806,13 +809,11 @@ async fn submit_totp(
         .rate_limiter
         .check("flow", "flow_submit", ip, None)
         .await?;
-    // Share the identifier budget with password and passphrase attempts,
-    // including attempts made through newly-created flows.
-    let (directory_id, username) = flow_binding(&flow)?;
-    let identifier_key = flow_rate_key(directory_id, &username);
-    state
+    // A wrong code counts against the address. The account has its own budget
+    // of code checks, shared by every route that takes one.
+    let charge = state
         .rate_limiter
-        .check("flow", "authenticate", ip, Some(&identifier_key))
+        .check("login", "authenticate", ip, None)
         .await?;
     state.engine.check_totp_budget(identity_id).await?;
 
@@ -827,8 +828,12 @@ async fn submit_totp(
         Some(json!({ "factors": ["password", "totp"] })),
     )
     .await;
-    if matches!(result, Err(ApiError(AuthError::InvalidCredentials))) {
-        state.engine.record_flow_error(&id, "invalid_totp").await?;
+    match &result {
+        Ok(_) => state.rate_limiter.refund(charge).await,
+        Err(ApiError(AuthError::InvalidCredentials)) => {
+            state.engine.record_flow_error(&id, "invalid_totp").await?;
+        }
+        Err(_) => {}
     }
     result
 }
@@ -867,9 +872,9 @@ async fn submit_passphrase(
 
     let (directory_id, username) = flow_binding(&flow)?;
     let identifier_key = flow_rate_key(directory_id, &username);
-    state
+    let charge = state
         .rate_limiter
-        .check("flow", "authenticate", ip, Some(&identifier_key))
+        .check("login", "recover", ip, Some(&identifier_key))
         .await?;
 
     match state
@@ -878,6 +883,7 @@ async fn submit_passphrase(
         .await
     {
         Ok((_, proof)) => {
+            state.rate_limiter.refund(charge).await;
             finish_login(
                 &state,
                 &id,
@@ -933,16 +939,16 @@ async fn submit_recover(
         .check("flow", "flow_submit", ip, None)
         .await?;
 
-    let (directory_id, username) = flow_binding(&flow)?;
-    let identifier_key = flow_rate_key(directory_id, &username);
-    state
-        .rate_limiter
-        .check("flow", "authenticate", ip, Some(&identifier_key))
-        .await?;
-
-    // Validate the new password before touching the passphrase oracle.
+    // Before touching the passphrase oracle or its budget.
     let new_password = Password::new(SecretString::from(body.new_password))
         .map_err(|e| AuthError::Validation(ValidationError::from(e)))?;
+
+    let (directory_id, username) = flow_binding(&flow)?;
+    let identifier_key = flow_rate_key(directory_id, &username);
+    let charge = state
+        .rate_limiter
+        .check("login", "recover", ip, Some(&identifier_key))
+        .await?;
 
     match state
         .engine
@@ -950,6 +956,7 @@ async fn submit_recover(
         .await
     {
         Ok((_, proof)) => {
+            state.rate_limiter.refund(charge).await;
             finish_login(
                 &state,
                 &id,
@@ -982,7 +989,7 @@ async fn rate_limit_step_up(
 ) -> Result<(), ApiError> {
     state
         .rate_limiter
-        .check("account", "authenticate", ip, Some(&id.to_string()))
+        .check("account", "step_up", ip, Some(&id.to_string()))
         .await?;
     Ok(())
 }

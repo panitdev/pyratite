@@ -30,6 +30,11 @@ fn bucket_start(now: DateTime<Utc>, window_secs: i64) -> DateTime<Utc> {
     DateTime::from_timestamp(secs - secs.rem_euclid(window_secs), 0).unwrap_or(now)
 }
 
+fn window_end(window_start: DateTime<Utc>, window_secs: i64) -> DateTime<Utc> {
+    DateTime::from_timestamp(window_start.timestamp().saturating_add(window_secs), 0)
+        .unwrap_or(DateTime::<Utc>::MAX_UTC)
+}
+
 // Group by expiry so a request can evict whole old windows without
 // scanning active keys, even when no maintenance task is running.
 #[cfg(feature = "sqlite")]
@@ -75,9 +80,7 @@ impl Engine {
         let window_secs = window.as_secs().clamp(1, i64::MAX as u64) as i64;
         let window_start = bucket_start(now, window_secs);
 
-        let expires_at =
-            DateTime::from_timestamp(window_start.timestamp().saturating_add(window_secs), 0)
-                .unwrap_or(DateTime::<Utc>::MAX_UTC);
+        let expires_at = window_end(window_start, window_secs);
 
         #[cfg(feature = "sqlite")]
         let count = {
@@ -115,6 +118,44 @@ impl Engine {
             count,
             window_start,
         })
+    }
+
+    /// Take back one earlier [`Engine::bump_and_count`] of `key`, whose
+    /// result named `window_start`. Does nothing once that window's counter
+    /// is gone, and never takes a counter below zero.
+    pub async fn refund_count(
+        &self,
+        key: &str,
+        window: std::time::Duration,
+        window_start: DateTime<Utc>,
+    ) -> Result<(), AuthError> {
+        #[cfg(feature = "sqlite")]
+        {
+            let window_secs = window.as_secs().clamp(1, i64::MAX as u64) as i64;
+            let expires_at = window_end(window_start, window_secs);
+            let mut counters = self.counters.lock().unwrap();
+            if let Some(count) = counters
+                .windows
+                .get_mut(&expires_at)
+                .and_then(|keys| keys.get_mut(key))
+            {
+                *count = count.saturating_sub(1);
+            }
+        }
+        #[cfg(feature = "postgres")]
+        {
+            // The start alone identifies the row.
+            let _ = window;
+            diesel::update(
+                rate_limit_window::table
+                    .find((key, window_start))
+                    .filter(rate_limit_window::count.gt(0)),
+            )
+            .set(rate_limit_window::count.eq(rate_limit_window::count - 1))
+            .execute(&mut self.conn().await?)
+            .await?;
+        }
+        Ok(())
     }
 
     /// Remove counters whose fixed window has ended.
@@ -240,5 +281,19 @@ mod tests {
             2
         );
         assert_eq!(engine.gc_at(at(900, 0)).await.unwrap(), 2);
+
+        // A refund takes back one count, in the window it was made in.
+        let bump = async |secs| engine.bump_at("refund", minute, at(secs, 0)).await.unwrap();
+        let start = bump(1021).await.window_start;
+        assert_eq!(bump(1022).await.count, 2);
+        engine.refund_count("refund", minute, start).await.unwrap();
+        assert_eq!(bump(1023).await.count, 2);
+        for _ in 0..5 {
+            engine.refund_count("refund", minute, start).await.unwrap();
+        }
+        assert_eq!(bump(1024).await.count, 1, "never below zero");
+        assert_eq!(bump(1081).await.count, 1);
+        engine.refund_count("refund", minute, start).await.unwrap();
+        assert_eq!(bump(1082).await.count, 2, "not into a later window");
     }
 }

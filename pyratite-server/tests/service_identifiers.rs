@@ -347,6 +347,8 @@ async fn direct_auth_limits_clients_accounts_and_legacy_services() {
     };
     let config = RateLimitConfig {
         authenticate: policy,
+        authenticate_address: policy,
+        authenticate_account: policy,
         register: policy,
         ..Default::default()
     };

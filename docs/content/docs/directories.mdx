@@ -114,7 +114,17 @@ Services with `direct_auth` should set `X-Pyratite-Client-IP` on `POST /v1/authe
 
 In Rust, call `remote.with_client_ip(ip)` on a `RemoteProvider` for each request. In TypeScript, pass the IP as the last argument to `authenticatePassword(identifier, password, ip)`, `authenticateTotp(loginToken, code, ip)`, `register(request, ip)` or `registerAndAuthenticate(request, ip)`.
 
-The defaults allow 10 password attempts per 15 minutes and 5 registrations per hour across both registration routes. The limits apply independently to the IP and the directory-scoped username. If the header is absent, all callers using the same service share its address budget. HTTP 429 includes `retry_after` in seconds.
+Password logins share one set of limits with browser sign-in. They count failures only, per 15 minutes:
+
+| Failed passwords | Limit |
+| --- | --- |
+| One account from one address | 10 |
+| One account from all addresses | 50 |
+| One address, all accounts | 50 |
+
+A correct password is not counted, but a request that is cancelled while its password is being checked can be. Passphrase login and recovery, in the browser only, have separate limits: 10 failures for one account from one address, and 20 for one address. They have no limit per account alone, so other people's failures cannot keep a user from recovering the account.
+
+Registrations are limited to 5 per hour across both registration routes, for the IP and for the directory-scoped username each. If the header is absent, all callers using the same service share its address budget. HTTP 429 includes `retry_after` in seconds.
 
 PostgreSQL instances share counters and periodic maintenance removes expired windows. SQLite keeps counters in memory per engine. They reset on restart and separate processes have independent budgets.
 
