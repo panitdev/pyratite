@@ -158,6 +158,44 @@ fn operator_can_configure_cutover_and_grant_roles() {
     assert_eq!(list[0]["primary_domain"], "staff.example");
 }
 
+#[test]
+#[cfg_attr(feature = "postgres", ignore = "requires Postgres with CREATE DATABASE via DATABASE_URL")]
+fn reserved_names_lists_their_holders_and_changes_nothing() {
+    let db = test_db::TestDb::new();
+    let url = db.url();
+    let url = url.as_str();
+    assert_eq!(ok(url, &["directory", "reserved-names"]), serde_json::json!([]));
+
+    let directory = ok(url, &["directory", "create"])["id"].as_str().unwrap().to_owned();
+    let mut conn = db.conn();
+    let mut holders = Vec::new();
+    for name in ["Postmaster", "admin", "alice"] {
+        let id = Uuid::now_v7().to_string();
+        test_db::exec(&mut conn, &format!(
+            "INSERT INTO pyratite.identity (id, directory_id, display_name, created_at, updated_at) VALUES ('{id}', '{directory}', 'Holder', now(), now());
+             INSERT INTO pyratite.address (id, directory_id, local_part, identity_id, state) VALUES ('{}', '{directory}', '{name}', '{id}', 'active');",
+            Uuid::now_v7()
+        ));
+        holders.push(id);
+    }
+    let rows = "(SELECT count(*) FROM pyratite.address) * 1000 + (SELECT count(*) FROM pyratite.audit_log)";
+    let before = test_db::count(&mut conn, rows);
+    let listed = ok(url, &["directory", "reserved-names"]);
+    let mut listed: Vec<_> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            assert_eq!(row["directory_id"], directory.as_str());
+            assert_eq!(row["state"], "active");
+            (row["username"].as_str().unwrap(), row["id"].as_str().unwrap())
+        })
+        .collect();
+    listed.sort();
+    assert_eq!(listed, [("admin", holders[1].as_str()), ("postmaster", &holders[0])]);
+    assert_eq!(test_db::count(&mut conn, rows), before);
+}
+
 /// Every command but `dev` checks the pepper, before opening the database.
 #[test]
 fn commands_refuse_a_missing_empty_or_published_pepper() {

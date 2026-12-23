@@ -666,3 +666,52 @@ async fn registration_reports_the_signup_directory_and_its_domain() {
         );
     }
 }
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires Postgres with CREATE DATABASE via DATABASE_URL")]
+async fn sign_up_refuses_reserved_names_in_every_directory() {
+    let h = Harness::new().await;
+    // One directory that existed before, and one created now.
+    h.engine
+        .update_directory(h.managed, None, Some("self_service"))
+        .await
+        .unwrap();
+    let created = h
+        .engine
+        .create_directory("open", "self_service", "dotted")
+        .await
+        .unwrap()
+        .id;
+    h.engine
+        .attach_domain(created, "created.test", true)
+        .await
+        .unwrap();
+    let password = "signup test password";
+    for domain in ["open.test", "managed.test", "created.test"] {
+        for name in ["postmaster", "Admin"] {
+            let flow = h.identify(&format!("{name}@{domain}")).await;
+            let (status, body) = h.post(&flow, "register", json!({ "password": password })).await;
+            assert_eq!(status, StatusCode::CONFLICT, "{name}@{domain}: {body}");
+            assert_eq!(body["error"], "username_taken");
+        }
+        let flow = h.identify(&format!("postmaster-jane@{domain}")).await;
+        let (status, body) = h.post(&flow, "register", json!({ "password": password })).await;
+        assert_eq!(status, StatusCode::CREATED, "{domain}: {body}");
+    }
+
+    // A trusted caller can still assign one, and its holder can sign in.
+    let holder = h
+        .engine
+        .create_identity(created, &Username::new("postmaster").unwrap(), "Mail team")
+        .await
+        .unwrap();
+    h.engine
+        .set_password(holder.id, &Password::new(password.to_string().into()).unwrap())
+        .await
+        .unwrap();
+    let flow = h.identify("postmaster@created.test").await;
+    let (status, body) = h.post(&flow, "password", json!({ "password": password })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let holders = h.engine.reserved_name_holders().await.unwrap();
+    assert_eq!(holders.iter().map(|i| i.id).collect::<Vec<_>>(), [holder.id]);
+}

@@ -19,6 +19,20 @@ New directories default to `managed`, `admin_only`, and `slug`. `--name-policy d
 
 `self_service` enables browser registration. `admin_only` closes browser registration; trusted administrative provisioning remains available. `invite_only` also refuses self-service registration; invitation redemption is not implemented yet.
 
+### Reserved names
+
+Nobody can sign up in the browser with a system name, in any directory: `abuse`, `admin`, `administrator`, `autoconfig`, `autodiscover`, `ftp`, `hostmaster`, `info`, `mailer-daemon`, `marketing`, `no-reply`, `noc`, `noreply`, `postmaster`, `pyratite`, `root`, `sales`, `security`, `spam`, `support`, `sysadmin`, `usenet`, `uucp`, `webmaster` and `www`. The answer is `username_taken`.
+
+Services with `direct_auth` or `external_auth`, and embedded callers, can still create them, except in the seeded directory. An app that registers its own users through the service API must refuse these names itself.
+
+Accounts that already hold one keep working. List them with:
+
+```sh
+pyratite-server directory reserved-names
+```
+
+The command prints the identities and changes nothing.
+
 `PYRATITE_REGISTRATION` is ignored, including old or invalid values. Its value is not migrated. Operators who previously closed signup must set the directory's policy to `admin_only` before restoring traffic.
 
 ## Bare identifiers

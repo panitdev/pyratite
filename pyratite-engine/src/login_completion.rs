@@ -240,6 +240,9 @@ impl Engine {
                         }
                         let username = Username::new(bound_username)
                             .map_err(|_| AuthError::InvalidCredentials)?;
+                        if username.is_reserved() {
+                            return Err(AuthError::UsernameTaken);
+                        }
                         crate::identity::insert_identity(
                             conn,
                             directory_id,

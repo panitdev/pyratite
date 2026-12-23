@@ -105,6 +105,21 @@ impl Engine {
         row_to_identity(row)
     }
 
+    /// Identities in any directory that hold a reserved name
+    /// ([`Username::is_reserved`]), oldest first. They keep working; this only
+    /// lets an operator review them.
+    pub async fn reserved_name_holders(&self) -> Result<Vec<Identity>, AuthError> {
+        diesel::define_sql_function!(fn lower(value: crate::db::sql_types::Text) -> crate::db::sql_types::Text);
+        let rows: Vec<IdentityRow> = identity::table
+            .inner_join(crate::schema::address::table)
+            .filter(lower(crate::schema::address::local_part).eq_any(RESERVED_NAMES))
+            .order(identity::created_at.asc())
+            .select(IdentityRow::as_select())
+            .load(&mut self.conn().await?)
+            .await?;
+        rows.into_iter().map(row_to_identity).collect()
+    }
+
     pub async fn update_profile(
         &self,
         id: IdentityId,

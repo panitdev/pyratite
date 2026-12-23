@@ -72,6 +72,36 @@ impl std::str::FromStr for NamePolicy {
 #[serde(try_from = "String", into = "String")]
 pub struct Username(String);
 
+/// System and role names that nobody may sign up with, in any directory. The
+/// migrations also reserve them in the default directory, for every caller.
+pub(crate) const RESERVED_NAMES: [&str; 25] = [
+    "abuse",
+    "admin",
+    "administrator",
+    "autoconfig",
+    "autodiscover",
+    "ftp",
+    "hostmaster",
+    "info",
+    "mailer-daemon",
+    "marketing",
+    "no-reply",
+    "noc",
+    "noreply",
+    "postmaster",
+    "pyratite",
+    "root",
+    "sales",
+    "security",
+    "spam",
+    "support",
+    "sysadmin",
+    "usenet",
+    "uucp",
+    "webmaster",
+    "www",
+];
+
 impl Username {
     pub fn new(raw: &str) -> Result<Self, UsernameError> {
         NamePolicy::Dotted.validate(raw)
@@ -83,6 +113,12 @@ impl Username {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// Whether this is a system or role name, such as `postmaster`. Public
+    /// sign-up refuses these; operators and services may still assign them.
+    pub fn is_reserved(&self) -> bool {
+        RESERVED_NAMES.contains(&self.0.as_str())
     }
 }
 

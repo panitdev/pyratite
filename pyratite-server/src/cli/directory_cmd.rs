@@ -21,6 +21,9 @@ pub enum DirectoryCommand {
         signup_policy: Option<String>,
     },
     List,
+    /// List the identities, in every directory, that hold a reserved system
+    /// name such as `postmaster`. Changes nothing.
+    ReservedNames,
     #[command(subcommand)]
     Domain(DirectoryDomainCommand),
     #[command(subcommand)]
@@ -79,6 +82,13 @@ pub async fn directory(cmd: DirectoryCommand, engine: Arc<Engine>) -> anyhow::Re
             println!(
                 "{}",
                 serde_json::to_string_pretty(&engine.list_directories().await?)?
+            );
+            return Ok(());
+        }
+        DirectoryCommand::ReservedNames => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&engine.reserved_name_holders().await?)?
             );
             return Ok(());
         }

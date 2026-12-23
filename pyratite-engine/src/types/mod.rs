@@ -11,6 +11,7 @@ pub use token::{
     AuthorizationCode, BrowserSessionToken, ClientId, ClientSecret, FlowId, PendingLogin, PendingLoginToken, RefreshToken, ResetToken, ServiceToken,
     SessionToken,
 };
+pub(crate) use username::RESERVED_NAMES;
 pub use username::{NamePolicy, Username, UsernameError};
 
 use chrono::{DateTime, Utc};
