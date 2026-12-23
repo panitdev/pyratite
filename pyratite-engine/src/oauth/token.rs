@@ -38,13 +38,13 @@ pub struct RotatedRefresh {
     pub grant: RefreshGrant,
 }
 
-/// How a rotation transaction ended. Anything but an `Err` commits: a
-/// replay's family revocation and an ineligible client's grant revocation
-/// must survive, so neither is reported as an error from inside the
-/// transaction.
+/// How a rotation transaction ended. Anything but an `Err` commits: an
+/// ineligible client's grant revocation must survive, so it is not reported
+/// as an error from inside the transaction. A replay has written nothing; its
+/// family is ended next, under a lock this transaction cannot take.
 enum Rotation {
     Rotated(RotatedRefresh),
-    Replayed(Uuid),
+    Replayed { family_id: Uuid, identity_id: Uuid },
     Ineligible,
 }
 
@@ -175,10 +175,6 @@ impl Engine {
         let policy = self.eligibility_policy();
         let mut conn = self.conn().await?;
 
-        // Reuse is reported as `Ok(Err(family))` rather than as an error,
-        // because returning `Err` from a transaction rolls it back — and the
-        // one thing that must survive a detected replay is the revocation it
-        // triggers.
         let outcome = crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
                 async move {
                     // The registration is locked before the token row, never
@@ -222,10 +218,13 @@ impl Engine {
                         })?;
 
                     if row.consumed_at.is_some() {
-                        // Reuse. Kill the lineage in this same transaction so
-                        // a racing replay cannot slip a rotation in between.
-                        revoke_family(conn, row.family_id).await?;
-                        return Ok(Rotation::Replayed(row.family_id));
+                        // Reuse. The caller ends the family: that takes the
+                        // owner's lock exclusively, and two replays upgrading
+                        // the shared one held here would deadlock.
+                        return Ok(Rotation::Replayed {
+                            family_id: row.family_id,
+                            identity_id: row.identity_id,
+                        });
                     }
 
                     if row.client_id != client_id
@@ -290,7 +289,11 @@ impl Engine {
         match outcome {
             Rotation::Rotated(rotated) => Ok(rotated),
             Rotation::Ineligible => Err(AuthError::Forbidden),
-            Rotation::Replayed(family_id) => {
+            Rotation::Replayed {
+                family_id,
+                identity_id,
+            } => {
+                end_family(&mut conn, identity_id, family_id).await?;
                 tracing::warn!(
                     %family_id,
                     client_id = %owner,
@@ -338,7 +341,7 @@ impl Engine {
             return Ok(());
         }
 
-        revoke_family(&mut conn, row.family_id).await
+        end_family(&mut conn, row.identity_id, row.family_id).await
     }
 
     /// Cascade for `revoke_all_sessions` — "log this person out everywhere"
@@ -531,7 +534,28 @@ async fn revoke_client_grants(
     Ok(affected as u64)
 }
 
-pub(crate) async fn revoke_family(
+/// Revokes a refresh family under its owner's lock, so that it includes the
+/// token a rotation in progress is about to write.
+async fn end_family(
+    conn: &mut DbConn,
+    identity_id: Uuid,
+    family_id: Uuid,
+) -> Result<(), AuthError> {
+    crate::db::transaction(conn, |conn| {
+        async move {
+            match crate::identity::lock_identity(conn, identity_id).await {
+                Ok(()) => revoke_family(conn, family_id).await,
+                // The identity is gone, and its tokens with it.
+                Err(AuthError::NotFound) => Ok(()),
+                Err(e) => Err(e),
+            }
+        }
+        .scope_boxed()
+    })
+    .await
+}
+
+async fn revoke_family(
     conn: &mut DbConn,
     family_id: Uuid,
 ) -> Result<(), AuthError> {
