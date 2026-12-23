@@ -629,7 +629,17 @@ fn sqlite_locked(error: &diesel::result::Error) -> bool {
 
 #[cfg(feature = "postgres")]
 pub(crate) fn build_pool(database_url: &str) -> Result<DbPool, anyhow::Error> {
-    let manager = AsyncDieselConnectionManager::<DbConn>::new(database_url);
+    use diesel_async::pooled_connection::ManagerConfig;
+    use futures_util::FutureExt;
+
+    let connector = crate::pg_tls::Connector::new(database_url)?;
+    connector.report_plaintext();
+    let mut config = ManagerConfig::<DbConn>::default();
+    config.custom_setup = Box::new(move |_| {
+        let connector = connector.clone();
+        async move { connector.connect().await }.boxed()
+    });
+    let manager = AsyncDieselConnectionManager::<DbConn>::new_with_config(database_url, config);
     Ok(Pool::builder(manager).build()?)
 }
 
@@ -711,12 +721,13 @@ async fn sqlite_recyclable(
 /// runtime's handle, so it runs on a blocking thread.
 #[cfg(feature = "postgres")]
 pub(crate) async fn run_migrations(database_url: String) -> Result<(), anyhow::Error> {
-    use diesel::{Connection, RunQueryDsl};
+    use diesel::RunQueryDsl;
     use diesel_async::async_connection_wrapper::AsyncConnectionWrapper;
     use diesel_migrations::MigrationHarness;
 
+    let conn = crate::pg_tls::Connector::new(&database_url)?.connect().await?;
     tokio::task::spawn_blocking(move || {
-        let mut conn = AsyncConnectionWrapper::<DbConn>::establish(&database_url)?;
+        let mut conn = AsyncConnectionWrapper::<DbConn>::from(conn);
         // Hold the lock on this dedicated connection across all migration transactions.
         diesel::sql_query("SELECT pg_advisory_lock(1937076839, 1)").execute(&mut conn)?;
         conn.run_pending_migrations(crate::MIGRATIONS)

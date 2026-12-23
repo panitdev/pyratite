@@ -32,6 +32,8 @@ mod identifier;
 pub use identifier::ResolvedIdentifier;
 mod link;
 mod models;
+#[cfg(feature = "postgres")]
+mod pg_tls;
 mod service;
 mod session;
 

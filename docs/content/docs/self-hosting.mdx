@@ -39,6 +39,27 @@ A URL for the other backend stops startup too, with a message naming the backend
 Error: DATABASE_URL names a PostgreSQL database, but this pyratite build supports SQLite only; rebuild with the `postgres` feature or point DATABASE_URL at a SQLite database
 ```
 
+### TLS to PostgreSQL
+
+`sslmode` in `DATABASE_URL` decides whether the connection is encrypted:
+
+| `sslmode` | Connection |
+| --- | --- |
+| `require` | TLS. The server's certificate and host name are verified; if either does not match, or the server has no TLS, Pyratite does not connect |
+| `prefer`, `disable`, or not set | Not encrypted, even if the server offers TLS |
+
+`require` here is as strict as `verify-full` in libpq; the names `verify-ca` and `verify-full` are not accepted.
+
+Certificates are checked against the public (Mozilla) roots built into Pyratite, not the system's store. For a server whose certificate comes from a private CA, name the CA's PEM file with `sslrootcert`. Only the certificates in that file are then trusted:
+
+```text
+postgres://pyratite:…@db.internal/pyratite?sslmode=require&sslrootcert=/etc/pyratite/db-ca.pem
+```
+
+`sslrootcert` works in a URL, not in a `key=value` connection string.
+
+An unencrypted connection to a host other than the local machine is allowed and logs a warning at startup. On a private network you trust, such as a Docker network shared with the database, you can ignore it.
+
 ## Running the SQLite image
 
 The SQLite image runs as the non-root user `pyratite` (UID and GID 10001), sets `DATABASE_URL=sqlite:///data/pyratite.db`, and declares `/data` as a volume. A named volume is created with the right owner:
