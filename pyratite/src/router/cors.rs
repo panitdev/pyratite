@@ -56,6 +56,12 @@ pub(crate) fn account_scoped(layer: CorsLayer) -> CorsLayer {
         .expose_headers([selector, old_selector])
 }
 
+/// The serialized origin of an `http` or `https` URL. Any other scheme has no
+/// origin here, and its URL is not inspected further.
+pub(crate) fn web_origin(url: &url::Url) -> Option<String> {
+    matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
+}
+
 /// Browsers can omit Origin on a same-origin GET. In that case use only
 /// the referrer origin or, without a referrer, the trusted mount origin.
 pub(crate) fn list_origin(
@@ -81,9 +87,7 @@ pub(crate) fn list_origin(
             // (or forwarding headers from the caller) cannot grant access.
             let configured = public_origin?;
             let url = url::Url::parse(configured).ok()?;
-            if !matches!(url.scheme(), "http" | "https")
-                || url.origin().ascii_serialization() != configured
-            {
+            if web_origin(&url)? != configured {
                 return None;
             }
             let authority = &url[url::Position::BeforeHost..url::Position::AfterPort];
@@ -109,8 +113,8 @@ pub(crate) fn list_origin(
         single(headers, "referer")?
     };
     let url = url::Url::parse(source).ok()?;
-    let origin = url.origin().ascii_serialization();
-    (matches!(url.scheme(), "http" | "https") && (!explicit || origin == source)).then_some(origin)
+    let origin = web_origin(&url)?;
+    (!explicit || origin == source).then_some(origin)
 }
 
 #[cfg(test)]
@@ -134,5 +138,28 @@ mod tests {
         headers.insert("host", HeaderValue::from_static("app.example"));
         headers.insert("origin", HeaderValue::from_static("null"));
         assert!(list_origin(&headers, &path, origin).is_none());
+    }
+
+    #[test]
+    fn listing_accepts_only_web_origins() {
+        let path = Uri::from_static("/v1/accounts");
+        let nested = format!("{}https://app.example/", "blob:".repeat(13_000));
+        for (source, expected) in [
+            ("https://app.example", Some("https://app.example")),
+            ("http://localhost:5173", Some("http://localhost:5173")),
+            ("ftp://app.example", None),
+            ("file:///srv/app", None),
+            ("blob:https://app.example", None),
+            (nested.as_str(), None),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("origin", HeaderValue::from_str(source).unwrap());
+            assert_eq!(list_origin(&headers, &path, None).as_deref(), expected);
+
+            let mut headers = HeaderMap::new();
+            headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
+            headers.insert("referer", HeaderValue::from_str(source).unwrap());
+            assert_eq!(list_origin(&headers, &path, None).as_deref(), expected);
+        }
     }
 }

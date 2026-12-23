@@ -360,6 +360,11 @@ impl<S: Send + Sync> FromRequestParts<S> for MaybeClientIp {
     }
 }
 
+/// The longest `return_to`, in bytes after query decoding, that `GET /login`
+/// accepts. It leaves room for a whole authorization request, which comes
+/// back through here as one URL.
+const MAX_RETURN_TO_LEN: usize = 8 * 1024;
+
 #[derive(Deserialize)]
 struct LoginQuery {
     intent: Option<LoginIntent>,
@@ -397,6 +402,14 @@ async fn start_login(
     // server-chosen destination.
     let return_to = match &query.return_to {
         Some(return_to) => {
+            if return_to.len() > MAX_RETURN_TO_LEN {
+                return Err(AuthError::Validation(ValidationError::Field {
+                    field: "return_to",
+                    message: "too long".into(),
+                })
+                .into());
+            }
+
             let return_url = url::Url::parse(return_to).map_err(|_| {
                 AuthError::Validation(ValidationError::Field {
                     field: "return_to",
@@ -404,9 +417,9 @@ async fn start_login(
                 })
             })?;
 
-            let origin = return_url.origin().ascii_serialization();
-            let allowed = matches!(return_url.scheme(), "https" | "http")
-                && (origin == state.auth_ui_origin || state.return_origins.contains(&origin));
+            let allowed = cors::web_origin(&return_url).is_some_and(|origin| {
+                origin == state.auth_ui_origin || state.return_origins.contains(&origin)
+            });
 
             if !allowed {
                 return Err(AuthError::Validation(ValidationError::Field {
@@ -699,13 +712,15 @@ async fn finish_login(
             // Check after credential verification and membership attachment.
             // A registry error withholds the selector while still delivering
             // the cookie for the completed login.
-            let origin = url.origin().ascii_serialization();
-            let allowed = account_list_origin_allowed(state, &origin)
-                .await
-                .unwrap_or_else(|error| {
-                    tracing::warn!(%error, "could not authorize login callback account selector");
-                    false
-                });
+            let allowed = match cors::web_origin(&url) {
+                Some(origin) => account_list_origin_allowed(state, &origin)
+                    .await
+                    .unwrap_or_else(|error| {
+                        tracing::warn!(%error, "could not authorize login callback account selector");
+                        false
+                    }),
+                None => false,
+            };
             if allowed {
                 url.set_fragment(Some(&format!("{fragment}={account}")));
                 body["return_to"] = json!(url.as_str());

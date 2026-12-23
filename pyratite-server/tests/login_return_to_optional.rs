@@ -239,6 +239,48 @@ async fn non_inline_login_without_return_to_is_rejected() {
 
 #[tokio::test]
 #[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
+async fn return_to_must_be_a_web_url_of_bounded_length() {
+    let (url, _db) = test_db::shared();
+    let (app, _token) = test_app(&url, false).await;
+    let sized = |len: usize| {
+        let base = format!("{RETURN_ORIGIN}/");
+        format!("{base}{}", "a".repeat(len - base.len()))
+    };
+
+    for (return_to, message) in [
+        (sized(8192), None),
+        (sized(8193), Some("too long")),
+        (
+            format!("{}{RETURN_ORIGIN}/", "blob:".repeat(12_000)),
+            Some("too long"),
+        ),
+        (
+            format!("blob:{RETURN_ORIGIN}/"),
+            Some("origin not registered"),
+        ),
+        ("file:///srv/app".into(), Some("origin not registered")),
+        ("not a url".into(), Some("invalid URL")),
+    ] {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("return_to", &return_to)
+            .finish()
+            .replace("%3A", ":");
+        let request = Request::get(format!("/v1/login?{query}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let Some(message) = message else {
+            assert_eq!(response.status(), StatusCode::SEE_OTHER);
+            continue;
+        };
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = body_json(response).await.to_string();
+        assert!(body.contains(message), "{body}");
+    }
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
 async fn browser_sign_in_add_and_reauthenticate_preserve_default() {
     let (url, _db) = test_db::shared();
     let (app, service) = test_app(&url, true).await;

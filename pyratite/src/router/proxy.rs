@@ -448,6 +448,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn account_listing_forwards_only_web_origins() {
+        use tower::ServiceExt;
+
+        let (upstream, captured) = spawn_upstream().await;
+        let app = test_router(upstream);
+        let nested = format!("{}https://app.example.com/", "blob:".repeat(13_000));
+
+        for (origin, status) in [
+            (nested.as_str(), StatusCode::FORBIDDEN),
+            ("https://app.example.com", StatusCode::NO_CONTENT),
+        ] {
+            let request = axum::http::Request::builder()
+                .uri("/v1/accounts")
+                .header("origin", origin)
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), status);
+            let reached = captured.lock().unwrap().path == "/v1/accounts";
+            assert_eq!(reached, status == StatusCode::NO_CONTENT);
+        }
+    }
+
+    #[tokio::test]
     async fn mounted_at_root_forwards_v1_unchanged() {
         use tower::ServiceExt;
 
