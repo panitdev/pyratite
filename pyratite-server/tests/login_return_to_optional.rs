@@ -636,3 +636,33 @@ async fn redirect_login_hands_membership_only_to_live_picker_origins() {
     let response = app.oneshot(whoami).await.unwrap();
     assert_eq!(response.headers()["x-pyratite-account"], default_id);
 }
+
+/// Origins come from the registered services at each login, whichever server
+/// instance answers it.
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
+async fn return_origins_follow_the_registered_services() {
+    let db = test_db::TestDb::new();
+    let (first, _, engine) = test_app_with_engine(&db.url(), false, false).await;
+    let (second, ..) = test_app_with_engine(&db.url(), false, false).await;
+    let logins = async || {
+        let mut statuses = Vec::new();
+        for app in [&first, &second] {
+            let request = Request::get("/v1/login?return_to=https://later.canary.test/")
+                .body(Body::empty())
+                .unwrap();
+            statuses.push(app.clone().oneshot(request).await.unwrap().status());
+        }
+        statuses
+    };
+
+    assert_eq!(logins().await, [StatusCode::UNPROCESSABLE_ENTITY; 2]);
+    let token = pyratite_engine::types::ServiceToken::generate();
+    engine
+        .create_service("later", token.hash(), vec![], vec!["https://later.canary.test".into()])
+        .await
+        .unwrap();
+    assert_eq!(logins().await, [StatusCode::SEE_OTHER; 2]);
+    engine.revoke_service("later").await.unwrap();
+    assert_eq!(logins().await, [StatusCode::UNPROCESSABLE_ENTITY; 2]);
+}

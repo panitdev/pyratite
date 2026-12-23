@@ -157,7 +157,8 @@ pub async fn router(
         browser_public_origin: config.browser_public_origin.clone(),
         trusted_proxies: config.trusted_proxies.clone(),
         rate_limiter: Some(rate_limiter.clone()),
-        return_origins: Some(return_origins),
+        // Those of the registered services, as they are at each login.
+        return_origins: None,
         bare_identifier_directory: config.bare_identifier_directory,
         factor_policy: Some(config.factor_policy),
         allow_inline: Some(config.allow_served_inline),

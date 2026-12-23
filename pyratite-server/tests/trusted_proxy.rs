@@ -50,7 +50,12 @@ struct Tokens {
 
 async fn test_app() -> (axum::Router, Tokens) {
     let (database_url, temp_db) = test_db::shared();
+    let (app, mut tokens) = test_app_at(database_url).await;
+    tokens._db = temp_db;
+    (app, tokens)
+}
 
+async fn test_app_at(database_url: String) -> (axum::Router, Tokens) {
     let embedded = Arc::new(
         EmbeddedProvider::new(EmbeddedConfig {
             database_url: SecretString::from(database_url),
@@ -115,7 +120,7 @@ async fn test_app() -> (axum::Router, Tokens) {
         Tokens {
             proxy: proxy.expose_secret().to_string(),
             unprivileged: unprivileged.expose_secret().to_string(),
-            _db: temp_db,
+            _db: None,
         },
     )
 }
@@ -208,6 +213,24 @@ async fn browser_proxy_token_authorizes_the_claim() {
         .unwrap();
 
     assert_eq!(resp.status(), StatusCode::OK);
+}
+
+/// A token that could not be looked up is not an invalid one: it is accepted
+/// as soon as lookups work again.
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL against a disposable Postgres")]
+async fn a_failed_token_lookup_is_not_remembered() {
+    let db = test_db::TestDb::new();
+    let (app, tokens) = test_app_at(db.url()).await;
+    let login = async || {
+        let request = login_request(Some("203.0.113.9"), Some(&tokens.proxy));
+        app.clone().oneshot(request).await.unwrap().status()
+    };
+
+    test_db::exec(&mut db.conn(), "ALTER TABLE pyratite.service RENAME TO service_away");
+    assert_eq!(login().await, StatusCode::INTERNAL_SERVER_ERROR);
+    test_db::exec(&mut db.conn(), "ALTER TABLE pyratite.service_away RENAME TO service");
+    assert_eq!(login().await, StatusCode::OK);
 }
 
 /// Ordinary browser traffic carries neither header and must be untouched

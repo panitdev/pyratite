@@ -29,6 +29,8 @@ use sha2::{Digest, Sha256};
 use pyratite_engine::Engine;
 
 use super::client_ip::{Client, TrustedProxies};
+use super::error::ApiError;
+use crate::AuthError;
 
 /// States the end user's IP address on a proxied browser request.
 pub(crate) use crate::CLIENT_IP_HEADER;
@@ -49,7 +51,8 @@ pub(crate) struct TrustedProxyState {
     /// token hash -> its service, if it carries `browser_proxy`. Absent means
     /// "not looked up yet", not "invalid" — invalid tokens are cached as
     /// `None` too, so a token-guessing loop still costs one lookup per
-    /// distinct token rather than one per request.
+    /// distinct token rather than one per request. A lookup that failed is
+    /// not a verdict and is not cached.
     verdicts: Cache<Vec<u8>, Option<uuid::Uuid>>,
 }
 
@@ -65,19 +68,20 @@ impl TrustedProxyState {
         }
     }
 
-    async fn trusted_service(&self, token: &str) -> Option<uuid::Uuid> {
+    async fn trusted_service(&self, token: &str) -> Result<Option<uuid::Uuid>, AuthError> {
         let hash = Sha256::digest(token.as_bytes()).to_vec();
 
         if let Some(verdict) = self.verdicts.get(&hash).await {
-            return verdict;
+            return Ok(verdict);
         }
 
         let verdict = match self.engine.verify_service_token(&hash).await {
             Ok(svc) if svc.grants.iter().any(|g| g == BROWSER_PROXY_GRANT) => Some(svc.id),
-            _ => None,
+            Ok(_) | Err(AuthError::InvalidToken) => None,
+            Err(error) => return Err(error),
         };
         self.verdicts.insert(hash, verdict).await;
-        verdict
+        Ok(verdict)
     }
 }
 
@@ -110,15 +114,22 @@ pub(crate) async fn trusted_proxy(
             .into_response();
     };
 
-    let Some(service) = state.trusted_service(&token).await else {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": "forbidden",
-                "message": format!("service token is missing the `{BROWSER_PROXY_GRANT}` grant"),
-            })),
-        )
-            .into_response();
+    let service = match state.trusted_service(&token).await {
+        Ok(Some(service)) => service,
+        Ok(None) => {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "forbidden",
+                    "message": format!("service token is missing the `{BROWSER_PROXY_GRANT}` grant"),
+                })),
+            )
+                .into_response();
+        }
+        Err(error) => {
+            tracing::warn!(%error, "could not look up a proxy's service token");
+            return ApiError(error).into_response();
+        }
     };
 
     let client = match claimed_ip.as_deref().map(str::parse) {

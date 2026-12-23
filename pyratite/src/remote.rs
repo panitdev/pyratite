@@ -197,7 +197,11 @@ impl AuthProvider for RemoteProvider {
         let token = token.ok_or(AuthError::InvalidToken)?;
         let cache_key = Self::token_cache_key(&token);
 
-        if let Some(session) = self.cache.get(&cache_key).await {
+        // An expired one is asked for again, so that the server's answer
+        // decides.
+        if let Some(session) = self.cache.get(&cache_key).await
+            && session.expires_at > chrono::Utc::now()
+        {
             return Ok(session);
         }
 
@@ -505,6 +509,47 @@ impl AuthProvider for RemoteProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_cached_session_is_used_only_until_it_expires() {
+        let provider = RemoteProvider::new(RemoteConfig {
+            // Nothing listens here, so only the cache can answer.
+            base_url: "http://127.0.0.1:1".parse().unwrap(),
+            service_token: "test".to_owned().into(),
+            cache_ttl: Duration::from_secs(3600),
+            cache_max_entries: 10,
+            timeout: Duration::from_secs(5),
+        })
+        .unwrap();
+        for (lifetime, cached) in [(60, true), (-1, false)] {
+            let now = chrono::Utc::now();
+            let session: Session = serde_json::from_value(serde_json::json!({
+                "directory_id": uuid::Uuid::new_v4(),
+                "directory_kind": "default",
+                "username": "alice",
+                "address": null,
+                "address_id": uuid::Uuid::new_v4(),
+                "id": uuid::Uuid::new_v4(),
+                "identity": Identity::new(
+                    IdentityId::from_uuid(uuid::Uuid::new_v4()),
+                    uuid::Uuid::new_v4(),
+                    Username::new("alice").unwrap(),
+                    "Alice".into(),
+                    None,
+                    IdentityState::Active,
+                ),
+                "issued_at": now - chrono::Duration::hours(1),
+                "expires_at": now + chrono::Duration::seconds(lifetime),
+                "authenticated_via": "password",
+            }))
+            .unwrap();
+            let token = SessionToken::generate();
+            let key = RemoteProvider::token_cache_key(&token);
+            provider.cache.insert(key, session).await;
+            let result = provider.verify_session(Some(token)).await;
+            assert_eq!(result.is_ok(), cached, "{result:?}");
+        }
+    }
 
     #[tokio::test]
     async fn direct_auth_ip_is_request_scoped() {

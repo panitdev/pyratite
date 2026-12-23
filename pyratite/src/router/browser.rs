@@ -100,7 +100,9 @@ pub struct BrowserRouterConfig {
 
     // -- Embedded-only fields (ignored by RemoteProvider) --
     pub rate_limiter: Option<Arc<dyn RateLimiter>>,
-    /// Origins `return_to` is allowed to target on `GET /login`.
+    /// Origins `return_to` is allowed to target on `GET /login`, besides the
+    /// auth UI's. `None` allows those of the services registered in the
+    /// database, read on each login, so a change applies to the next one.
     pub return_origins: Option<Vec<String>>,
     /// Directory for bare identifiers; None disables bare-name sign-in.
     pub bare_identifier_directory: Option<uuid::Uuid>,
@@ -143,7 +145,7 @@ struct EmbeddedState {
     session_cors_origins: Vec<String>,
     browser_public_origin: Option<String>,
     rate_limiter: Arc<dyn RateLimiter>,
-    return_origins: Vec<String>,
+    return_origins: Option<Vec<String>>,
     bare_identifier_directory: Option<uuid::Uuid>,
     factor_policy: FactorPolicy,
     multi_account: bool,
@@ -168,7 +170,7 @@ pub(crate) fn embedded_browser_router(
         rate_limiter: config
             .rate_limiter
             .expect("embedded mode requires rate_limiter"),
-        return_origins: config.return_origins.unwrap_or_default(),
+        return_origins: config.return_origins,
         bare_identifier_directory: config.bare_identifier_directory,
         factor_policy: config.factor_policy.unwrap_or(FactorPolicy::None),
         multi_account: config.multi_account,
@@ -422,9 +424,10 @@ async fn start_login(
                 })
             })?;
 
-            let allowed = cors::web_origin(&return_url).is_some_and(|origin| {
-                origin == state.auth_ui_origin || state.return_origins.contains(&origin)
-            });
+            let allowed = match cors::web_origin(&return_url) {
+                Some(origin) => return_origin_allowed(&state, &origin).await?,
+                None => false,
+            };
 
             if !allowed {
                 return Err(AuthError::Validation(ValidationError::Field {
@@ -480,6 +483,16 @@ async fn start_login(
 
     let redirect_url = format!("{}/login?flow={}", state.auth_ui_origin, flow.id);
     Ok(Redirect::to(&redirect_url).into_response())
+}
+
+async fn return_origin_allowed(state: &EmbeddedState, origin: &String) -> Result<bool, AuthError> {
+    if *origin == state.auth_ui_origin {
+        return Ok(true);
+    }
+    Ok(match &state.return_origins {
+        Some(origins) => origins.contains(origin),
+        None => state.engine.all_return_origins().await?.contains(origin),
+    })
 }
 
 /// Count a flow about to be stored. Sign-in and OAuth share one limit.
