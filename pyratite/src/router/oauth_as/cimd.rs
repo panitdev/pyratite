@@ -23,7 +23,8 @@
 //! On top sits [`CimdResolver`]: a bounded cache honouring `Cache-Control`
 //! (clamped), negative caching of failures, a per-host rate limit and a cap
 //! on concurrent fetches, so a flood of requests cannot turn this server
-//! into a traffic source.
+//! into a traffic source. Clients that are already known have a cache and
+//! limits of their own, which lookups of other URLs cannot use up.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -325,6 +326,8 @@ pub enum CimdError {
     RateLimited,
 }
 
+/// Bounds on fetching and caching. They apply once to known clients and once
+/// to all others, so the most this server sends is twice each limit.
 #[derive(Debug, Clone)]
 pub struct CimdLimits {
     /// Freshness when the origin gives none, and the bounds applied when it
@@ -376,40 +379,72 @@ struct State {
     outbound: VecDeque<Instant>,
 }
 
-pub struct CimdResolver {
-    fetcher: Arc<dyn CimdDocumentFetcher>,
-    limits: CimdLimits,
+/// One set of clients with its own cache, limits and concurrent fetches.
+struct Pool {
     state: Mutex<State>,
     in_flight: Semaphore,
 }
 
+impl Pool {
+    fn new(limits: &CimdLimits) -> Self {
+        Self {
+            state: Mutex::new(State::default()),
+            in_flight: Semaphore::new(limits.max_concurrent_fetches),
+        }
+    }
+
+    fn cached(&self, client_id: &str) -> Option<Result<CimdMetadata, CimdError>> {
+        let state = self.state.lock().unwrap();
+        let entry = state.cache.get(client_id)?;
+        (entry.expires > Instant::now()).then(|| match &entry.value {
+            Cached::Metadata(m) => Ok(m.clone()),
+            Cached::Failure(e) => Err(e.clone()),
+        })
+    }
+}
+
+pub struct CimdResolver {
+    fetcher: Arc<dyn CimdDocumentFetcher>,
+    limits: CimdLimits,
+    known: Pool,
+    other: Pool,
+}
+
 impl CimdResolver {
     pub fn new(fetcher: Arc<dyn CimdDocumentFetcher>, limits: CimdLimits) -> Self {
-        let in_flight = Semaphore::new(limits.max_concurrent_fetches);
         Self {
             fetcher,
+            known: Pool::new(&limits),
+            other: Pool::new(&limits),
             limits,
-            state: Mutex::new(State::default()),
-            in_flight,
         }
     }
 
     /// Resolves `client_id` to validated metadata, from cache when fresh.
     pub async fn resolve(&self, client_id: &str) -> Result<CimdMetadata, CimdError> {
+        self.resolve_in(&self.other, client_id).await
+    }
+
+    /// [`Self::resolve`] for a client that a stored client or a resource's
+    /// allowlist vouches for. Lookups through `resolve` do not count against
+    /// its limits. Never call it for a URL only the request names.
+    pub async fn resolve_known(&self, client_id: &str) -> Result<CimdMetadata, CimdError> {
+        self.resolve_in(&self.known, client_id).await
+    }
+
+    async fn resolve_in(&self, pool: &Pool, client_id: &str) -> Result<CimdMetadata, CimdError> {
         let url =
             validate_cimd_client_id(client_id).map_err(|m| CimdError::Invalid(m.to_string()))?;
         let host = url.host_str().unwrap_or_default().to_string();
-        let _permit = {
-            let mut state = self.state.lock().unwrap();
-            let now = Instant::now();
-            if let Some(entry) = state.cache.get(client_id)
-                && entry.expires > now
-            {
-                return match &entry.value {
-                    Cached::Metadata(m) => Ok(m.clone()),
-                    Cached::Failure(e) => Err(e.clone()),
-                };
+        // Both caches: a client can have become known since it was fetched.
+        for pool in [&self.known, &self.other] {
+            if let Some(cached) = pool.cached(client_id) {
+                return cached;
             }
+        }
+        let _permit = {
+            let mut state = pool.state.lock().unwrap();
+            let now = Instant::now();
             // Rate limit what would reach the network.
             while state
                 .outbound
@@ -432,7 +467,7 @@ impl CimdResolver {
             if hits.len() >= self.limits.host_burst {
                 return Err(CimdError::RateLimited);
             }
-            let permit = self
+            let permit = pool
                 .in_flight
                 .try_acquire()
                 .map_err(|_| CimdError::RateLimited)?;
@@ -477,7 +512,7 @@ impl CimdResolver {
             ),
         };
         if let Some((value, ttl)) = entry {
-            let mut state = self.state.lock().unwrap();
+            let mut state = pool.state.lock().unwrap();
             self.insert(&mut state, client_id.to_string(), value, ttl);
         }
         result
@@ -785,6 +820,66 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn known_clients_have_limits_of_their_own() {
+        let limits = CimdLimits {
+            outbound_burst: 4,
+            host_burst: 2,
+            ..CimdLimits::default()
+        };
+        let url = |i: usize| format!("https://app.example/c{i}.json");
+        let f = counting(ok_doc(Some(Duration::ZERO)));
+        let r = CimdResolver::new(f.clone(), limits);
+        // Use up the host's share, then the overall budget.
+        for i in 0..2 {
+            r.resolve(&url(i)).await.unwrap();
+            r.resolve(&format!("https://h{i}.example/c.json")).await.unwrap();
+        }
+        assert_eq!(r.resolve(ID).await, Err(CimdError::RateLimited));
+
+        // Known clients still resolve, within the same bounds.
+        r.resolve_known(ID).await.unwrap();
+        r.resolve_known(ID).await.unwrap();
+        assert_eq!(r.resolve_known(ID).await, Err(CimdError::RateLimited));
+        assert_eq!(f.calls.load(Ordering::SeqCst), 6);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cached_document_serves_a_client_that_becomes_known() {
+        let f = counting(ok_doc(None));
+        let r = CimdResolver::new(f.clone(), CimdLimits::default());
+        r.resolve(ID).await.unwrap();
+        r.resolve_known(ID).await.unwrap();
+        assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn slow_lookups_do_not_hold_up_known_clients() {
+        struct Slow;
+        #[async_trait]
+        impl CimdDocumentFetcher for Slow {
+            async fn fetch(&self, url: &url::Url) -> Result<FetchedDocument, FetchError> {
+                if url.as_str() != ID {
+                    std::future::pending::<()>().await;
+                }
+                ok_doc(None)(url)
+            }
+        }
+        let limits = CimdLimits {
+            max_concurrent_fetches: 1,
+            ..CimdLimits::default()
+        };
+        let r = Arc::new(CimdResolver::new(Arc::new(Slow), limits));
+        let slow = tokio::spawn({
+            let r = Arc::clone(&r);
+            async move { r.resolve("https://slow.example/c.json").await }
+        });
+        tokio::task::yield_now().await;
+        assert_eq!(r.resolve(ID).await, Err(CimdError::RateLimited));
+        r.resolve_known(ID).await.unwrap();
+        slow.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn the_cache_is_bounded() {
         let f = counting(ok_doc(None));
         let limits = CimdLimits {
@@ -798,7 +893,7 @@ mod tests {
                 .await
                 .unwrap();
         }
-        assert!(r.state.lock().unwrap().cache.len() <= 4);
+        assert!(r.other.state.lock().unwrap().cache.len() <= 4);
     }
 
     // --- the HTTP fetcher against a local server ---------------------------

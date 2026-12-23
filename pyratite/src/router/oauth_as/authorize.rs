@@ -389,12 +389,20 @@ async fn resolve_cimd_client(
         return Err(page(OauthErrorCode::InvalidTarget, INELIGIBLE_TARGET));
     }
     // A revoked client stays revoked, whatever its document now says.
-    match state.engine.cimd_client_is_revoked(client_id).await {
-        Ok(false) => {}
-        Ok(true) => return Err(page(OauthErrorCode::InvalidClient, "unknown client")),
+    let stored = match state.engine.cimd_client_is_revoked(client_id).await {
+        Ok(Some(true)) => return Err(page(OauthErrorCode::InvalidClient, "unknown client")),
+        Ok(revoked) => revoked.is_some(),
         Err(e) => return Err(page(OauthErrorCode::ServerError, &server_error_text(&e))),
-    }
-    match state.cimd.resolve(client_id).await {
+    };
+    // Known clients are fetched under limits of their own, so requests that
+    // name arbitrary URLs on an open resource cannot hold them up.
+    let known = stored || resource.allowed_cimd_client_ids.iter().any(|id| id == client_id);
+    let resolved = if known {
+        state.cimd.resolve_known(client_id).await
+    } else {
+        state.cimd.resolve(client_id).await
+    };
+    match resolved {
         Ok(metadata) => Ok((OauthClient::from_cimd(&metadata, &resource), metadata)),
         Err(CimdError::Invalid(reason)) => Err(page(
             OauthErrorCode::InvalidClient,

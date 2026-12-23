@@ -343,8 +343,10 @@ pub(super) async fn upsert_cimd_client(
 
 impl Engine {
     /// Whether a CIMD client's row is a revocation tombstone. Lets the
-    /// authorize endpoint refuse before any network fetch.
-    pub async fn cimd_client_is_revoked(&self, client_id: &str) -> Result<bool, AuthError> {
+    /// authorize endpoint refuse before any network fetch. `None` when there
+    /// is no row: nobody has reached the consent screen with this client, or
+    /// it was swept as unused.
+    pub async fn cimd_client_is_revoked(&self, client_id: &str) -> Result<Option<bool>, AuthError> {
         let mut conn = self.conn().await?;
         let revoked: Option<Option<chrono::DateTime<Utc>>> = oauth_client::table
             .find(client_id)
@@ -353,7 +355,7 @@ impl Engine {
             .await
             .optional()
             .map_err(|e| AuthError::Internal(e.into()))?;
-        Ok(revoked.flatten().is_some())
+        Ok(revoked.map(|at| at.is_some()))
     }
 
     /// Brings the stored grant types of a CIMD client in line with its

@@ -407,6 +407,55 @@ async fn open_resources_share_the_outbound_fetch_budget() {
     assert_eq!(docs.fetches(), limit);
 }
 
+/// Lookups of other URLs, on the same host or in total, leave the clients
+/// alone that are stored or allowlisted, even when nothing is cached.
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn known_clients_authorize_when_the_fetch_budget_is_used_up() {
+    let docs = CimdDocs::new();
+    let h = harness_cimd(&docs).await;
+    let id = |name: &str| format!("https://app{}.cimd.test/{name}.json", h.suffix);
+    let (stored, listed, new) = (id("stored"), id("listed"), id("new"));
+    for id in [&stored, &listed, &new] {
+        docs.publish_default(id);
+    }
+    allow(&h, &[&listed]).await;
+    let uri = format!("/v1/oauth/resources/{}", percent_encode(&h.resource_uri));
+    let opened = call(&h, "PATCH", &uri, &h.service_token, Some(json!({ "cimd_open": true }))).await;
+    assert_eq!(opened.status(), StatusCode::OK);
+    diesel::insert_into(oauth_client::table)
+        .values((
+            oauth_client::client_id.eq(&stored),
+            oauth_client::client_name.eq("CIMD app"),
+            oauth_client::redirect_uris.eq(vec![CLIENT_REDIRECT].db()),
+            oauth_client::registration_source.eq("cimd"),
+            oauth_client::scope_ceiling_explicit.eq(false),
+        ))
+        .execute(&mut db(&h).await)
+        .await
+        .unwrap();
+
+    let limits = pyratite::router::CimdLimits::default();
+    for i in 0..limits.host_burst {
+        authorize(&h, &id(&format!("missing{i}")), None).await;
+    }
+    for i in limits.host_burst..limits.outbound_burst {
+        authorize(&h, &cimd_url(&h, &format!("missing{i}")), None).await;
+    }
+    assert_eq!(docs.fetches(), limits.outbound_burst);
+
+    let elsewhere = cimd_url(&h, "elsewhere");
+    for id in [&new, &elsewhere] {
+        let response = authorize(&h, id, None).await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{id}");
+    }
+    for id in [&stored, &listed] {
+        let response = authorize(&h, id, None).await;
+        assert_eq!(response.status(), StatusCode::SEE_OTHER, "{id}");
+    }
+    assert_eq!(docs.fetches(), limits.outbound_burst + 2);
+}
+
 #[tokio::test]
 #[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn documents_that_do_not_validate_are_refused_and_leave_no_row() {
