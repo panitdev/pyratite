@@ -132,10 +132,53 @@ impl Engine {
         Ok(list)
     }
 
+    /// Whether `token` belongs to a browser session that has not ended.
+    pub async fn browser_session_is_live(
+        &self,
+        token: &BrowserSessionToken,
+    ) -> Result<bool, AuthError> {
+        Ok(live_browser(&mut *self.conn().await?, token).await?.is_some())
+    }
+
     /// Create an empty browser session with its own bounded lifetime.
     pub async fn create_browser_session(&self) -> Result<IssuedBrowserSession, AuthError> {
         let mut conn = self.conn().await?;
         create_browser_session_conn(&mut conn).await
+    }
+}
+
+/// The browser session `token` belongs to, unless it has ended. Not locked.
+pub(crate) async fn live_browser(
+    conn: &mut DbConn,
+    token: &BrowserSessionToken,
+) -> Result<Option<Uuid>, AuthError> {
+    Ok(browser_session::table
+        .filter(browser_session::token_hash.eq(token.hash()))
+        .filter(browser_session::revoked_at.is_null())
+        .filter(browser_session::expires_at.gt(Utc::now()))
+        .select(browser_session::id)
+        .first(conn)
+        .await
+        .optional()?)
+}
+
+/// The browser token a request to a login flow counts as carrying. A plain
+/// sign-in that began outside any browser session disregards one that is of no
+/// use; a usable one still means the flow is not this browser's.
+pub(crate) async fn flow_token<'a>(
+    conn: &mut DbConn,
+    flow: &crate::models::LoginFlowRow,
+    token: Option<&'a BrowserSessionToken>,
+) -> Result<Option<&'a BrowserSessionToken>, AuthError> {
+    match token {
+        Some(token)
+            if flow.bound_browser_id.is_none()
+                && flow.login_intent != "add_account"
+                && live_browser(conn, token).await?.is_none() =>
+        {
+            Ok(None)
+        }
+        token => Ok(token),
     }
 }
 

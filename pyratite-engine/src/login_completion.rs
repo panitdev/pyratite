@@ -112,6 +112,7 @@ impl Engine {
                 if !correct_step {
                     return Err(AuthError::InvalidToken);
                 }
+                let token = crate::browser_session::flow_token(conn, &flow, token).await?;
                 let bound_username = flow.username.as_deref().ok_or(AuthError::InvalidToken)?;
                 let mut browser_cookie = None;
                 // Whether this login is the first in its browser session.

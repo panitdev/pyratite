@@ -140,7 +140,8 @@ fn totp(secret: &str, step: u64) -> String {
     totp.generate(chrono::Utc::now().timestamp() as u64 + step * 30)
 }
 
-/// `cookie` reaches none of `accounts` and cannot start a login.
+/// `cookie` reaches none of `accounts`. A login can start with it, but only
+/// outside the browser session it was for.
 async fn assert_retired(browser: &Browser, cookie: &str, accounts: &[&str]) {
     let mut old = browser.holding(cookie);
     assert_eq!(old.accounts().await, (vec![], None));
@@ -148,9 +149,9 @@ async fn assert_retired(browser: &Browser, cookie: &str, accounts: &[&str]) {
     for account in accounts {
         assert_eq!(old.whoami(Some(account)).await, StatusCode::UNAUTHORIZED);
     }
-    for login in [SIGN_IN, ADD_ACCOUNT] {
+    for (login, status) in [(SIGN_IN, StatusCode::OK), (ADD_ACCOUNT, StatusCode::UNAUTHORIZED)] {
         let response = old.call("GET", login, None, None).await;
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(response.status(), status);
     }
     assert_eq!(old.cookie.as_deref(), Some(cookie), "nothing replaced the old cookie");
 }

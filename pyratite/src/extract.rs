@@ -90,29 +90,53 @@ pub(crate) async fn resolve_request_parts(
     Ok(resolved)
 }
 
-// Inspect the wire names before CookieJar drops undecodable values or fields.
-pub(crate) fn browser_cookie(
-    headers: &http::HeaderMap,
-) -> Result<Option<BrowserSessionToken>, AuthError> {
-    let mut found = None;
+/// Each browser cookie sent, in order; `None` for a malformed one. Read from
+/// the wire, because `CookieJar` drops undecodable values and repeated names.
+fn browser_cookies(headers: &http::HeaderMap) -> Vec<Option<BrowserSessionToken>> {
+    let mut found = Vec::new();
     for header in headers.get_all(http::header::COOKIE) {
         for pair in header.as_bytes().split(|byte| *byte == b';') {
             let mut fields = pair.trim_ascii().splitn(2, |byte| *byte == b'=');
             if fields.next().unwrap_or_default().trim_ascii() != BROWSER_COOKIE.as_bytes() {
                 continue;
             }
-            if found.is_some() {
-                return Err(AuthError::InvalidToken);
-            }
-            let token = fields
-                .next()
-                .and_then(|raw| std::str::from_utf8(raw).ok())
-                .and_then(BrowserSessionToken::from_raw)
-                .ok_or(AuthError::InvalidToken)?;
-            found = Some(token);
+            found.push(
+                fields
+                    .next()
+                    .and_then(|raw| std::str::from_utf8(raw).ok())
+                    .and_then(BrowserSessionToken::from_raw),
+            );
         }
     }
-    Ok(found)
+    found
+}
+
+/// How many browser cookies the request carries, usable or not.
+#[cfg(feature = "router")]
+pub(crate) fn browser_cookie_count(headers: &http::HeaderMap) -> usize {
+    browser_cookies(headers).len()
+}
+
+/// The credential in the browser cookie. A malformed cookie, or more than one,
+/// is `InvalidToken`: neither may fall back to another credential, and there
+/// is no telling which of several is this browser's own. Sign-in is the way
+/// out of both; it reads the cookie with [`sign_in_browser_cookie`].
+pub(crate) fn browser_cookie(
+    headers: &http::HeaderMap,
+) -> Result<Option<BrowserSessionToken>, AuthError> {
+    match browser_cookies(headers).as_mut_slice() {
+        [] => Ok(None),
+        [token] => token.take().map(Some).ok_or(AuthError::InvalidToken),
+        _ => Err(AuthError::InvalidToken),
+    }
+}
+
+/// [`browser_cookie`] for the login flow. A cookie it cannot read is a token
+/// no browser session has, which the engine disregards for a plain sign-in and
+/// refuses for anything else.
+#[cfg(feature = "router")]
+pub(crate) fn sign_in_browser_cookie(headers: &http::HeaderMap) -> Option<BrowserSessionToken> {
+    browser_cookie(headers).unwrap_or_else(|_| Some(BrowserSessionToken::generate()))
 }
 
 pub(crate) async fn resolve_request(

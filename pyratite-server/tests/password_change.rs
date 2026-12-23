@@ -479,7 +479,7 @@ async fn a_password_change_keeps_the_other_accounts_in_the_browser() {
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     assert!(single.0.is_empty(), "both cookies are cleared");
     let login = Browser(old)
-        .call(&h, "GET", "/v1/login", None, json!({}))
+        .call(&h, "GET", add, None, json!({}))
         .await;
     assert_eq!(
         login.status(),

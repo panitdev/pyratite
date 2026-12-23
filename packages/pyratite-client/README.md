@@ -129,6 +129,8 @@ In multi-account mode, `logout()` signs out the client’s pinned account or the
 
 Every completed login replaces the browser’s cookie, and the previous one stops working at once. A request that was already in flight with it returns HTTP 401 and can be repeated. `logoutAll()` is the exception: for five minutes after a login it also works with the cookie that login replaced.
 
+A browser cookie that is malformed, repeated, expired or signed out grants nothing: requests with it return HTTP 401. It does not block a plain sign-in, which replaces it, or clears it when multi-account is off. Adding an account needs a browser session that is still valid.
+
 ```ts
 const work = new PyratiteClient({ baseUrl: pyratite.baseUrl, accountId: workAccountId });
 await work.logout();     // Sign out of this account.

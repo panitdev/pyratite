@@ -1,3 +1,5 @@
+use axum::http::{HeaderMap, HeaderName, header::SET_COOKIE};
+use axum::response::AppendHeaders;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 
 /// Sets `Domain` to `domain`, or leaves the cookie host-only when `domain` is
@@ -28,6 +30,24 @@ pub(crate) fn removal_cookie(domain: &str) -> Cookie<'static> {
         .secure(true)
         .build();
     scoped(cookie, domain)
+}
+
+pub(crate) fn browser_removal_cookie(domain: &str) -> Cookie<'static> {
+    let mut cookie = removal_cookie(domain);
+    cookie.set_name(crate::extract::BROWSER_COOKIE);
+    cookie
+}
+
+/// Clears a host-only browser cookie when the request carries more than one.
+/// Setting the cookie for `domain` leaves it in place, for example after a
+/// deployment gained a cookie domain, and two together are refused. Not a
+/// `CookieJar`, which holds one cookie per name. Put it before the jar.
+pub(crate) fn clear_duplicate_browser_cookie(
+    headers: &HeaderMap,
+    domain: &str,
+) -> AppendHeaders<Option<(HeaderName, String)>> {
+    let duplicate = !domain.is_empty() && crate::extract::browser_cookie_count(headers) > 1;
+    AppendHeaders(duplicate.then(|| (SET_COOKIE, browser_removal_cookie("").to_string())))
 }
 
 #[cfg(test)]

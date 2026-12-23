@@ -33,6 +33,9 @@ impl Engine {
             .await
     }
 
+    /// Starts a login in the browser session `token` belongs to. A plain
+    /// sign-in with a token that belongs to none starts outside any; adding an
+    /// account with one is `InvalidToken`.
     pub async fn create_browser_login_flow(
         &self,
         return_to: Option<&str>,
@@ -40,21 +43,15 @@ impl Engine {
         token: Option<&BrowserSessionToken>,
         legacy: Option<&SessionToken>,
     ) -> Result<FlowInfo, AuthError> {
-        use crate::schema::browser_session as browser;
         let bound = match token {
-            Some(token) => Some(
-                browser::table
-                    .filter(browser::token_hash.eq(token.hash()))
-                    .filter(browser::revoked_at.is_null())
-                    .filter(browser::expires_at.gt(Utc::now()))
-                    .select(browser::id)
-                    .first(&mut self.conn().await?)
-                    .await
-                    .optional()?
-                    .ok_or(AuthError::InvalidToken)?,
-            ),
+            Some(token) => {
+                crate::browser_session::live_browser(&mut *self.conn().await?, token).await?
+            }
             None => None,
         };
+        if add_account && token.is_some() && bound.is_none() {
+            return Err(AuthError::InvalidToken);
+        }
         let legacy_id = if add_account && bound.is_none() {
             let session = self
                 .verify_session(legacy.ok_or(AuthError::InvalidToken)?)
@@ -162,6 +159,7 @@ impl Engine {
             return Err(AuthError::NotFound);
         }
 
+        let token = crate::browser_session::flow_token(&mut conn, &row, token).await?;
         match (row.bound_browser_id, token) {
             (Some(bound), Some(token)) => {
                 browser::table

@@ -38,7 +38,13 @@ pub(super) async fn start_request(
     scopes: &[String],
     force_picker: bool,
 ) -> Result<Response, ApiError> {
-    let existing = chooser_credential(headers)?;
+    // A browser cookie that cannot be used is replaced, as in a plain sign-in.
+    // Nothing else is tried in its place while the browser still sends it.
+    let existing = match crate::extract::sign_in_browser_cookie(headers) {
+        Some(token) if !state.engine.browser_session_is_live(&token).await? => None,
+        Some(token) => Some(ChooserCredential::Browser(token)),
+        None => chooser_credential(headers)?,
+    };
     let mut jar = CookieJar::new();
     let token = match existing {
         Some(token) => token,
@@ -78,7 +84,9 @@ pub(super) async fn start_request(
     } else {
         chooser_login_url(state, &token, &id).await?
     };
-    Ok((jar, Redirect::to(&target)).into_response())
+    let duplicate =
+        super::super::cookie::clear_duplicate_browser_cookie(headers, &state.cookie_domain);
+    Ok((duplicate, jar, Redirect::to(&target)).into_response())
 }
 
 async fn chooser_login_url(

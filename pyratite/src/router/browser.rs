@@ -16,14 +16,17 @@ use serde_json::json;
 use pyratite_engine::{Directory, Engine, VerifiedLogin};
 use tracing::warn;
 
-use super::cookie::{removal_cookie, session_cookie};
+use super::cookie::{
+    browser_removal_cookie, clear_duplicate_browser_cookie, removal_cookie, session_cookie,
+};
 use super::cors;
 use super::csrf::check_flow_csrf;
 use super::error::ApiError;
 use super::rate_limit::RateLimiter;
 use super::trusted_proxy::{TrustedClientIp, TrustedProxyState, trusted_proxy};
 use crate::extract::{
-    ACCOUNT_HEADER, ResolvedSession, browser_cookie, require_header_csrf, resolve_request_parts,
+    ACCOUNT_HEADER, ResolvedSession, browser_cookie, browser_cookie_count, require_header_csrf,
+    resolve_request_parts, sign_in_browser_cookie,
 };
 use crate::traits::AuthProvider;
 use crate::*;
@@ -32,6 +35,16 @@ fn legacy_cookie(headers: &HeaderMap) -> Option<SessionToken> {
     CookieJar::from_headers(headers)
         .get("pyratite_session")
         .and_then(|cookie| SessionToken::from_raw(cookie.value()))
+}
+
+/// The browser session a login flow request belongs to. Without multi-account
+/// there are none, whatever cookie an earlier configuration left behind.
+fn flow_browser(state: &EmbeddedState, headers: &HeaderMap) -> Option<BrowserSessionToken> {
+    if state.multi_account {
+        sign_in_browser_cookie(headers)
+    } else {
+        None
+    }
 }
 
 /// Server-wide expectation of which factors a user should have enrolled. A
@@ -441,19 +454,18 @@ async fn start_login(
         }
     };
 
-    let token = browser_cookie(&headers)?;
     let flow = if state.multi_account {
         state
             .engine
             .create_browser_login_flow(
                 return_to,
                 query.intent.is_some(),
-                token.as_ref(),
+                flow_browser(&state, &headers).as_ref(),
                 legacy_cookie(&headers).as_ref(),
             )
             .await?
     } else {
-        if query.intent.is_some() || token.is_some() {
+        if query.intent.is_some() {
             return Err(AuthError::Forbidden.into());
         }
         state.engine.create_login_flow(return_to).await?
@@ -485,7 +497,7 @@ async fn get_flow(
         .engine
         .get_browser_login_flow(
             &id,
-            browser_cookie(&headers)?.as_ref(),
+            flow_browser(&state, &headers).as_ref(),
             legacy_cookie(&headers).as_ref(),
         )
         .await?;
@@ -517,7 +529,7 @@ async fn identify(
         .engine
         .get_browser_login_flow(
             &id,
-            browser_cookie(&headers)?.as_ref(),
+            flow_browser(&state, &headers).as_ref(),
             legacy_cookie(&headers).as_ref(),
         )
         .await?;
@@ -575,7 +587,7 @@ async fn submit_password(
         .engine
         .get_browser_login_flow(
             &id,
-            browser_cookie(&headers)?.as_ref(),
+            flow_browser(&state, &headers).as_ref(),
             legacy_cookie(&headers).as_ref(),
         )
         .await?;
@@ -668,7 +680,7 @@ async fn finish_login(
         .finish_login_flow(
             flow_id,
             csrf,
-            browser_cookie(headers)?.as_ref(),
+            flow_browser(state, headers).as_ref(),
             legacy_cookie(headers).as_ref(),
             state.multi_account,
             verified,
@@ -695,6 +707,10 @@ async fn finish_login(
             &state.cookie_domain,
             state.session_ttl.as_secs() as i64,
         ));
+        // It would take precedence over the session just issued.
+        if browser_cookie_count(headers) > 0 {
+            jar = jar.add(browser_removal_cookie(&state.cookie_domain));
+        }
     }
     let policy = policy_from_status(state.factor_policy, completed.factor_status);
     let mut body = json!({ "return_to": return_to, "session": issued.session, "policy": policy });
@@ -730,7 +746,8 @@ async fn finish_login(
             body["account_id"] = json!(account);
         }
     }
-    Ok((jar, Json(body)).into_response())
+    let duplicate = clear_duplicate_browser_cookie(headers, &state.cookie_domain);
+    Ok((duplicate, jar, Json(body)).into_response())
 }
 
 /// The soft-policy compliance block surfaced to the frontend.
@@ -775,7 +792,7 @@ async fn submit_totp(
         .engine
         .get_browser_login_flow(
             &id,
-            browser_cookie(&headers)?.as_ref(),
+            flow_browser(&state, &headers).as_ref(),
             legacy_cookie(&headers).as_ref(),
         )
         .await?;
@@ -834,7 +851,7 @@ async fn submit_passphrase(
         .engine
         .get_browser_login_flow(
             &id,
-            browser_cookie(&headers)?.as_ref(),
+            flow_browser(&state, &headers).as_ref(),
             legacy_cookie(&headers).as_ref(),
         )
         .await?;
@@ -902,7 +919,7 @@ async fn submit_recover(
         .engine
         .get_browser_login_flow(
             &id,
-            browser_cookie(&headers)?.as_ref(),
+            flow_browser(&state, &headers).as_ref(),
             legacy_cookie(&headers).as_ref(),
         )
         .await?;
@@ -1192,7 +1209,7 @@ async fn submit_register(
         .engine
         .get_browser_login_flow(
             &id,
-            browser_cookie(&headers)?.as_ref(),
+            flow_browser(&state, &headers).as_ref(),
             legacy_cookie(&headers).as_ref(),
         )
         .await?;
@@ -1352,19 +1369,13 @@ async fn remove_browser_account(
 }
 
 /// The answer to an account leaving the browser. The cookie is cleared when
-/// that ended the browser session: a revoked cookie cannot start a login.
+/// that ended the browser session: a revoked cookie is of no more use.
 fn account_removed(state: &EmbeddedState, ended: bool) -> Response {
     let mut jar = CookieJar::new();
     if ended {
         jar = jar.add(browser_removal_cookie(&state.cookie_domain));
     }
     (jar, StatusCode::NO_CONTENT).into_response()
-}
-
-fn browser_removal_cookie(domain: &str) -> Cookie<'static> {
-    let mut cookie = removal_cookie(domain);
-    cookie.set_name(crate::extract::BROWSER_COOKIE);
-    cookie
 }
 
 async fn logout_all(
