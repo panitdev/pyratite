@@ -71,6 +71,16 @@ Earlier versions started without a pepper, or with an example value, and gave no
 
 Rust applications that build `EmbeddedConfig` field by field must add the new field `dev: false`. It is `true` only for development, where it allows the public pepper; `EmbeddedConfig::dev()` sets it.
 
+## Settings that do not parse
+
+`pyratite-server` does not start when a flag, a lifetime or the factor policy has a value it does not know, and the message names the setting. An empty value counts as unset. The `PYRATITE_OAUTH_*` settings are read only when `PYRATITE_OAUTH_ISSUER` is set.
+
+- **Flags**, such as `PYRATITE_MULTI_ACCOUNT` and `PYRATITE_OAUTH_REQUIRE_RESOURCE`: `1` or `true` for on; `0`, `false`, `no` or `off` for off. Case does not matter. `yes` and `on` are refused, because earlier versions read them as off.
+- **Lifetimes**, such as `PYRATITE_SESSION_TTL_HOURS`: a whole number of at least 1 in the unit that ends the name.
+- **`PYRATITE_FACTOR_POLICY`**: `none`, `totp`, `passphrase` or `both`, in lower case.
+
+`serve` logs warnings and errors to its output. Set `RUST_LOG`, for example to `info`, for more or less.
+
 ## One process per database file
 
 Run exactly one `pyratite-server serve` against a SQLite file. Two servers cannot share it, whether as replicas, as two containers on one volume, or as the old and new version overlapping during a deploy. Deploy by stopping the old container before starting the new one (Kubernetes `strategy: Recreate`, not a rolling update). If you need more than one server, use PostgreSQL.

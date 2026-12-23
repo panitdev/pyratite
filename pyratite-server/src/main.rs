@@ -27,10 +27,13 @@ enum Cli {
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
-    // `dev` logs at info unless RUST_LOG says otherwise, so its development
-    // warning and listening address show without any configuration.
-    let filter = match (&cli, std::env::var_os("RUST_LOG")) {
+    // Unless RUST_LOG says otherwise, `dev` logs at info, so its development
+    // warning and listening address show without any configuration, and
+    // `serve` at warn, for its warnings about the configuration.
+    let rust_log = std::env::var_os("RUST_LOG").filter(|value| !value.is_empty());
+    let filter = match (&cli, rust_log) {
         (Cli::Dev(_), None) => EnvFilter::new("info"),
+        (Cli::Serve(_), None) => EnvFilter::new("warn"),
         _ => EnvFilter::from_default_env(),
     };
     tracing_subscriber::fmt().with_env_filter(filter).init();

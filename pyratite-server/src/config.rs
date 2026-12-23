@@ -110,6 +110,48 @@ fn surge_fallback(get: impl Fn(&str) -> Option<String>, key: &str) -> Option<Str
     Some(value)
 }
 
+const SECOND: Duration = Duration::from_secs(1);
+const HOUR: Duration = Duration::from_secs(3600);
+const DAY: Duration = Duration::from_secs(86_400);
+/// Far beyond any use, and small enough to add to a date.
+const LONGEST_DURATION: Duration = Duration::from_secs(100 * 365 * 86_400);
+
+/// `value`, the number of `unit`s set for `key`. Unset and empty mean
+/// `default`.
+fn parse_duration(
+    key: &str,
+    value: Option<String>,
+    unit: Duration,
+    default: u64,
+) -> anyhow::Result<Duration> {
+    let max = LONGEST_DURATION.as_secs() / unit.as_secs();
+    let count = match value.as_deref() {
+        None | Some("") => default,
+        Some(value) => value
+            .parse()
+            .ok()
+            .filter(|count| (1..=max).contains(count))
+            .ok_or_else(|| {
+                anyhow::anyhow!("{key} must be a whole number from 1 to {max}, not {value:?}")
+            })?,
+    };
+    Ok(Duration::from_secs(count * unit.as_secs()))
+}
+
+/// The flag `value` set for `key`. Unset and empty mean `default`.
+///
+/// `yes` and `on` are refused rather than read as true: they used to mean
+/// false, and must not turn something on in an existing deployment.
+fn parse_flag(key: &str, value: Option<String>, default: bool) -> anyhow::Result<bool> {
+    let value = value.unwrap_or_default();
+    match value.to_ascii_lowercase().as_str() {
+        "" => Ok(default),
+        "1" | "true" => Ok(true),
+        "0" | "false" | "no" | "off" => Ok(false),
+        _ => anyhow::bail!("{key} must be 1 or true, or 0, false, no or off, not {value:?}"),
+    }
+}
+
 impl ServerConfig {
     /// The access-token lifetime this process is configured with, if the
     /// authorization server is enabled. Deleting a resource reserves its URI
@@ -135,15 +177,8 @@ impl ServerConfig {
         defaults: &Defaults,
     ) -> anyhow::Result<Self> {
         let get = |key: &str| get(key).or_else(|| surge_fallback(&get, key));
-        let env_u64 = |key: &str, default: u64| -> u64 {
-            get(key).and_then(|v| v.parse().ok()).unwrap_or(default)
-        };
-        let env_flag = |key: &str, default: bool| -> bool {
-            match get(key) {
-                Some(v) => v == "1" || v.eq_ignore_ascii_case("true"),
-                None => default,
-            }
-        };
+        let duration = |key, unit, default| parse_duration(key, get(key), unit, default);
+        let flag = |key, default| parse_flag(key, get(key), default);
         let database_url = SecretString::from(database_url(
             get("DATABASE_URL").unwrap_or_else(|| defaults.database_url.to_string()),
         )?);
@@ -163,17 +198,16 @@ impl ServerConfig {
             (None, Some(origin)) => origin.to_string(),
             (None, None) => pyratite::dev::local_origin(&bind_addr)?,
         };
-        let session_ttl_hours: u64 = get("PYRATITE_SESSION_TTL_HOURS")
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(72);
-        let factor_policy = match get("PYRATITE_FACTOR_POLICY")
-            .unwrap_or_else(|| "none".to_string())
-            .as_str()
-        {
+        let session_ttl_hours =
+            duration("PYRATITE_SESSION_TTL_HOURS", HOUR, 72)?.as_secs() / HOUR.as_secs();
+        let factor_policy = match get("PYRATITE_FACTOR_POLICY").unwrap_or_default().as_str() {
+            "" | "none" => FactorPolicy::None,
             "totp" => FactorPolicy::Totp,
             "passphrase" => FactorPolicy::Passphrase,
             "both" => FactorPolicy::Both,
-            _ => FactorPolicy::None,
+            other => anyhow::bail!(
+                "PYRATITE_FACTOR_POLICY must be none, totp, passphrase or both, not {other:?}"
+            ),
         };
         let session_cors_origins = get("PYRATITE_SESSION_CORS_ORIGINS")
             .map(|v| {
@@ -183,31 +217,28 @@ impl ServerConfig {
                     .collect()
             })
             .unwrap_or_default();
-        let allow_served_inline = env_flag("PYRATITE_ALLOW_SERVED_INLINE", defaults.allow_inline);
+        let allow_served_inline = flag("PYRATITE_ALLOW_SERVED_INLINE", defaults.allow_inline)?;
 
         let oauth_as = match get("PYRATITE_OAUTH_ISSUER") {
             Some(issuer) => {
                 let issuer = validate_issuer(&issuer, &bind_addr)?;
                 Some(OauthAsSettings {
                     issuer,
-                    access_ttl: Duration::from_secs(env_u64(
+                    access_ttl: duration(
                         "PYRATITE_OAUTH_ACCESS_TTL_SECS",
+                        SECOND,
                         DEFAULT_ACCESS_TTL_SECS,
-                    )),
-                    refresh_ttl: Duration::from_secs(
-                        env_u64("PYRATITE_OAUTH_REFRESH_TTL_DAYS", 30) * 86_400,
-                    ),
-                    key_rotation: Duration::from_secs(
-                        env_u64("PYRATITE_OAUTH_KEY_ROTATION_DAYS", 90) * 86_400,
-                    ),
-                    allow_dynamic_registration: env_flag(
+                    )?,
+                    refresh_ttl: duration("PYRATITE_OAUTH_REFRESH_TTL_DAYS", DAY, 30)?,
+                    key_rotation: duration("PYRATITE_OAUTH_KEY_ROTATION_DAYS", DAY, 90)?,
+                    allow_dynamic_registration: flag(
                         "PYRATITE_OAUTH_ALLOW_DYNAMIC_REGISTRATION",
                         false,
-                    ),
-                    require_resource: env_flag("PYRATITE_OAUTH_REQUIRE_RESOURCE", true),
+                    )?,
+                    require_resource: flag("PYRATITE_OAUTH_REQUIRE_RESOURCE", true)?,
                     default_resource: get("PYRATITE_OAUTH_DEFAULT_RESOURCE"),
-                    dcr_ttl: Duration::from_secs(env_u64("PYRATITE_OAUTH_DCR_TTL_DAYS", 30) * 86_400),
-                    enable_oidc: env_flag("PYRATITE_OAUTH_ENABLE_OIDC", true),
+                    dcr_ttl: duration("PYRATITE_OAUTH_DCR_TTL_DAYS", DAY, 30)?,
+                    enable_oidc: flag("PYRATITE_OAUTH_ENABLE_OIDC", true)?,
                     cimd_fetcher: None,
                 })
             }
@@ -232,8 +263,7 @@ impl ServerConfig {
             factor_policy,
             session_cors_origins,
             allow_served_inline,
-            multi_account: get("PYRATITE_MULTI_ACCOUNT")
-                .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")),
+            multi_account: flag("PYRATITE_MULTI_ACCOUNT", false)?,
             oauth_as,
             dev: defaults.dev,
         })
@@ -590,6 +620,106 @@ mod dev_tests {
         assert_eq!(config.pepper.expose_secret(), "mine");
         assert!(!config.embedded_config().dev);
         assert!(!config.allow_served_inline);
+    }
+
+    const ISSUER: (&str, &str) = ("PYRATITE_OAUTH_ISSUER", "https://auth.example.com");
+
+    fn serve_with(vars: &[(&str, &str)]) -> anyhow::Result<ServerConfig> {
+        let base = [DB, ("PYRATITE_PEPPER", "mine"), ISSUER];
+        serve(&[&base, vars].concat())
+    }
+
+    /// `PYRATITE_X` and `SURGE_X`.
+    fn both_names(key: &str) -> [String; 2] {
+        [key.to_string(), key.replace("PYRATITE_", "SURGE_")]
+    }
+
+    #[test]
+    fn flags_accept_known_spellings_and_refuse_others() {
+        type Read = fn(&ServerConfig) -> bool;
+        let flags: [(&str, bool, Read); 5] = [
+            ("PYRATITE_MULTI_ACCOUNT", false, |c| c.multi_account),
+            ("PYRATITE_ALLOW_SERVED_INLINE", false, |c| c.allow_served_inline),
+            ("PYRATITE_OAUTH_ALLOW_DYNAMIC_REGISTRATION", false, |c| {
+                c.oauth_as.as_ref().unwrap().allow_dynamic_registration
+            }),
+            ("PYRATITE_OAUTH_REQUIRE_RESOURCE", true, |c| {
+                c.oauth_as.as_ref().unwrap().require_resource
+            }),
+            ("PYRATITE_OAUTH_ENABLE_OIDC", true, |c| c.oauth_as.as_ref().unwrap().enable_oidc),
+        ];
+        for (key, default, read) in flags {
+            assert_eq!(read(&serve_with(&[]).unwrap()), default, "{key}");
+            for name in both_names(key) {
+                for (value, expected) in [
+                    ("1", true),
+                    ("true", true),
+                    ("TRUE", true),
+                    ("0", false),
+                    ("false", false),
+                    ("False", false),
+                    ("no", false),
+                    ("off", false),
+                    ("", default),
+                ] {
+                    let config = serve_with(&[(&name, value)]).unwrap();
+                    assert_eq!(read(&config), expected, "{name}={value}");
+                }
+                for value in ["yes", "on", "ture", "2"] {
+                    let error = serve_with(&[(&name, value)]).err().unwrap().to_string();
+                    assert!(error.contains(key) && error.contains(value), "{error}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn durations_are_whole_numbers_in_range() {
+        type Read = fn(&ServerConfig) -> u64;
+        let durations: [(&str, u64, Read); 5] = [
+            ("PYRATITE_SESSION_TTL_HOURS", 3600, |c| c.session_ttl().as_secs()),
+            ("PYRATITE_OAUTH_ACCESS_TTL_SECS", 1, |c| {
+                c.oauth_as.as_ref().unwrap().access_ttl.as_secs()
+            }),
+            ("PYRATITE_OAUTH_REFRESH_TTL_DAYS", 86_400, |c| {
+                c.oauth_as.as_ref().unwrap().refresh_ttl.as_secs()
+            }),
+            ("PYRATITE_OAUTH_KEY_ROTATION_DAYS", 86_400, |c| {
+                c.oauth_as.as_ref().unwrap().key_rotation.as_secs()
+            }),
+            ("PYRATITE_OAUTH_DCR_TTL_DAYS", 86_400, |c| {
+                c.oauth_as.as_ref().unwrap().dcr_ttl.as_secs()
+            }),
+        ];
+        for (key, unit, read) in durations {
+            let default = read(&serve_with(&[]).unwrap());
+            for name in both_names(key) {
+                assert_eq!(read(&serve_with(&[(&name, "7")]).unwrap()), 7 * unit, "{name}");
+                assert_eq!(read(&serve_with(&[(&name, "")]).unwrap()), default, "{name}");
+                for value in ["72h", "-1", "1.5", "0", "18446744073709551615"] {
+                    let error = serve_with(&[(&name, value)]).err().unwrap().to_string();
+                    assert!(error.contains(key) && error.contains(value), "{error}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_factor_policy_is_one_of_four() {
+        use pyratite::router::FactorPolicy::*;
+        for name in both_names("PYRATITE_FACTOR_POLICY") {
+            let with = |value| serve_with(&[(&name, value)]);
+            assert!(matches!(with("").unwrap().factor_policy, None));
+            assert!(matches!(with("none").unwrap().factor_policy, None));
+            assert!(matches!(with("totp").unwrap().factor_policy, Totp));
+            assert!(matches!(with("passphrase").unwrap().factor_policy, Passphrase));
+            assert!(matches!(with("both").unwrap().factor_policy, Both));
+            for value in ["TOTP", "required"] {
+                let error = with(value).err().unwrap().to_string();
+                assert!(error.contains("PYRATITE_FACTOR_POLICY"), "{error}");
+                assert!(error.contains(value), "{error}");
+            }
+        }
     }
 
     #[test]

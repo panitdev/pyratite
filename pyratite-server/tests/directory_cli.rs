@@ -231,3 +231,33 @@ fn commands_refuse_a_missing_empty_or_published_pepper() {
         }
     }
 }
+
+/// `serve` in the environment `vars`, on an address it cannot listen on, so
+/// that it exits once it has started up. Returns all it printed.
+fn serve_until_listening(vars: &[(&str, &str)]) -> String {
+    let db = test_db::TestDb::new();
+    let output = Command::new(env!("CARGO_BIN_EXE_pyratite-server"))
+        .arg("serve")
+        .env("DATABASE_URL", db.url())
+        .env("PYRATITE_PEPPER", "cli-test-pepper")
+        .env("PYRATITE_BIND", "127.0.0.1:99999")
+        .env_remove("RUST_LOG")
+        .envs(vars.iter().copied())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let text = [output.stdout, output.stderr].concat();
+    String::from_utf8(text).unwrap()
+}
+
+#[test]
+#[cfg_attr(feature = "postgres", ignore = "requires Postgres with CREATE DATABASE via DATABASE_URL")]
+fn serve_shows_warnings_unless_told_otherwise() {
+    let warning = "no redirect-mode consumer return_origins are registered";
+    for vars in [&[][..], &[("RUST_LOG", "")]] {
+        let output = serve_until_listening(vars);
+        assert!(output.contains(warning), "{vars:?}: {output}");
+    }
+    let output = serve_until_listening(&[("RUST_LOG", "error")]);
+    assert!(!output.contains(warning), "{output}");
+}
