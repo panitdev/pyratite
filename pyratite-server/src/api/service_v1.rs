@@ -152,7 +152,10 @@ pub(crate) async fn revoke_session(
     require_grant(&auth, "revoke").map_err(|_| AuthError::Forbidden)?;
 
     let token = SessionToken::from_raw(&body.token).ok_or(AuthError::InvalidToken)?;
-    state.provider.revoke_session(&token).await?;
+    if let Some((session, identity)) = state.engine.end_session(&token).await? {
+        let subject = json!({"session_id": session, "identity_id": identity});
+        audit(&state, &auth, "revoke_session", subject, None).await?;
+    }
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -164,7 +167,15 @@ pub(crate) async fn revoke_all_sessions(
     require_grant(&auth, "revoke").map_err(|_| AuthError::Forbidden)?;
 
     let identity_id = IdentityId::from_uuid(id);
-    let revoked = state.provider.revoke_all_sessions(identity_id).await?;
+    let revoked = state.engine.revoke_all_sessions(identity_id).await?;
+    audit(
+        &state,
+        &auth,
+        "revoke_all_sessions",
+        json!({"identity_id": identity_id}),
+        Some(json!({"sessions_revoked": revoked})),
+    )
+    .await?;
     Ok(Json(json!({"revoked": revoked})))
 }
 
@@ -239,9 +250,17 @@ pub(crate) async fn update_profile(
     require_grant(&auth, "identity_write").map_err(|_| AuthError::Forbidden)?;
 
     let identity = state
-        .provider
-        .update_profile(IdentityId::from_uuid(id), patch)
+        .engine
+        .update_profile(IdentityId::from_uuid(id), &patch)
         .await?;
+    audit(
+        &state,
+        &auth,
+        "update_profile",
+        json!({"identity_id": identity.id}),
+        Some(json!({"fields": patch.fields()})),
+    )
+    .await?;
     Ok(Json(serde_json::to_value(&identity).unwrap()))
 }
 
@@ -309,17 +328,7 @@ pub(crate) async fn register(
         .engine
         .create_identity_with_password(directory, req)
         .await?;
-    state
-        .engine
-        .audit(
-            pyratite_engine::audit::AuditActor::Identity {
-                id: identity.id.to_string(),
-            },
-            "register",
-            json!({"identity_id": identity.id}),
-            None,
-        )
-        .await?;
+    audit(&state, &auth, "register", json!({"identity_id": identity.id}), None).await?;
     Ok((
         axum::http::StatusCode::CREATED,
         Json(serde_json::to_value(&identity).unwrap()),
@@ -344,7 +353,14 @@ pub(crate) async fn register_and_authenticate(
         .engine
         .create_identity_and_session_in_directory(directory, req)
         .await?;
-    audit_authentication(&state, &issued, "register_and_authenticate").await?;
+    audit(
+        &state,
+        &auth,
+        "register_and_authenticate",
+        json!({"session_id": issued.session.id, "identity_id": issued.session.identity.id}),
+        None,
+    )
+    .await?;
     Ok((
         axum::http::StatusCode::CREATED,
         Json(json!({
@@ -461,21 +477,17 @@ pub(crate) async fn authenticate_totp(
     Ok(issued_session(&issued))
 }
 
-async fn audit_authentication(
+/// An audit entry with the authenticated service as the actor.
+async fn audit(
     state: &AppState,
-    issued: &IssuedSession,
+    auth: &ServiceAuth,
     action: &str,
+    subject: serde_json::Value,
+    detail: Option<serde_json::Value>,
 ) -> Result<(), AuthError> {
     state
         .engine
-        .audit(
-            pyratite_engine::audit::AuditActor::Identity {
-                id: issued.session.identity.id.to_string(),
-            },
-            action,
-            json!({"session_id": issued.session.id}),
-            None,
-        )
+        .audit(audit_actor(auth), action, subject, detail)
         .await
 }
 
@@ -530,19 +542,49 @@ pub(crate) async fn authenticate_by_link(
 
     validate_link_ref(&body.provider, &body.subject)?;
 
-    // Resolved by the provider, and only on a signup: a returning link
-    // ignores the seed.
-    let seed = pyratite::LinkSeed {
-        identifier: body.seed.identifier,
-        display_name: body.seed.display_name,
-    };
+    // The seed's identifier is resolved only on a signup: a returning link
+    // ignores it.
+    let result = state
+        .engine
+        .authenticate_by_link_identifier(
+            &body.provider,
+            &body.subject,
+            &body.seed.identifier,
+            &body.seed.display_name,
+            state.bare_identifier_directory,
+        )
+        .await;
+    if let Err(error @ AuthError::IdentityDisabled) = &result {
+        let identity = state
+            .engine
+            .resolve_verified_link(&body.provider, &body.subject)
+            .await?;
+        let caller = DirectCaller::Service(auth.service_id);
+        state
+            .engine
+            .audit_failed_login(caller, identity.map(|i| i.id), "link", error)
+            .await?;
+    }
+    let login = result?;
+    let session = &login.issued.session;
+    audit(
+        &state,
+        &auth,
+        if login.created {
+            "register_by_link"
+        } else {
+            "authenticate_by_link"
+        },
+        json!({
+            "session_id": session.id,
+            "identity_id": session.identity.id,
+            "provider": body.provider,
+        }),
+        None,
+    )
+    .await?;
 
-    let auth = state
-        .provider
-        .authenticate_by_link(&body.provider, &body.subject, &seed)
-        .await?;
-
-    let status = if auth.created {
+    let status = if login.created {
         axum::http::StatusCode::CREATED
     } else {
         axum::http::StatusCode::OK
@@ -551,9 +593,9 @@ pub(crate) async fn authenticate_by_link(
     Ok((
         status,
         Json(json!({
-            "session": serde_json::to_value(&auth.issued.session).unwrap(),
-            "token": auth.issued.token.expose_secret(),
-            "created": auth.created,
+            "session": serde_json::to_value(&login.issued.session).unwrap(),
+            "token": login.issued.token.expose_secret(),
+            "created": login.created,
         })),
     ))
 }
@@ -577,7 +619,7 @@ pub(crate) async fn link_identity(
     validate_link_ref(&body.provider, &body.subject)?;
 
     let link = state
-        .provider
+        .engine
         .link_identity(
             IdentityId::from_uuid(id),
             &body.provider,
@@ -585,6 +627,19 @@ pub(crate) async fn link_identity(
             body.verified,
         )
         .await?;
+    audit(
+        &state,
+        &auth,
+        "link_identity",
+        json!({
+            "identity_id": id,
+            "provider": body.provider,
+            "subject": body.subject,
+            "verified": link.is_verified(),
+        }),
+        None,
+    )
+    .await?;
 
     Ok((
         axum::http::StatusCode::CREATED,
@@ -624,9 +679,17 @@ pub(crate) async fn unlink_identity(
     validate_link_ref(&body.provider, &body.subject)?;
 
     state
-        .provider
+        .engine
         .unlink_identity(IdentityId::from_uuid(id), &body.provider, &body.subject)
         .await?;
+    audit(
+        &state,
+        &auth,
+        "unlink_identity",
+        json!({"identity_id": id, "provider": body.provider, "subject": body.subject}),
+        None,
+    )
+    .await?;
 
     Ok(axum::http::StatusCode::NO_CONTENT)
 }

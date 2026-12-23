@@ -81,6 +81,38 @@ pub(crate) async fn revoke_empty_browser(conn: &mut DbConn, id: Uuid) -> Result<
     Ok(true)
 }
 
+/// Revokes those of `sessions` that are not revoked yet, with an audit entry
+/// for each.
+async fn sign_out(conn: &mut DbConn, sessions: Vec<Uuid>) -> Result<(), AuthError> {
+    let ended = diesel::update(
+        session::table
+            .filter(session::id.eq_any((&sessions).db()))
+            .filter(session::revoked_at.is_null()),
+    )
+    .set(session::revoked_at.eq(Utc::now()))
+    .returning((session::id, session::identity_id))
+    .get_results::<(Uuid, Uuid)>(conn)
+    .await?;
+    for (session, identity) in ended {
+        audit_sign_out(conn, session, identity).await?;
+    }
+    Ok(())
+}
+
+async fn audit_sign_out(conn: &mut DbConn, session: Uuid, identity: Uuid) -> Result<(), AuthError> {
+    crate::audit::audit_conn(
+        conn,
+        crate::audit::AuditActor::Identity { id: identity.to_string() },
+        "revoke_session",
+        serde_json::json!({
+            "session_id": session.to_string(),
+            "identity_id": identity.to_string(),
+        }),
+        None,
+    )
+    .await
+}
+
 impl Engine {
     pub async fn set_default_account(
         &self,
@@ -154,15 +186,7 @@ impl Engine {
                     let Some(session_id) = current else {
                         return Ok(false);
                     };
-                    let now = Utc::now();
-                    diesel::update(
-                        session::table
-                            .find(session_id.db())
-                            .filter(session::revoked_at.is_null()),
-                    )
-                    .set(session::revoked_at.eq(now))
-                    .execute(conn)
-                    .await?;
+                    sign_out(conn, vec![session_id]).await?;
                     diesel::delete(membership).execute(conn).await?;
                     revoke_empty_browser(conn, id).await
                 }
@@ -174,14 +198,26 @@ impl Engine {
     /// Adoption rotates this hash under the session row lock. PostgreSQL rechecks
     /// the predicate after waiting, so only one of logout and adoption can win.
     pub async fn logout_legacy_browser(&self, token: &crate::SessionToken) -> Result<(), AuthError> {
-        let affected = diesel::update(session::table.filter(session::token_hash.eq(token.hash())))
-            .set(session::revoked_at.eq(Utc::now()))
-            .execute(&mut self.conn().await?)
-            .await?;
-        if affected == 0 {
-            return Err(AuthError::InvalidToken);
-        }
-        Ok(())
+        crate::db::transaction(&mut *self.conn().await?, |conn| {
+            async move {
+                if let Some((session, identity)) =
+                    crate::session::revoke_session_conn(conn, token).await?
+                {
+                    return audit_sign_out(conn, *session.as_uuid(), *identity.as_uuid()).await;
+                }
+                // Signing out twice is not an error.
+                session::table
+                    .filter(session::token_hash.eq(token.hash()))
+                    .select(session::id)
+                    .first::<Uuid>(conn)
+                    .await
+                    .optional()?
+                    .map(drop)
+                    .ok_or(AuthError::InvalidToken)
+            }
+            .scope_boxed()
+        })
+        .await
     }
 
     /// Signs every account out of a browser session and revokes it. An
@@ -210,14 +246,11 @@ impl Engine {
                         .optional()?;
                     if let Some(id) = id {
                         let members = member::table.filter(member::browser_session_id.eq(id.db()));
-                        diesel::update(
-                            session::table
-                                .filter(session::id.eq_any(members.select(member::session_id)))
-                                .filter(session::revoked_at.is_null()),
-                        )
-                        .set(session::revoked_at.eq(now))
-                        .execute(conn)
-                        .await?;
+                        let sessions = members
+                            .select(member::session_id)
+                            .load::<Uuid>(conn)
+                            .await?;
+                        sign_out(conn, sessions).await?;
                         diesel::delete(members).execute(conn).await?;
                         diesel::update(browser::table.find(id.db()))
                             .set((

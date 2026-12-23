@@ -288,6 +288,58 @@ async fn each_completed_login_replaces_the_browser_token_through_the_proxy() {
     server.abort();
 }
 
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn signing_out_is_recorded_under_each_account() {
+    use pyratite_engine::schema::audit_log;
+    let h = harness_mode(true, |s| s).await;
+    let mut browser = Browser::new(&h.app);
+    let mut sessions = Vec::new();
+    for login in [SIGN_IN, ADD_ACCOUNT, ADD_ACCOUNT] {
+        let body = browser.login(login, &name(), "register", json!({"password": PASSWORD})).await;
+        let id = |field: &str| body["session"][field].clone();
+        sessions.push((id("id"), id("identity")["id"].clone(), body["account_id"].clone()));
+    }
+    let account = sessions[0].2.as_str().unwrap();
+    let response = browser.call("POST", "/v1/logout", Some(account), None).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let response = browser.call("POST", "/v1/logout-all", None, None).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    // And with the cookie of a single-account browser, where signing out
+    // again changes nothing.
+    let single = harness().await;
+    let cookie = format!("pyratite_session={}", single.sign_in().await);
+    let identity = json!(single.identity_id().await);
+    let mut browser = Browser::new(&single.app).holding(&cookie);
+    for _ in 0..2 {
+        let response = browser.call("POST", "/v1/logout", None, None).await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    }
+
+    let entries = async |h: &Harness| {
+        audit_log::table
+            .filter(audit_log::action.eq("revoke_session"))
+            .select((audit_log::actor, audit_log::subject))
+            .load::<(Value, Value)>(&mut h.db().await)
+            .await
+            .unwrap()
+    };
+    let of = |entries: &[(Value, Value)], identity: &Value| -> Vec<Value> {
+        let ours = entries.iter().filter(|(_, subject)| subject["identity_id"] == *identity);
+        ours.map(|(actor, subject)| {
+            assert_eq!(*actor, json!({"type": "identity", "id": identity}));
+            subject["session_id"].clone()
+        })
+        .collect()
+    };
+    let multi = entries(&h).await;
+    for (session, identity, _) in &sessions {
+        assert_eq!(of(&multi, identity), [session.clone()]);
+    }
+    assert_eq!(of(&entries(&single).await, &identity).len(), 1);
+}
+
 async fn signing_out_ends_the_browser_session(app: &Router) {
     for single in [true, false] {
         let mut browser = Browser::new(app);

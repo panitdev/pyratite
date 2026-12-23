@@ -414,13 +414,20 @@ impl Engine {
                     .await?;
                 let factor_status =
                     crate::factor::factor_status_conn(conn, issued.session.identity.id).await?;
+                let actor = crate::direct_login::login_actor(
+                    conn,
+                    flow.direct_caller.as_deref(),
+                    issued.session.identity.id,
+                )
+                .await?;
                 crate::audit::audit_conn(
                     conn,
-                    crate::audit::AuditActor::Identity {
-                        id: identity_id.to_string(),
-                    },
+                    actor,
                     audit_action,
-                    serde_json::json!({ "session_id": issued.session.id.to_string() }),
+                    serde_json::json!({
+                        "session_id": issued.session.id.to_string(),
+                        "identity_id": identity_id.to_string(),
+                    }),
                     audit_detail,
                 )
                 .await?;

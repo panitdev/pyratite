@@ -196,6 +196,17 @@ pub struct ProfilePatch {
     pub avatar_url: Option<Option<Url>>,
 }
 
+impl ProfilePatch {
+    /// The names of the fields this sets, without their values.
+    pub fn fields(&self) -> Vec<&'static str> {
+        let names = [
+            self.display_name.as_ref().map(|_| "display_name"),
+            self.avatar_url.as_ref().map(|_| "avatar_url"),
+        ];
+        names.into_iter().flatten().collect()
+    }
+}
+
 /// Deserializes a field that is present, `null` included, as `Some`. An
 /// absent field never reaches this, so `#[serde(default)]` makes it `None`.
 /// Plain serde reads `null` into an `Option<Option<T>>` as the outer `None`,

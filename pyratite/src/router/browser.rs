@@ -1065,6 +1065,22 @@ struct ConfirmTotp {
     code: String,
 }
 
+async fn audit_factor_change(
+    state: &EmbeddedState,
+    id: IdentityId,
+    action: &str,
+) -> Result<(), AuthError> {
+    state
+        .engine
+        .audit(
+            pyratite_engine::audit::AuditActor::Identity { id: id.to_string() },
+            action,
+            json!({ "identity_id": id.to_string() }),
+            None,
+        )
+        .await
+}
+
 async fn confirm_totp(
     State(state): State<Arc<EmbeddedState>>,
     ClientOf(client): ClientOf,
@@ -1075,15 +1091,7 @@ async fn confirm_totp(
     let id = session.identity.id;
     rate_limit_step_up(&state, client, id).await?;
     state.engine.confirm_totp(id, &body.code).await?;
-    state
-        .engine
-        .audit(
-            pyratite_engine::audit::AuditActor::Identity { id: id.to_string() },
-            "totp_enrolled",
-            json!({ "identity_id": id.to_string() }),
-            None,
-        )
-        .await?;
+    audit_factor_change(&state, id, "totp_enrolled").await?;
     let policy = policy_block(&state, id).await?;
     Ok(Json(json!({ "policy": policy })).into_response())
 }
@@ -1105,12 +1113,18 @@ async fn remove_totp(
     let id = session.identity.id;
     rate_limit_step_up(&state, client, id).await?;
     match (body.code, body.step_up) {
-        (Some(code), None) => state.engine.remove_totp_with_code(id, &code).await?,
+        (Some(code), None) => {
+            state.engine.remove_totp_with_code(id, &code).await?;
+            audit_factor_change(&state, id, "totp_removed").await?;
+        }
         (None, Some(step_up)) => {
             let factors = state.engine.factor_status(id).await?;
             if factors.has_passphrase {
                 state.engine.verify_passphrase(id, &step_up).await?;
                 state.engine.remove_totp(id).await?;
+                if factors.has_totp {
+                    audit_factor_change(&state, id, "totp_removed").await?;
+                }
             } else if factors.has_totp {
                 return Err(pyratite_engine::totp_code_required().into());
             } else {
@@ -1164,6 +1178,7 @@ async fn confirm_passphrase(
         .engine
         .confirm_passphrase(id, &body.passphrase, body.code.as_deref())
         .await?;
+    audit_factor_change(&state, id, "passphrase_enrolled").await?;
     let policy = policy_block(&state, id).await?;
     Ok(Json(json!({ "policy": policy })).into_response())
 }
@@ -1178,7 +1193,11 @@ async fn remove_passphrase(
     let id = session.identity.id;
     rate_limit_step_up(&state, client, id).await?;
     state.engine.verify_step_up(id, &body.step_up).await?;
+    let enrolled = state.engine.has_passphrase(id).await?;
     state.engine.remove_passphrase(id).await?;
+    if enrolled {
+        audit_factor_change(&state, id, "passphrase_removed").await?;
+    }
     let policy = policy_block(&state, id).await?;
     Ok(Json(json!({ "policy": policy })).into_response())
 }

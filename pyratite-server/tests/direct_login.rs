@@ -103,8 +103,12 @@ impl User {
     }
 
     async fn turn_on_totp(&mut self, h: &Harness) {
+        self.turn_on_totp_with(h, PASSWORD).await;
+    }
+
+    async fn turn_on_totp_with(&mut self, h: &Harness, step_up: &str) {
         let (status, body) =
-            self.account(h, "POST", "/totp/enroll", json!({"step_up": PASSWORD})).await;
+            self.account(h, "POST", "/totp/enroll", json!({"step_up": step_up})).await;
         assert_eq!(status, 200, "{body}");
         self.secret = Some(body["secret"].as_str().unwrap().to_owned());
         let code = self.code().await;
@@ -585,4 +589,57 @@ async fn a_passphrase_beside_totp_takes_a_code() {
     let login = user.pending(&h).await;
     let replayed = complete(&h, &h.service_token, &login, &code).await;
     assert_eq!(outcome(replayed), error(401, "invalid_credentials"));
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn changes_to_second_factors_are_recorded() {
+    use pyratite_engine::schema::audit_log;
+    let h = harness().await;
+    let mut user = User::with_totp(&h).await;
+    let ok = |(status, body): (StatusCode, Value)| {
+        assert_eq!(status, 200, "{body}");
+        body
+    };
+    let code = user.code().await;
+    ok(user.account(&h, "DELETE", "/totp", json!({"code": code})).await);
+    // Removing what is not there is not a change.
+    ok(user.account(&h, "DELETE", "/passphrase", json!({"step_up": PASSWORD})).await);
+
+    let body = json!({"step_up": PASSWORD});
+    let phrase = ok(user.account(&h, "POST", "/passphrase", body).await)["passphrase"].clone();
+    ok(user.account(&h, "POST", "/passphrase/confirm", json!({"passphrase": phrase})).await);
+    user.turn_on_totp_with(&h, phrase.as_str().unwrap()).await;
+    for path in ["/totp", "/passphrase"] {
+        ok(user.account(&h, "DELETE", path, json!({"step_up": phrase})).await);
+    }
+
+    let entries: Vec<(String, Value, Value, Option<Value>)> = audit_log::table
+        .order(audit_log::id.asc())
+        .select((audit_log::action, audit_log::actor, audit_log::subject, audit_log::detail))
+        .load(&mut h.db().await)
+        .await
+        .unwrap();
+    let actions: Vec<_> = entries
+        .iter()
+        .filter(|(action, actor, ..)| {
+            *actor == json!({"type": "identity", "id": user.id})
+                && (action.starts_with("totp") || action.starts_with("passphrase"))
+        })
+        .map(|(action, _, subject, detail)| {
+            assert_eq!((subject, detail), (&json!({"identity_id": user.id}), &None));
+            action.as_str()
+        })
+        .collect();
+    assert_eq!(
+        actions,
+        [
+            "totp_enrolled",
+            "totp_removed",
+            "passphrase_enrolled",
+            "totp_enrolled",
+            "totp_removed",
+            "passphrase_removed",
+        ]
+    );
 }

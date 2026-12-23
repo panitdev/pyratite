@@ -77,18 +77,19 @@ impl Engine {
         verify_session_conn(&mut conn, token).await
     }
 
+    /// Writes no audit entry; see [`Engine::end_session`].
     pub async fn revoke_session(&self, token: &SessionToken) -> Result<(), AuthError> {
-        let mut conn = self.conn().await?;
-        let hash = token.hash();
-        let now = Utc::now();
+        self.end_session(token).await.map(drop)
+    }
 
-        diesel::update(session::table.filter(session::token_hash.eq(&hash)))
-            .set(session::revoked_at.eq(now))
-            .execute(&mut conn)
-            .await
-            .map_err(|e| AuthError::Internal(e.into()))?;
-
-        Ok(())
+    /// [`Engine::revoke_session`], returning the session and its identity for
+    /// the caller's audit entry, or `None` if the token names no session or
+    /// one already revoked.
+    pub async fn end_session(
+        &self,
+        token: &SessionToken,
+    ) -> Result<Option<(SessionId, IdentityId)>, AuthError> {
+        revoke_session_conn(&mut *self.conn().await?, token).await
     }
 
     /// "Log this person out everywhere" — which includes their OAuth grants.
@@ -204,6 +205,23 @@ impl Engine {
         })
         .await
     }
+}
+
+pub(crate) async fn revoke_session_conn(
+    conn: &mut DbConn,
+    token: &SessionToken,
+) -> Result<Option<(SessionId, IdentityId)>, AuthError> {
+    let ended = diesel::update(
+        session::table
+            .filter(session::token_hash.eq(token.hash()))
+            .filter(session::revoked_at.is_null()),
+    )
+    .set(session::revoked_at.eq(Utc::now()))
+    .returning((session::id, session::identity_id))
+    .get_result::<(uuid::Uuid, uuid::Uuid)>(conn)
+    .await
+    .optional()?;
+    Ok(ended.map(|(id, identity)| (SessionId::from_uuid(id), IdentityId::from_uuid(identity))))
 }
 
 /// Revokes every session of an identity; returns how many were not yet revoked.

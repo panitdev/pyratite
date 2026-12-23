@@ -83,6 +83,31 @@ impl Engine {
         }
     }
 
+    /// [`Engine::authenticate_by_link`] for a seed that names the new identity
+    /// by sign-in identifier, resolved only on a signup.
+    pub async fn authenticate_by_link_identifier(
+        &self,
+        provider: &str,
+        subject: &str,
+        identifier: &str,
+        display_name: &str,
+        bare_identifier_directory: Option<uuid::Uuid>,
+    ) -> Result<LinkAuth, AuthError> {
+        if let Some(issued) = self.authenticate_existing_link(provider, subject).await? {
+            return Ok(LinkAuth::new(issued, false));
+        }
+        let (directory_id, username) = self
+            .resolve_registration_identifier(identifier, bare_identifier_directory)
+            .await?
+            .ok_or(AuthError::NotFound)?;
+        let seed = LinkSeed {
+            directory_id,
+            username,
+            display_name: display_name.to_string(),
+        };
+        self.authenticate_by_link(provider, subject, &seed).await
+    }
+
     /// Attach a link to an existing identity, or confirm one already attached
     /// to it.
     ///

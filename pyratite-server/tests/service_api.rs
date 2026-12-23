@@ -15,8 +15,11 @@ use axum::{
     http::{Request, StatusCode},
 };
 use pyratite::router::{EngineRateLimiter, RateLimitConfig};
-use pyratite::{AuthProvider, EmbeddedConfig, EmbeddedProvider, RegisterRequest};
-use pyratite_engine::{DEFAULT_DIRECTORY_ID, Password, ServiceToken};
+use pyratite::{
+    AuthError, AuthProvider, EmbeddedConfig, EmbeddedProvider, IdentityId, ProfilePatch,
+    RegisterRequest,
+};
+use pyratite_engine::{DEFAULT_DIRECTORY_ID, DirectCaller, IdentityState, Password, ServiceToken};
 use pyratite_server::api::{AppState, service_v1};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -27,6 +30,8 @@ struct Service {
     db: test_db::TestDb,
     provider: Arc<EmbeddedProvider>,
     app: Router,
+    /// The ID and token of the service `shop`.
+    id: String,
     token: String,
 }
 
@@ -53,7 +58,7 @@ impl Service {
             "identity_write",
             "revoke",
         ];
-        engine
+        let service = engine
             .create_service(
                 "shop",
                 token.hash(),
@@ -77,6 +82,7 @@ impl Service {
             db,
             provider,
             app,
+            id: service.id.to_string(),
             token: token.expose_secret().to_string(),
         }
     }
@@ -245,4 +251,221 @@ async fn a_verified_link_replaces_only_an_unverified_one() {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     }
     assert_eq!(links(&bob), 1);
+}
+
+/// One audit entry: its action, actor, subject and detail.
+type Entry = (String, Value, Value, Option<Value>);
+
+impl Service {
+    /// The audit entries after the first `seen`.
+    async fn new_entries(&self, seen: usize) -> Vec<Entry> {
+        use diesel::{ExpressionMethods, QueryDsl};
+        use diesel_async::RunQueryDsl;
+        use pyratite_engine::schema::audit_log::dsl::*;
+        let entries: Vec<Entry> = audit_log
+            .order(id.asc())
+            .select((action, actor, subject, detail))
+            .load(&mut self.db.async_conn().await)
+            .await
+            .unwrap();
+        entries.into_iter().skip(seen).collect()
+    }
+
+    /// Asserts that the only new entry is `action` by the service, about the
+    /// identity `id`.
+    async fn assert_entry(&self, seen: &mut usize, action: &str, id: Option<&str>) -> Entry {
+        let entries = self.new_entries(*seen).await;
+        *seen += entries.len();
+        let [entry] = entries.as_slice() else {
+            panic!("expected one {action} entry: {entries:?}");
+        };
+        assert_eq!(entry.0, action);
+        assert_eq!(
+            entry.1,
+            json!({"type": "service", "id": self.id, "name": "shop"}),
+            "{action}"
+        );
+        assert_eq!(entry.2["identity_id"], json!(id), "{action}: {}", entry.2);
+        entry.clone()
+    }
+
+    async fn sign_in(&self, name: &str, password: &str) -> (StatusCode, Value) {
+        let body = json!({"identifier": name, "password": password});
+        self.send("POST", "/authenticate/password", body).await
+    }
+
+    /// Turns on TOTP; returns the authenticator and the time step of the code
+    /// it used.
+    async fn turn_on_totp(&self, id: &str) -> (totp_rs::TOTP, u64) {
+        let id = IdentityId::from_uuid(id.parse().unwrap());
+        let engine = self.provider.engine();
+        let secret = engine.begin_totp_enrollment(id).await.unwrap().secret_base32;
+        let secret = totp_rs::Secret::Encoded(secret).to_bytes().unwrap();
+        let totp =
+            totp_rs::TOTP::new_unchecked(totp_rs::Algorithm::SHA1, 6, 1, 30, secret, None, "".into());
+        let step = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() / 30;
+        engine.confirm_totp(id, &totp.generate(step * 30)).await.unwrap();
+        (totp, step)
+    }
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires PostgreSQL with CREATE DATABASE")]
+async fn actions_through_the_service_api_are_recorded_under_the_service() {
+    let s = Service::new().await;
+    let mut seen = 0;
+
+    let ada = s.identity("ada").await;
+    s.assert_entry(&mut seen, "register", Some(&ada)).await;
+    let body = json!({"identifier": "bob", "password": PASSWORD, "display_name": "Bob"});
+    let (status, bob) = s.send("POST", "/register-and-authenticate", body).await;
+    assert_eq!(status, StatusCode::CREATED, "{bob}");
+    let entry = s
+        .assert_entry(&mut seen, "register_and_authenticate", Some(identity_of(&bob)))
+        .await;
+    assert_eq!(entry.2["session_id"], bob["session"]["id"]);
+
+    let (status, login) = s.sign_in("ada", PASSWORD).await;
+    assert_eq!(status, StatusCode::OK, "{login}");
+    let entry = s.assert_entry(&mut seen, "authenticate", Some(&ada)).await;
+    assert_eq!(entry.2["session_id"], login["session"]["id"]);
+
+    // Ending a session is recorded once, and never its token.
+    for _ in 0..2 {
+        let body = json!({"token": login["token"]});
+        let (status, _) = s.send("POST", "/sessions/revoke", body).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    let entry = s.assert_entry(&mut seen, "revoke_session", Some(&ada)).await;
+    assert_eq!(entry.2["session_id"], login["session"]["id"]);
+
+    assert_eq!(s.sign_in("ada", PASSWORD).await.0, StatusCode::OK);
+    s.assert_entry(&mut seen, "authenticate", Some(&ada)).await;
+    let uri = format!("/identities/{ada}/revoke-sessions");
+    assert_eq!(s.send("POST", &uri, json!({})).await.0, StatusCode::OK);
+    let entry = s.assert_entry(&mut seen, "revoke_all_sessions", Some(&ada)).await;
+    assert_eq!(entry.3, Some(json!({"sessions_revoked": 1})));
+
+    let uri = format!("/identities/{ada}/profile");
+    let (status, body) = s.send("PATCH", &uri, json!({"display_name": "Ada L."})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let entry = s.assert_entry(&mut seen, "update_profile", Some(&ada)).await;
+    assert_eq!(entry.3, Some(json!({"fields": ["display_name"]})));
+
+    assert_eq!(s.link(&ada, "ada@example.test", Some(true)).await.0, StatusCode::CREATED);
+    let entry = s.assert_entry(&mut seen, "link_identity", Some(&ada)).await;
+    assert_eq!(entry.2["verified"], true);
+    assert_eq!(s.link_login("ada@example.test", "unused").await.0, StatusCode::OK);
+    s.assert_entry(&mut seen, "authenticate_by_link", Some(&ada)).await;
+    let (status, carol) = s.link_login("carol@example.test", "carol").await;
+    assert_eq!(status, StatusCode::CREATED, "{carol}");
+    s.assert_entry(&mut seen, "register_by_link", Some(identity_of(&carol))).await;
+    let body = json!({"provider": "email", "subject": "ada@example.test"});
+    let uri = format!("/identities/{ada}/links");
+    assert_eq!(s.send("DELETE", &uri, body).await.0, StatusCode::NO_CONTENT);
+    s.assert_entry(&mut seen, "unlink_identity", Some(&ada)).await;
+
+    // The code step completes the same login.
+    let (totp, step) = s.turn_on_totp(&ada).await;
+    let (_, pending) = s.sign_in("ada", PASSWORD).await;
+    assert_eq!(pending["error"], "totp_required");
+    let body = json!({"login_token": pending["login_token"], "code": totp.generate((step + 1) * 30)});
+    let (status, login) = s.send("POST", "/authenticate/totp", body).await;
+    assert_eq!(status, StatusCode::OK, "{login}");
+    let entry = s.assert_entry(&mut seen, "authenticate", Some(&ada)).await;
+    assert_eq!(entry.3, Some(json!({"factors": ["password", "totp"]})));
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires PostgreSQL with CREATE DATABASE")]
+async fn failed_logins_through_a_service_are_recorded_up_to_a_limit() {
+    let s = Service::new().await;
+    let engine = s.provider.engine();
+    let mut seen = 0;
+    let ada = s.identity("ada").await;
+    s.assert_entry(&mut seen, "register", Some(&ada)).await;
+    let failed = |factor: &str, reason: &str| Some(json!({"factor": factor, "reason": reason}));
+
+    assert_eq!(s.sign_in("ada", "not the password").await.0, StatusCode::UNAUTHORIZED);
+    let entry = s.assert_entry(&mut seen, "authenticate_failed", Some(&ada)).await;
+    assert_eq!(entry.3, failed("password", "invalid_credentials"));
+    // No account: the entry does not repeat what was typed as the name.
+    let typed = "hunter2-hunter2";
+    assert_eq!(s.sign_in(typed, "not the password").await.0, StatusCode::UNAUTHORIZED);
+    let entry = s.assert_entry(&mut seen, "authenticate_failed", None).await;
+    assert_eq!(entry.2, json!({"identity_id": null}));
+    assert_eq!(entry.3, failed("password", "invalid_credentials"));
+
+    // A correct password still waiting for its code has not failed.
+    s.turn_on_totp(&ada).await;
+    let (_, pending) = s.sign_in("ada", PASSWORD).await;
+    let body = json!({"login_token": pending["login_token"], "code": "wrong"});
+    assert_eq!(s.send("POST", "/authenticate/totp", body).await.0, StatusCode::UNAUTHORIZED);
+    let entry = s.assert_entry(&mut seen, "authenticate_failed", Some(&ada)).await;
+    assert_eq!(entry.3, failed("totp", "invalid_credentials"));
+
+    assert_eq!(s.link(&ada, "ada@example.test", Some(true)).await.0, StatusCode::CREATED);
+    s.assert_entry(&mut seen, "link_identity", Some(&ada)).await;
+    let id = IdentityId::from_uuid(ada.parse().unwrap());
+    engine.set_identity_state(id, IdentityState::Disabled).await.unwrap();
+    assert_ne!(s.link_login("ada@example.test", "unused").await.0, StatusCode::OK);
+    let entry = s.assert_entry(&mut seen, "authenticate_failed", Some(&ada)).await;
+    assert_eq!(entry.3, failed("link", "identity_disabled"));
+
+    // Four of the service's 500 entries are used. The last says it is.
+    let caller = DirectCaller::Service(s.id.parse().unwrap());
+    let fail = async || {
+        engine
+            .audit_failed_login(caller, None, "password", &AuthError::InvalidCredentials)
+            .await
+            .unwrap()
+    };
+    for _ in 4..500 {
+        fail().await;
+    }
+    let entries = s.new_entries(seen).await;
+    assert_eq!(entries.len(), 496);
+    let marked = |e: &&Entry| e.3.as_ref().unwrap()["limit_reached"] == true;
+    assert_eq!(entries.iter().filter(marked).count(), 1);
+    assert!(marked(&entries.last().unwrap()));
+    seen += entries.len();
+    fail().await;
+    assert_eq!(s.sign_in("nobody", "not the password").await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(s.new_entries(seen).await, []);
+    // What succeeds is still recorded.
+    let bob = s.identity("bob").await;
+    s.assert_entry(&mut seen, "register", Some(&bob)).await;
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires PostgreSQL with CREATE DATABASE")]
+async fn the_embedded_provider_records_revocations_and_profile_updates() {
+    let s = Service::new().await;
+    let ada = s.identity("ada").await;
+    let id = IdentityId::from_uuid(ada.parse().unwrap());
+    let password = Password::new(PASSWORD.to_string().into()).unwrap();
+    let login = s.provider.authenticate_password("ada", &password).await.unwrap();
+    // Two entries so far: the registration and the login.
+
+    s.provider.revoke_session(&login.token).await.unwrap();
+    s.provider.revoke_all_sessions(id).await.unwrap();
+    let patch = ProfilePatch {
+        display_name: None,
+        avatar_url: Some(None),
+    };
+    s.provider.update_profile(id, patch).await.unwrap();
+
+    let entries = s.new_entries(2).await;
+    let expected = [
+        ("revoke_session", json!({"caller": "provider"})),
+        ("revoke_all_sessions", json!({"caller": "provider", "sessions_revoked": 0})),
+        ("update_profile", json!({"caller": "provider", "fields": ["avatar_url"]})),
+    ];
+    assert_eq!(entries.len(), expected.len(), "{entries:?}");
+    for (entry, (action, detail)) in entries.iter().zip(expected) {
+        assert_eq!(entry.0, action);
+        assert_eq!(entry.1, json!({"type": "identity", "id": ada}));
+        assert_eq!(entry.2["identity_id"], ada);
+        assert_eq!(entry.3, Some(detail));
+    }
 }

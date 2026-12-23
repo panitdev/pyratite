@@ -12,11 +12,14 @@ use diesel_async::{RunQueryDsl, scoped_futures::ScopedFutureExt};
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::audit::{AuditActor, audit_conn};
 use crate::db::ToDb;
 use crate::flow::{FLOW_MAX_ATTEMPTS, FLOW_TTL_MINUTES};
 use crate::login_completion::credential_version;
 use crate::models::{IdentityRow, LoginFlowRow};
-use crate::schema::{address, credential_password, credential_totp, identity, login_flow};
+use crate::schema::{
+    address, credential_password, credential_totp, identity, login_flow, service,
+};
 use crate::*;
 
 /// Who starts a direct login. Only the same caller can complete it.
@@ -28,13 +31,42 @@ pub enum DirectCaller {
     Service(Uuid),
 }
 
+/// Audit entries for failed logins that one service can add per window. The
+/// attempts come from anyone who can reach its login form, for any name.
+const FAILED_LOGIN_ENTRIES: u32 = 500;
+const FAILED_LOGIN_WINDOW: std::time::Duration = std::time::Duration::from_secs(900);
+
+const SERVICE_PREFIX: &str = "service:";
+
 impl DirectCaller {
     fn key(&self) -> String {
         match self {
             Self::Provider => "provider".into(),
-            Self::Service(id) => format!("service:{id}"),
+            Self::Service(id) => format!("{SERVICE_PREFIX}{id}"),
         }
     }
+}
+
+/// Who a login is recorded under: the service that carried it out, or the
+/// user. `caller` is [`DirectCaller::key`], `None` for a browser flow.
+pub(crate) async fn login_actor(
+    conn: &mut crate::db::DbConn,
+    caller: Option<&str>,
+    identity: IdentityId,
+) -> Result<AuditActor, AuthError> {
+    match caller.and_then(|key| key.strip_prefix(SERVICE_PREFIX)?.parse().ok()) {
+        Some(id) => service_actor(conn, id).await,
+        None => Ok(AuditActor::Identity { id: identity.to_string() }),
+    }
+}
+
+async fn service_actor(conn: &mut crate::db::DbConn, id: Uuid) -> Result<AuditActor, AuthError> {
+    let name = service::table
+        .find(id.db())
+        .select(service::name)
+        .first::<String>(conn)
+        .await?;
+    Ok(AuditActor::Service { id: id.to_string(), name })
 }
 
 impl Engine {
@@ -42,7 +74,36 @@ impl Engine {
     /// [`AuthError::TotpRequired`] when the identity has a confirmed TOTP.
     /// `directory_id: None` does the verifier's dummy work and fails like a
     /// wrong password.
+    ///
+    /// A failure through a service is recorded in the audit log, see
+    /// [`Engine::audit_failed_login`].
     pub async fn authenticate_password_direct(
+        &self,
+        caller: DirectCaller,
+        directory_id: Option<Uuid>,
+        username: &Username,
+        password: &Password,
+    ) -> Result<IssuedSession, AuthError> {
+        let result = self
+            .password_login(caller, directory_id, username, password)
+            .await;
+        if let (Err(error), DirectCaller::Service(_)) = (&result, caller) {
+            // Looked up whether or not it exists, so both take as long.
+            let identity = identity::table
+                .inner_join(address::table)
+                .filter(identity::directory_id.nullable().eq(directory_id))
+                .filter(address::local_part.eq(username.as_str()))
+                .select(identity::id)
+                .first::<Uuid>(&mut self.conn().await?)
+                .await
+                .optional()?
+                .map(IdentityId::from_uuid);
+            self.audit_failed_login(caller, identity, "password", error).await?;
+        }
+        result
+    }
+
+    async fn password_login(
         &self,
         caller: DirectCaller,
         directory_id: Option<Uuid>,
@@ -117,11 +178,15 @@ impl Engine {
                 let issued =
                     crate::session::mint_session_conn(conn, identity, AuthMethod::Password, ttl)
                         .await?;
-                crate::audit::audit_conn(
+                let actor = login_actor(conn, Some(&caller.key()), id).await?;
+                audit_conn(
                     conn,
-                    crate::audit::AuditActor::Identity { id: id.to_string() },
+                    actor,
                     "authenticate",
-                    json!({ "session_id": issued.session.id.to_string() }),
+                    json!({
+                        "session_id": issued.session.id.to_string(),
+                        "identity_id": id.to_string(),
+                    }),
                     Some(json!({ "factors": ["password"] })),
                 )
                 .await?;
@@ -146,16 +211,83 @@ impl Engine {
         token: &PendingLoginToken,
         code: &str,
     ) -> Result<IssuedSession, AuthError> {
-        let id = token.expose_secret();
-        let flow: LoginFlowRow = login_flow::table
-            .find(id)
+        let flow: Option<LoginFlowRow> = login_flow::table
+            .find(token.expose_secret())
             .filter(login_flow::direct_caller.eq(caller.key()))
             .filter(login_flow::state.eq("awaiting_totp"))
             .select(LoginFlowRow::as_select())
             .first(&mut self.conn().await?)
             .await
-            .optional()?
-            .ok_or(AuthError::InvalidToken)?;
+            .optional()?;
+        let identity = flow
+            .as_ref()
+            .and_then(|flow| flow.identity_id)
+            .map(IdentityId::from_uuid);
+        let result = match flow {
+            Some(flow) => self.totp_login(token.expose_secret(), flow, code).await,
+            None => Err(AuthError::InvalidToken),
+        };
+        if let Err(error) = &result {
+            self.audit_failed_login(caller, identity, "totp", error).await?;
+        }
+        result
+    }
+
+    /// Records a login that failed through a service: `authenticate_failed`,
+    /// with the service as the actor and the account, if there is one. Never
+    /// the name as typed, which may be a password in the wrong field. Does
+    /// nothing for a login pending its code, an attempt refused by a rate
+    /// limit, an internal error, or another caller.
+    ///
+    /// A service gets 500 entries in 15 minutes, whichever accounts they are
+    /// for. The last one says that the limit was reached; failures after it
+    /// are not recorded until the window ends.
+    pub async fn audit_failed_login(
+        &self,
+        caller: DirectCaller,
+        identity: Option<IdentityId>,
+        factor: &str,
+        error: &AuthError,
+    ) -> Result<(), AuthError> {
+        let DirectCaller::Service(service) = caller else {
+            return Ok(());
+        };
+        let reason = match error {
+            AuthError::InvalidCredentials => "invalid_credentials",
+            AuthError::IdentityDisabled => "identity_disabled",
+            AuthError::InvalidToken => "unknown_login",
+            AuthError::SessionExpired => "expired_login",
+            _ => return Ok(()),
+        };
+        let count = self
+            .bump_and_count(&format!("audit|failed_login|{service}"), FAILED_LOGIN_WINDOW)
+            .await?
+            .count;
+        if count > FAILED_LOGIN_ENTRIES {
+            return Ok(());
+        }
+        let mut detail = json!({ "factor": factor, "reason": reason });
+        if count == FAILED_LOGIN_ENTRIES {
+            detail["limit_reached"] = json!(true);
+        }
+        let mut conn = self.conn().await?;
+        let actor = service_actor(&mut conn, service).await?;
+        audit_conn(
+            &mut conn,
+            actor,
+            "authenticate_failed",
+            json!({ "identity_id": identity.map(|id| id.to_string()) }),
+            Some(detail),
+        )
+        .await
+    }
+
+    async fn totp_login(
+        &self,
+        id: &str,
+        flow: LoginFlowRow,
+        code: &str,
+    ) -> Result<IssuedSession, AuthError> {
         if flow.expires_at <= Utc::now() || flow.attempts >= FLOW_MAX_ATTEMPTS {
             return Err(AuthError::SessionExpired);
         }

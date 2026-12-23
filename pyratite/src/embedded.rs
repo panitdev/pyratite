@@ -104,6 +104,24 @@ impl EmbeddedProvider {
         Arc::clone(&self.engine)
     }
 
+    /// An audit entry for a call by the application that embeds this provider.
+    /// It cannot say who asked, so the entry names the identity concerned, as
+    /// this provider's other entries do, and marks the call.
+    async fn audit_call(
+        &self,
+        id: IdentityId,
+        action: &str,
+        subject: serde_json::Value,
+        detail: Option<(&str, serde_json::Value)>,
+    ) -> Result<(), AuthError> {
+        let mut details = serde_json::json!({ "caller": "provider" });
+        if let Some((key, value)) = detail {
+            details[key] = value;
+        }
+        let actor = pyratite_engine::audit::AuditActor::Identity { id: id.to_string() };
+        self.engine.audit(actor, action, subject, Some(details)).await
+    }
+
     /// Resolve a registration identifier to its directory and username. An
     /// unknown or unverified domain, or a bare name with bare identifiers
     /// disabled, is `NotFound`, as in the service API.
@@ -143,11 +161,26 @@ impl AuthProvider for EmbeddedProvider {
     }
 
     async fn revoke_session(&self, token: &SessionToken) -> Result<(), AuthError> {
-        self.engine.revoke_session(token).await
+        if let Some((session, identity)) = self.engine.end_session(token).await? {
+            let subject = serde_json::json!({
+                "session_id": session.to_string(),
+                "identity_id": identity.to_string(),
+            });
+            self.audit_call(identity, "revoke_session", subject, None).await?;
+        }
+        Ok(())
     }
 
     async fn revoke_all_sessions(&self, id: IdentityId) -> Result<u64, AuthError> {
-        self.engine.revoke_all_sessions(id).await
+        let revoked = self.engine.revoke_all_sessions(id).await?;
+        self.audit_call(
+            id,
+            "revoke_all_sessions",
+            serde_json::json!({ "identity_id": id.to_string() }),
+            Some(("sessions_revoked", revoked.into())),
+        )
+        .await?;
+        Ok(revoked)
     }
 
     async fn identity(&self, id: IdentityId) -> Result<Identity, AuthError> {
@@ -168,7 +201,15 @@ impl AuthProvider for EmbeddedProvider {
         id: IdentityId,
         patch: ProfilePatch,
     ) -> Result<Identity, AuthError> {
-        self.engine.update_profile(id, &patch).await
+        let identity = self.engine.update_profile(id, &patch).await?;
+        self.audit_call(
+            id,
+            "update_profile",
+            serde_json::json!({ "identity_id": id.to_string() }),
+            Some(("fields", patch.fields().into())),
+        )
+        .await?;
+        Ok(identity)
     }
 
     async fn register(&self, req: RegisterRequest) -> Result<Identity, AuthError> {
@@ -252,31 +293,16 @@ impl AuthProvider for EmbeddedProvider {
         subject: &str,
         seed: &LinkSeed,
     ) -> Result<LinkAuth, AuthError> {
-        let auth = match self
+        let auth = self
             .engine
-            .authenticate_existing_link(provider, subject)
-            .await?
-        {
-            Some(issued) => LinkAuth::new(issued, false),
-            None => {
-                let (directory_id, username) = self
-                    .engine
-                    .resolve_registration_identifier(
-                        &seed.identifier,
-                        self.bare_identifier_directory,
-                    )
-                    .await?
-                    .ok_or(AuthError::NotFound)?;
-                let seed = pyratite_engine::LinkSeed {
-                    directory_id,
-                    username,
-                    display_name: seed.display_name.clone(),
-                };
-                self.engine
-                    .authenticate_by_link(provider, subject, &seed)
-                    .await?
-            }
-        };
+            .authenticate_by_link_identifier(
+                provider,
+                subject,
+                &seed.identifier,
+                &seed.display_name,
+                self.bare_identifier_directory,
+            )
+            .await?;
 
         self.engine
             .audit(
