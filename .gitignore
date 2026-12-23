@@ -8,3 +8,7 @@ out/
 .source/
 .wrangler/
 next-env.d.ts
+*.db
+*.db-shm
+*.db-wal
+.env

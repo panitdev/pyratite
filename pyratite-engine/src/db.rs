@@ -585,6 +585,74 @@ pub fn check_database_url(database_url: &str) -> Result<(), anyhow::Error> {
     }
 }
 
+/// The file SQLite would create on opening `path`, or `None` when it would
+/// create none: an in-memory or temporary database, or a `file:` URI opened
+/// in a mode that never creates.
+#[cfg(all(feature = "sqlite", unix))]
+fn sqlite_file(path: &str) -> Option<std::path::PathBuf> {
+    let Some(uri) = path.strip_prefix("file:") else {
+        return (!path.is_empty() && path != ":memory:").then(|| path.into());
+    };
+    let uri = uri.split('#').next().unwrap_or_default();
+    let (file, query) = uri.split_once('?').unwrap_or((uri, ""));
+    let creates = url::form_urlencoded::parse(query.as_bytes()).all(|(key, value)| match &*key {
+        "mode" => value == "rwc",
+        "vfs" => value != "memdb",
+        _ => true,
+    });
+    // An authority (`file://localhost/path`) is not part of the path.
+    let file = match file.strip_prefix("//") {
+        Some(rest) => &rest[rest.find('/')?..],
+        None => file,
+    };
+    // Percent-decoded as SQLite does it: `+` and `&` stand for themselves.
+    let pair = format!("f={}", file.replace('+', "%2B").replace('&', "%26"));
+    let (_, file) = url::form_urlencoded::parse(pair.as_bytes()).next()?;
+    let file = file.into_owned();
+    (creates && !file.is_empty() && file != ":memory:").then(|| file.into())
+}
+
+/// Creates a missing database file readable and writable by its owner only,
+/// before SQLite opens it. SQLite would create it with mode 0644 less the
+/// umask; it gives the `-wal` and `-shm` files the mode of the database. An
+/// existing file is left as it is.
+#[cfg(all(feature = "sqlite", unix))]
+fn create_sqlite_file(path: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    // Closing any descriptor of a file drops the process's POSIX locks on it,
+    // SQLite's included. Every connection comes through here first, so under
+    // this mutex none can have the file open while it is being created.
+    static CREATING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    let Some(file) = sqlite_file(path) else {
+        return Ok(());
+    };
+    let _creating = CREATING.lock().unwrap_or_else(|e| e.into_inner());
+    if !file.try_exists()? {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(file)?;
+    }
+    Ok(())
+}
+
+/// Opens the SQLite database at `path`, creating its file if it is missing.
+/// Blocks on file access.
+#[cfg(feature = "sqlite")]
+fn establish_sqlite(path: &str) -> diesel::ConnectionResult<diesel::SqliteConnection> {
+    #[cfg(unix)]
+    create_sqlite_file(path).map_err(|error| {
+        diesel::ConnectionError::BadConnection(format!(
+            "cannot create the SQLite database {path}: {error}"
+        ))
+    })?;
+    <diesel::SqliteConnection as diesel::Connection>::establish(path)
+}
+
 /// How long a SQLite connection waits for another one's lock.
 #[cfg(feature = "sqlite")]
 const SQLITE_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -647,14 +715,16 @@ pub(crate) fn build_pool(database_url: &str) -> Result<DbPool, anyhow::Error> {
 pub(crate) fn build_pool(database_url: &str) -> Result<DbPool, anyhow::Error> {
     use diesel::ConnectionError;
     use diesel_async::pooled_connection::ManagerConfig;
-    use diesel_async::AsyncConnection;
     use futures_util::FutureExt;
 
     let mut config = ManagerConfig::<DbConn>::default();
     config.custom_setup = Box::new(|path| {
         let path = path.to_owned();
         async move {
-            let mut conn = DbConn::establish(&path).await?;
+            let conn = tokio::task::spawn_blocking(move || establish_sqlite(&path))
+                .await
+                .map_err(|e| ConnectionError::BadConnection(e.to_string()))??;
+            let mut conn = DbConn::new(conn);
             conn.spawn_blocking(configure_sqlite)
                 .await
                 .map_err(ConnectionError::CouldntSetupConfiguration)?;
@@ -743,11 +813,10 @@ pub(crate) async fn run_migrations(database_url: String) -> Result<(), anyhow::E
 /// nothing pending. Each migration runs in a savepoint within it.
 #[cfg(feature = "sqlite")]
 pub(crate) async fn run_migrations(database_url: String) -> Result<(), anyhow::Error> {
-    use diesel::{Connection, SqliteConnection};
     use diesel_migrations::MigrationHarness;
 
     tokio::task::spawn_blocking(move || {
-        let mut conn = SqliteConnection::establish(sqlite_path(&database_url))?;
+        let mut conn = establish_sqlite(sqlite_path(&database_url))?;
         configure_sqlite(&mut conn)?;
         conn.exclusive_transaction(|conn| {
             conn.run_pending_migrations(crate::MIGRATIONS)
@@ -771,6 +840,26 @@ mod sqlite_tests {
             .get_result(conn)
             .await
             .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_database_sqlite_would_create_names_a_file() {
+        for (path, file) in [
+            ("data/pyratite.db", Some("data/pyratite.db")),
+            ("/data/a b+c&d.db", Some("/data/a b+c&d.db")),
+            ("file:data/a%20b+c&d.db?cache=shared", Some("data/a b+c&d.db")),
+            ("file:///data/pyratite.db?mode=rwc#x", Some("/data/pyratite.db")),
+            ("file://localhost/data/pyratite.db", Some("/data/pyratite.db")),
+            ("file:pyratite.db?mode=rw", None),
+            ("file:shared?mode=memory&cache=shared", None),
+            ("file:/shared?vfs=memdb", None),
+            ("file::memory:?cache=shared", None),
+            (":memory:", None),
+            ("", None),
+        ] {
+            assert_eq!(sqlite_file(path).as_deref(), file.map(std::path::Path::new), "{path}");
+        }
     }
 
     /// A transaction future dropped between statements leaves its
