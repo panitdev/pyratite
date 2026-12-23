@@ -408,3 +408,71 @@ async fn a_resource_server_refuses_a_jwt_that_is_not_a_current_access_token() {
         assert_eq!(get(token).await.unwrap().status(), StatusCode::UNAUTHORIZED);
     }
 }
+
+/// Verification is offline: once the keys are cached, valid tokens need
+/// nothing from the authorization server, whatever other tokens arrive.
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn cached_keys_keep_verifying_while_the_authorization_server_is_down() {
+    use base64::Engine as _;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+
+    let (_, engine, _app, resource_uri, _suffix, _db) = listening_as().await;
+    // The signing key is made on first use.
+    engine.active_oauth_signing_key().await.unwrap();
+    let keys: Vec<_> = engine
+        .public_oauth_signing_keys()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|key| key.public_jwk)
+        .collect();
+
+    // The same keys behind a front that can be switched off.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let issuer = format!("http://{}", listener.local_addr().unwrap());
+    let up = Arc::new(AtomicBool::new(true));
+    let requests = Arc::new(AtomicUsize::new(0));
+    let document = json!({ "jwks_uri": format!("{issuer}/jwks"), "keys": keys });
+    let front = {
+        let (up, requests) = (Arc::clone(&up), Arc::clone(&requests));
+        Router::new().fallback(move || {
+            requests.fetch_add(1, SeqCst);
+            let answer = if up.load(SeqCst) {
+                Ok(axum::Json(document.clone()))
+            } else {
+                Err(StatusCode::BAD_GATEWAY)
+            };
+            async move { answer }
+        })
+    };
+    tokio::spawn(async move { axum::serve(listener, front).await.unwrap() });
+
+    let server = ResourceServer::new(ResourceServerConfig {
+        issuer: issuer.clone(),
+        resource_uri: resource_uri.clone(),
+        required_scopes: vec![],
+        jwks_cache_ttl: Duration::from_secs(300),
+    })
+    .unwrap();
+    let claims = access_claims(&issuer, "sub", &resource_uri, "mcp:read", 0);
+    let valid = forge_jwt(&engine, Some("at+jwt"), claims).await;
+    assert!(server.verify(&valid).await.is_ok());
+
+    up.store(false, SeqCst);
+    let b64 = |v: serde_json::Value| {
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v.to_string())
+    };
+    let header = b64(json!({ "alg": "ES256", "typ": "at+jwt", "kid": "unknown" }));
+    let unknown = format!("{header}.{}.AAAA", b64(json!({})));
+    let before = requests.load(SeqCst);
+    let refused = futures_util::future::join_all(
+        (0..20).flat_map(|_| [server.verify("not a token"), server.verify(&unknown)]),
+    )
+    .await;
+    for result in refused {
+        assert_eq!(result.unwrap_err().status(), StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(requests.load(SeqCst) - before, 1);
+    assert!(server.verify(&valid).await.is_ok());
+}

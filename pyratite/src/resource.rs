@@ -46,6 +46,8 @@
 //! # }
 //! ```
 
+mod keys;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -56,9 +58,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use jsonwebtoken::{Algorithm, DecodingKey, Validation};
-use moka::future::Cache;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+
+use keys::{KeyCache, KeyError};
 
 /// What a resource server needs to know. Everything else — where the keys
 /// are, how often to refetch them — is discovered or defaulted.
@@ -71,6 +74,10 @@ pub struct ResourceServerConfig {
     pub resource_uri: String,
     /// Scopes every request to the guarded routes must carry.
     pub required_scopes: Vec<String>,
+    /// How long fetched signing keys are used before they must be fetched
+    /// again. This is also how long tokens keep verifying while the
+    /// authorization server cannot be reached, and how long a key it has
+    /// removed can still be accepted.
     pub jwks_cache_ttl: Duration,
 }
 
@@ -113,18 +120,10 @@ pub struct ResourceServer {
     /// `config.resource_uri`, parsed once at construction so that the
     /// metadata path and URL cannot silently fall back to the origin root.
     resource: url::Url,
-    client: reqwest::Client,
-    /// One entry, keyed by unit: the JWKS document. Cached because a key
-    /// fetch per request would make offline verification pointless.
-    jwks: Cache<(), Arc<Vec<serde_json::Value>>>,
-    /// When a token's `kid` last forced a JWKS refetch. Bounds how often an
-    /// unknown `kid` — a rotated key, or a forged header — can make this
-    /// server call the authorization server.
-    last_kid_refresh: std::sync::Mutex<Option<std::time::Instant>>,
+    /// Cached because a key fetch per request would make offline
+    /// verification pointless.
+    keys: KeyCache,
 }
-
-/// The least time between two `kid`-miss JWKS refetches.
-const KID_REFRESH_COOLDOWN: Duration = Duration::from_secs(30);
 
 impl ResourceServer {
     /// Fails if `resource_uri` is not an absolute http(s) URL, or carries a
@@ -159,17 +158,13 @@ impl ResourceServer {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
             .build()?;
-        let jwks = Cache::builder()
-            .max_capacity(1)
-            .time_to_live(config.jwks_cache_ttl)
-            .build();
+        let issuer = config.issuer.trim_end_matches('/').to_string();
+        let keys = KeyCache::new(client, issuer, config.jwks_cache_ttl);
 
         Ok(Arc::new(Self {
             config,
             resource,
-            client,
-            jwks,
-            last_kid_refresh: std::sync::Mutex::new(None),
+            keys,
         }))
     }
 
@@ -252,15 +247,8 @@ impl ResourceServer {
             response
         };
 
-        let keys = self.jwks_keys().await.map_err(|e| {
-            tracing::warn!(error = %e, "failed to fetch JWKS from the authorization server");
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({ "error": "temporarily_unavailable" })),
-            )
-                .into_response()
-        })?;
-
+        // Everything the header alone can settle comes before the keys are
+        // looked up, since that may need a fetch.
         let header = jsonwebtoken::decode_header(token)
             .map_err(|_| unauthorized("invalid_token", "malformed access token"))?;
 
@@ -277,6 +265,13 @@ impl ResourceServer {
             ));
         }
 
+        if header.alg != Algorithm::ES256 {
+            return Err(unauthorized(
+                "invalid_token",
+                "the access token is not signed with ES256",
+            ));
+        }
+
         // Every token the authorization server mints names its key, so one
         // that does not was not minted there.
         let Some(kid) = header.kid.as_deref() else {
@@ -285,29 +280,31 @@ impl ResourceServer {
                 "the access token does not name its signing key",
             ));
         };
-        let names_kid = |k: &serde_json::Value| k.get("kid").and_then(|v| v.as_str()) == Some(kid);
 
-        // A `kid` the cached set does not have usually means the
-        // authorization server rotated its key since the last fetch. Refetch
-        // rather than refuse every new token until the cache expires.
-        let mut keys = keys;
-        if !keys.iter().any(names_kid) && self.may_refresh_for_kid() {
-            self.jwks.invalidate(&()).await;
-            match self.jwks_keys().await {
-                Ok(fresh) => keys = fresh,
-                Err(e) => {
-                    tracing::warn!(error = %e, "failed to refetch JWKS for an unknown kid")
-                }
+        let refused = || {
+            unauthorized(
+                "invalid_token",
+                "the access token is expired, malformed, issued by another issuer, or minted for \
+                 a different resource",
+            )
+        };
+        let keys = match self.keys.containing(kid).await {
+            Ok(keys) => keys,
+            Err(KeyError::Unknown) => return Err(refused()),
+            Err(KeyError::Unavailable) => {
+                return Err((
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(json!({ "error": "temporarily_unavailable" })),
+                )
+                    .into_response());
             }
-        }
+        };
 
         let mut validation = Validation::new(Algorithm::ES256);
         validation.set_issuer(&[self.config.issuer.trim_end_matches('/')]);
         validation.set_audience(&[self.config.resource_uri.trim_end_matches('/')]);
 
-        let candidates = keys.iter().filter(|k| names_kid(k));
-
-        for key in candidates {
+        for key in keys.iter().filter(|key| keys::has_kid(key, kid)) {
             let (Some(x), Some(y)) = (
                 key.get("x").and_then(|v| v.as_str()),
                 key.get("y").and_then(|v| v.as_str()),
@@ -331,69 +328,7 @@ impl ResourceServer {
             }
         }
 
-        Err(unauthorized(
-            "invalid_token",
-            "the access token is expired, malformed, issued by another issuer, or minted for a \
-             different resource",
-        ))
-    }
-
-    fn may_refresh_for_kid(&self) -> bool {
-        let mut last = self
-            .last_kid_refresh
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let now = std::time::Instant::now();
-        if last.is_some_and(|at| now.duration_since(at) < KID_REFRESH_COOLDOWN) {
-            return false;
-        }
-        *last = Some(now);
-        true
-    }
-
-    async fn jwks_keys(&self) -> Result<Arc<Vec<serde_json::Value>>, anyhow::Error> {
-        if let Some(keys) = self.jwks.get(&()).await {
-            return Ok(keys);
-        }
-
-        // The metadata document is the indirection: the JWKS URI is read from
-        // it rather than assumed, so the AS can move the path.
-        let metadata_url = format!(
-            "{}/.well-known/oauth-authorization-server",
-            self.config.issuer.trim_end_matches('/')
-        );
-        let metadata: serde_json::Value = self
-            .client
-            .get(&metadata_url)
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-
-        let jwks_uri = metadata
-            .get("jwks_uri")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| anyhow::anyhow!("authorization server metadata has no jwks_uri"))?;
-
-        let jwks: serde_json::Value = self
-            .client
-            .get(jwks_uri)
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-
-        let keys: Vec<serde_json::Value> = jwks
-            .get("keys")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-
-        let keys = Arc::new(keys);
-        self.jwks.insert((), Arc::clone(&keys)).await;
-        Ok(keys)
+        Err(refused())
     }
 }
 
@@ -578,69 +513,38 @@ mod tests {
         }
     }
 
-    /// A rotated key is picked up on the first token that names it, but a
-    /// stream of unknown `kid`s cannot turn into a stream of JWKS fetches.
+    /// A token whose header already rules it out is refused as such, without
+    /// asking the authorization server for its keys: the issuer here does not
+    /// exist, so a lookup would answer 503.
     #[tokio::test]
-    async fn an_unknown_kid_refetches_the_jwks_at_most_once_per_cooldown() {
+    async fn the_token_header_is_checked_before_keys_are_looked_up() {
         use base64::Engine as _;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        let fetches = Arc::new(AtomicUsize::new(0));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let jwks_uri = format!("{base}/jwks");
-        let counter = Arc::clone(&fetches);
-        let app = Router::new()
-            .route(
-                "/.well-known/oauth-authorization-server",
-                get(move || async move { Json(json!({ "jwks_uri": jwks_uri })) }),
-            )
-            .route(
-                "/jwks",
-                get(move || async move {
-                    counter.fetch_add(1, Ordering::SeqCst);
-                    Json(json!({ "keys": [{ "kid": "old", "kty": "EC" }] }))
-                }),
-            );
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let server = ResourceServer::new(ResourceServerConfig {
-            issuer: base,
-            resource_uri: "https://rs.example/mcp".into(),
-            required_scopes: vec![],
-            jwks_cache_ttl: Duration::from_secs(3600),
+            issuer: "http://127.0.0.1:1".into(),
+            ..config("https://rs.example/mcp")
         })
         .unwrap();
-        let token_with_kid = |kid: &str| {
-            let header = json!({ "alg": "ES256", "typ": "at+jwt", "kid": kid });
+        let token = |header: serde_json::Value| {
             let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-            format!(
-                "{}.{}.sig",
-                b64.encode(header.to_string()),
-                b64.encode("{}")
-            )
+            format!("{}.{}.AAAA", b64.encode(header.to_string()), b64.encode("{}"))
         };
 
-        assert!(server.verify(&token_with_kid("old")).await.is_err());
-        assert_eq!(
-            fetches.load(Ordering::SeqCst),
-            1,
-            "a known kid is served from cache"
-        );
+        for refused in [
+            "garbage".to_string(),
+            "a.b.c".to_string(),
+            token(json!({ "alg": "ES256", "kid": "k" })),
+            token(json!({ "alg": "ES256", "kid": "k", "typ": "JWT" })),
+            token(json!({ "alg": "ES256", "typ": "at+jwt" })),
+            token(json!({ "alg": "HS256", "kid": "k", "typ": "at+jwt" })),
+        ] {
+            let response = server.verify(&refused).await.unwrap_err();
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{refused}");
+        }
 
-        assert!(server.verify(&token_with_kid("new")).await.is_err());
-        assert_eq!(
-            fetches.load(Ordering::SeqCst),
-            2,
-            "an unknown kid refetches"
-        );
-
-        assert!(server.verify(&token_with_kid("newer")).await.is_err());
-        assert_eq!(
-            fetches.load(Ordering::SeqCst),
-            2,
-            "but not again within the cooldown"
-        );
+        let plausible = token(json!({ "alg": "ES256", "kid": "k", "typ": "at+jwt" }));
+        let response = server.verify(&plausible).await.unwrap_err();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[test]
