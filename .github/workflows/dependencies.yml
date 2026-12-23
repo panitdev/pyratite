@@ -1,0 +1,70 @@
+name: Dependencies
+
+# Checks the lock files against published advisories: on every change to
+# them, and weekly, since an advisory can appear without one. What is ignored,
+# and why, is in .cargo/audit.toml for Rust and beside each command below.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/audit.toml"
+      - "**/package.json"
+      - "bun.lock"
+      - "npm/node/package-lock.json"
+      - ".github/workflows/dependencies.yml"
+  pull_request:
+    paths:
+      - "**/Cargo.toml"
+      - "Cargo.lock"
+      - ".cargo/audit.toml"
+      - "**/package.json"
+      - "bun.lock"
+      - "npm/node/package-lock.json"
+      - ".github/workflows/dependencies.yml"
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rust:
+    name: Rust crates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-audit@0.22.2
+
+      - run: cargo audit --deny unsound
+
+  javascript:
+    name: JavaScript packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      # GHSA-37g9-w4hg-h9qr: ws, through wrangler's local development server.
+      # It is part of the docs tooling and serves only the developer running it.
+      - name: Workspace packages and docs
+        run: bun audit --ignore=GHSA-37g9-w4hg-h9qr
+
+      - name: "@pyratite/node"
+        working-directory: npm/node
+        run: npm audit --package-lock-only

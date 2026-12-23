@@ -1,0 +1,53 @@
+# Settings for `cargo audit --deny unsound`, which
+# .github/workflows/dependencies.yml runs. Vulnerabilities and soundness bugs
+# fail it; unmaintained and yanked crates only warn.
+#
+# An advisory is ignored only when Pyratite does not use the affected code,
+# with the reason beside it. Remove the entry when an upgrade resolves it.
+
+[advisories]
+ignore = [
+    # cookie: private (encrypted) cookies. Its "private" feature is off.
+    "RUSTSEC-2026-0594",
+
+    # crossbeam-epoch, through moka: printing an epoch pointer with {:p}.
+    # Nothing does.
+    "RUSTSEC-2026-0204",
+
+    # diesel: COPY FROM and COPY TO options. Neither statement is used.
+    "RUSTSEC-2026-0136",
+    # diesel: custom SQLite aggregate functions. None are defined.
+    "RUSTSEC-2026-0137",
+    # diesel: opening a SQLite database from a byte buffer. Not used.
+    "RUSTSEC-2026-0172",
+    # diesel: debug_query on SQLite batch inserts. debug_query is not used.
+    "RUSTSEC-2026-0135",
+    # diesel: reading a SQLite BLOB as text. Text columns are only written
+    # from Rust strings, and binary columns are read as binary.
+    "RUSTSEC-2026-0111",
+    # diesel and diesel-async: the MySQL backend. It is not compiled.
+    "RUSTSEC-2026-0134",
+    "RUSTSEC-2026-0138",
+
+    # libsqlite3-sys: opening a database and -wal file made by someone else.
+    # Pyratite opens only the database it created and keeps itself.
+    "RUSTSEC-2026-0459",
+
+    # event-listener, through moka: the listener! macro with a tag that is
+    # not Send. Neither is used.
+    "RUSTSEC-2026-0221",
+
+    # tokio: AsyncFd made from a raw file descriptor. Not used.
+    "RUSTSEC-2026-0386",
+
+    # quinn-proto and quinn-udp: listed in Cargo.lock for reqwest's optional
+    # HTTP/3 support, which is off. They are not compiled.
+    "RUSTSEC-2026-0338",
+    "RUSTSEC-2026-0339",
+    "RUSTSEC-2026-0340",
+    "RUSTSEC-2026-0341",
+    "RUSTSEC-2026-0342",
+    "RUSTSEC-2026-0523",
+    "RUSTSEC-2026-0524",
+    "RUSTSEC-2026-0538",
+]

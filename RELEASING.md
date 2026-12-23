@@ -83,7 +83,7 @@ Head to **Actions → Publish crates** to watch the workflow:
 2. Executes a dry run.
 3. Publishes crates sequentially in dependency order (`pyratite-engine` → `pyratite` → `pyratite-server`), waiting for each crate to propagate to the crates.io index before proceeding to the next.
 
-> **Note:** If the tag version doesn't match `Cargo.toml`, the job aborts early during the validation step without publishing anything. Simply delete the bad tag, correct the commit, and re-tag.
+> **Note:** If the tagged commit isn't on `main`, or the tag version doesn't match `Cargo.toml`, the job aborts early without publishing anything. Simply delete the bad tag, correct the commit, and re-tag.
 >
 > If you need to trigger the workflow manually from the GitHub UI, ensure you select the tag (not a branch) under "Use workflow from".
 
