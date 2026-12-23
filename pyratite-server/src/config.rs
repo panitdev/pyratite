@@ -47,23 +47,39 @@ struct Defaults {
     /// `None`: `PYRATITE_PEPPER` is required.
     pepper: Option<&'static str>,
     bind: &'static str,
-    cookie_domain: &'static str,
-    /// `None`: the server's own origin, `http://localhost:<port>`.
-    auth_ui_origin: Option<&'static str>,
+    /// `None`: `PYRATITE_COOKIE_DOMAIN` is required.
+    cookie_domain: Option<&'static str>,
+    auth_ui_origin: AuthUi,
     allow_inline: bool,
     dev: bool,
 }
 
+enum AuthUi {
+    /// `PYRATITE_AUTH_UI_ORIGIN` is required.
+    Required,
+    /// The server's own origin, `http://localhost:<port>`.
+    Local,
+    /// Nothing reads it.
+    Unused,
+}
+
 impl Defaults {
-    /// `pyratite-server serve`: Panit's production deployment.
+    /// `pyratite-server serve`.
     const SERVE: Self = Self {
         database_url: DEFAULT_DATABASE_URL,
         pepper: None,
         bind: "0.0.0.0:3000",
-        cookie_domain: ".panit.dev",
-        auth_ui_origin: Some("https://auth.panit.dev"),
+        cookie_domain: None,
+        auth_ui_origin: AuthUi::Required,
         allow_inline: false,
         dev: false,
+    };
+
+    /// The administration commands, which serve no browser.
+    const COMMAND: Self = Self {
+        cookie_domain: Some(""),
+        auth_ui_origin: AuthUi::Unused,
+        ..Self::SERVE
     };
 
     /// `pyratite-server dev`: one machine, plain HTTP on localhost.
@@ -71,8 +87,8 @@ impl Defaults {
         database_url: pyratite::dev::DATABASE_URL,
         pepper: Some(pyratite::dev::PEPPER),
         bind: pyratite::dev::BIND,
-        cookie_domain: pyratite::dev::COOKIE_DOMAIN,
-        auth_ui_origin: None,
+        cookie_domain: Some(pyratite::dev::COOKIE_DOMAIN),
+        auth_ui_origin: AuthUi::Local,
         allow_inline: pyratite::dev::ALLOW_INLINE,
         dev: true,
     };
@@ -161,8 +177,16 @@ impl ServerConfig {
         self.oauth_as.as_ref().map(|o| o.access_ttl)
     }
 
+    /// The configuration of `pyratite-server serve`.
     pub fn from_env() -> anyhow::Result<Self> {
         Self::from_lookup(|key| std::env::var(key).ok(), &Defaults::SERVE)
+    }
+
+    /// The configuration of the administration commands: that of `serve`,
+    /// except that `cookie_domain` and `auth_ui_origin` may be unset, and are
+    /// then empty.
+    pub fn command_from_env() -> anyhow::Result<Self> {
+        Self::from_lookup(|key| std::env::var(key).ok(), &Defaults::COMMAND)
     }
 
     /// The configuration of `pyratite-server dev`: the environment, with
@@ -191,13 +215,28 @@ impl ServerConfig {
         pyratite::check_pepper(&pepper, defaults.dev)
             .map_err(|problem| anyhow::anyhow!("PYRATITE_PEPPER {problem}"))?;
         let bind_addr = get("PYRATITE_BIND").unwrap_or_else(|| defaults.bind.to_string());
-        let cookie_domain =
-            get("PYRATITE_COOKIE_DOMAIN").unwrap_or_else(|| defaults.cookie_domain.to_string());
-        let auth_ui_origin = match (get("PYRATITE_AUTH_UI_ORIGIN"), defaults.auth_ui_origin) {
-            (Some(origin), _) => origin,
-            (None, Some(origin)) => origin.to_string(),
-            (None, None) => pyratite::dev::local_origin(&bind_addr)?,
-        };
+        let cookie_domain = get("PYRATITE_COOKIE_DOMAIN")
+            .or_else(|| defaults.cookie_domain.map(str::to_string))
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "PYRATITE_COOKIE_DOMAIN is required; set it to the domain your \
+                     applications and this server share, such as .example.com, or to an \
+                     empty value for cookies that only this server's host receives"
+                )
+            })?;
+        let auth_ui_origin = match (get("PYRATITE_AUTH_UI_ORIGIN"), &defaults.auth_ui_origin) {
+            (Some(origin), AuthUi::Required) if origin.is_empty() => None,
+            (Some(origin), _) => Some(origin),
+            (None, AuthUi::Required) => None,
+            (None, AuthUi::Local) => Some(pyratite::dev::local_origin(&bind_addr)?),
+            (None, AuthUi::Unused) => Some(String::new()),
+        }
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "PYRATITE_AUTH_UI_ORIGIN is required; set it to the origin of your sign-in \
+                 UI, such as https://auth.example.com"
+            )
+        })?;
         let session_ttl_hours =
             duration("PYRATITE_SESSION_TTL_HOURS", HOUR, 72)?.as_secs() / HOUR.as_secs();
         let factor_policy = match get("PYRATITE_FACTOR_POLICY").unwrap_or_default().as_str() {
@@ -527,7 +566,16 @@ mod dev_tests {
         ServerConfig::dev_from_lookup(|key| vars.get(key).cloned()).unwrap()
     }
 
+    /// The settings `serve` needs, besides the pepper.
+    const COOKIE_DOMAIN: (&str, &str) = ("PYRATITE_COOKIE_DOMAIN", ".example.com");
+    const AUTH_UI: (&str, &str) = ("PYRATITE_AUTH_UI_ORIGIN", "https://auth.example.com");
+
+    /// `serve` with `vars` on top of [`COOKIE_DOMAIN`] and [`AUTH_UI`].
     fn serve(vars: &[(&str, &str)]) -> anyhow::Result<ServerConfig> {
+        serve_exactly(&[&[COOKIE_DOMAIN, AUTH_UI], vars].concat())
+    }
+
+    fn serve_exactly(vars: &[(&str, &str)]) -> anyhow::Result<ServerConfig> {
         let vars: HashMap<&str, &str> = vars.iter().copied().collect();
         ServerConfig::from_lookup(
             |key| vars.get(key).map(|v| v.to_string()),
@@ -611,12 +659,35 @@ mod dev_tests {
     }
 
     #[test]
-    fn serve_defaults_are_unchanged() {
+    fn serve_needs_a_cookie_domain_and_an_auth_ui() {
+        let pepper = ("PYRATITE_PEPPER", "mine");
+        let error = |vars: &[_]| serve_exactly(vars).err().unwrap().to_string();
+        let missing = error(&[DB, pepper, AUTH_UI]);
+        assert!(missing.contains("PYRATITE_COOKIE_DOMAIN is required"), "{missing}");
+        let missing = error(&[DB, pepper, COOKIE_DOMAIN]);
+        assert!(missing.contains("PYRATITE_AUTH_UI_ORIGIN is required"), "{missing}");
+        let empty = error(&[DB, pepper, COOKIE_DOMAIN, ("PYRATITE_AUTH_UI_ORIGIN", "")]);
+        assert!(empty.contains("PYRATITE_AUTH_UI_ORIGIN is required"), "{empty}");
+
+        // Empty is the setting for host-only cookies.
+        let config = serve(&[DB, pepper, ("PYRATITE_COOKIE_DOMAIN", "")]).unwrap();
+        assert_eq!(config.cookie_domain, "");
+        let old_names = [
+            ("SURGE_COOKIE_DOMAIN", ".old.test"),
+            ("SURGE_AUTH_UI_ORIGIN", "https://auth.old.test"),
+        ];
+        let config = serve_exactly(&[&[DB, pepper][..], &old_names].concat()).unwrap();
+        assert_eq!(config.cookie_domain, ".old.test");
+        assert_eq!(config.auth_ui_origin, "https://auth.old.test");
+    }
+
+    #[test]
+    fn serve_defaults() {
         let config = serve(&[DB, ("PYRATITE_PEPPER", "mine")]).unwrap();
         assert!(!config.dev);
         assert_eq!(config.bind_addr, "0.0.0.0:3000");
-        assert_eq!(config.cookie_domain, ".panit.dev");
-        assert_eq!(config.auth_ui_origin, "https://auth.panit.dev");
+        assert_eq!(config.cookie_domain, ".example.com");
+        assert_eq!(config.auth_ui_origin, "https://auth.example.com");
         assert_eq!(config.pepper.expose_secret(), "mine");
         assert!(!config.embedded_config().dev);
         assert!(!config.allow_served_inline);

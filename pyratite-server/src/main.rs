@@ -39,7 +39,8 @@ async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt().with_env_filter(filter).init();
     let config = match &cli {
         Cli::Dev(args) => config::ServerConfig::dev_from_lookup(|key| args.lookup(key))?,
-        _ => config::ServerConfig::from_env()?,
+        Cli::Serve(_) => config::ServerConfig::from_env()?,
+        _ => config::ServerConfig::command_from_env()?,
     };
 
     let embedded = Arc::new(EmbeddedProvider::new(config.embedded_config()).await?);

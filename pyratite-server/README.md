@@ -22,6 +22,10 @@ example from `openssl rand -hex 32`, and back it up apart from the database.
 Changing it on an existing database breaks its passwords, TOTP seeds and
 stored signing keys. Only `pyratite-server dev` starts without one.
 
+`serve` also requires `PYRATITE_COOKIE_DOMAIN`, the domain your applications
+share with the server, and `PYRATITE_AUTH_UI_ORIGIN`, the origin of your
+sign-in UI. See Self-hosting below.
+
 ## Documentation
 
 - [Self-hosting](https://docs.pyratite.panit.dev/docs/self-hosting)

@@ -50,10 +50,21 @@ The SQLite image runs as the non-root user `pyratite` (UID and GID 10001), sets 
 docker run -d --name pyratite -p 3000:3000 \
   -v pyratite-data:/data \
   -e PYRATITE_PEPPER="$(cat pyratite-pepper)" \
+  -e PYRATITE_COOKIE_DOMAIN=.example.com \
+  -e PYRATITE_AUTH_UI_ORIGIN=https://auth.example.com \
   ghcr.io/panitdev/pyratite:latest-sqlite
 ```
 
 For a bind mount, give the directory to that user first: `chown 10001:10001 /srv/pyratite`, then `-v /srv/pyratite:/data`. Keep `/data` on a local disk. SQLite's locking does not work reliably over network filesystems such as NFS or SMB.
+
+## The cookie domain and the sign-in UI
+
+`serve` does not start without these two settings. The administration commands do not need them, and `pyratite-server dev` has defaults for one machine.
+
+- **`PYRATITE_COOKIE_DOMAIN`**: the `Domain` of the session cookies. Set it to the domain that your applications and Pyratite share, such as `.example.com` for `app.example.com` and `pyratite.example.com`. Every host under that domain receives the cookies, so name one you control completely. Set it to an empty value for cookies that only Pyratite's own host receives.
+- **`PYRATITE_AUTH_UI_ORIGIN`**: the origin of your sign-in UI, such as `https://auth.example.com`, with no path or trailing slash. Pyratite sends browsers there to sign in and lets its pages call the sign-in API with the user's cookies.
+
+Earlier versions used the domains of Pyratite's own maintainers, `.panit.dev` and `https://auth.panit.dev`, when these were unset. If you relied on that, set both before upgrading.
 
 ## The pepper
 

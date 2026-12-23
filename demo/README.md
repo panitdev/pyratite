@@ -52,7 +52,16 @@ names a directory, as with `pyratite-server`; find its ID with
 
 Start the auth server and create a service token with the grants used by the
 demo. The demo itself has no database; `pyratite-server` does. Set
-`PYRATITE_PEPPER` as in embedded mode, the same for both commands. On SQLite:
+`PYRATITE_PEPPER` as in embedded mode, the same for both commands. `serve` also
+needs a cookie domain, empty here for host-only cookies, and the origin of a
+sign-in UI, which this demo does not use:
+
+```sh
+export PYRATITE_COOKIE_DOMAIN=
+export PYRATITE_AUTH_UI_ORIGIN=http://localhost:3000
+```
+
+On SQLite:
 
 ```sh
 export DATABASE_URL=sqlite://./pyratite-demo-served.db

@@ -20,6 +20,9 @@ fn run(url: &str, args: &[&str]) -> Output {
         .env("PYRATITE_REGISTRATION", "obsolete-invalid-value")
         .env_remove("PYRATITE_OAUTH_ISSUER")
         .env_remove("PYRATITE_BARE_IDENTIFIER_DIRECTORY")
+        // Only `serve` needs these.
+        .env_remove("PYRATITE_COOKIE_DOMAIN")
+        .env_remove("PYRATITE_AUTH_UI_ORIGIN")
         .args(args)
         .output()
         .unwrap()
@@ -240,6 +243,8 @@ fn serve_until_listening(vars: &[(&str, &str)]) -> String {
         .arg("serve")
         .env("DATABASE_URL", db.url())
         .env("PYRATITE_PEPPER", "cli-test-pepper")
+        .env("PYRATITE_COOKIE_DOMAIN", ".example.com")
+        .env("PYRATITE_AUTH_UI_ORIGIN", "https://auth.example.com")
         .env("PYRATITE_BIND", "127.0.0.1:99999")
         .env_remove("RUST_LOG")
         .envs(vars.iter().copied())
@@ -260,4 +265,27 @@ fn serve_shows_warnings_unless_told_otherwise() {
     }
     let output = serve_until_listening(&[("RUST_LOG", "error")]);
     assert!(!output.contains(warning), "{output}");
+}
+
+#[test]
+fn serve_refuses_to_start_without_a_cookie_domain_or_an_auth_ui() {
+    let settings = [
+        ("PYRATITE_COOKIE_DOMAIN", ".example.com"),
+        ("PYRATITE_AUTH_UI_ORIGIN", "https://auth.example.com"),
+    ];
+    for (missing, _) in settings {
+        let output = Command::new(env!("CARGO_BIN_EXE_pyratite-server"))
+            .arg("serve")
+            .env("DATABASE_URL", pyratite::dev::DATABASE_URL)
+            .env("PYRATITE_PEPPER", "cli-test-pepper")
+            .env("PYRATITE_BIND", "127.0.0.1:99999")
+            .envs(settings)
+            .env_remove(missing)
+            .env_remove(missing.replace("PYRATITE_", "SURGE_"))
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{missing}");
+        assert!(stderr.contains(&format!("{missing} is required")), "{stderr}");
+    }
 }
