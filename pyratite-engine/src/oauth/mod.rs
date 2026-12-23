@@ -32,7 +32,7 @@ pub use code::{AuthorizationSession, verify_pkce, AUTHORIZATION_CODE_TTL_SECS};
 pub use consent::ConsentFlowRequest;
 pub use eligibility::{
     EligibilityPolicy, cimd_client_may_use_resource, client_may_use_resource, offers_scopes_to_dcr,
-    permitted_scopes, registrar_may_bind_resource,
+    is_identity_scope, is_sign_in, permitted_scopes, registrar_may_bind_resource, EMAIL_SCOPE,
 };
 pub use key::ES256;
 pub use lifecycle::{

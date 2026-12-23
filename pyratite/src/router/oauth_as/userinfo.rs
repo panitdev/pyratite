@@ -4,7 +4,7 @@
 //! `identity_read`. Nothing here is derived from the OAuth grant beyond
 //! "which identity": a token minted for userinfo's own audience with the
 //! `openid` scope gets in while that grant stands, and the claims are the same
-//! for every such token.
+//! for every such token, except the address, which needs the `email` scope.
 
 use std::sync::Arc;
 
@@ -57,7 +57,8 @@ async fn run(state: &AsState, headers: &HeaderMap) -> Result<Response, OauthErro
             "this access token was not issued for userinfo",
         ));
     }
-    if !claims.scope.split_whitespace().any(|s| s == "openid") {
+    let granted = |scope: &str| claims.scope.split_whitespace().any(|s| s == scope);
+    if !granted("openid") {
         return Err(OauthError::bearer(
             OauthErrorCode::InvalidToken,
             "this token does not carry the openid scope",
@@ -93,14 +94,16 @@ async fn run(state: &AsState, headers: &HeaderMap) -> Result<Response, OauthErro
         "directory_id": identity_claims.directory_id,
         "directory_kind": identity_claims.directory_kind,
         "username": identity_claims.username,
-        "address": identity_claims.address,
         "address_id": identity_claims.address_id,
         "preferred_username": identity.username.as_str(),
         "name": identity.display_name,
         "picture": identity.avatar_url.as_ref().map(|u| u.to_string()),
     });
-    if let Some(address) = identity_claims.address {
-        body["email"] = json!(address);
+    if granted(pyratite_engine::oauth::EMAIL_SCOPE) {
+        body["address"] = json!(identity_claims.address);
+        if let Some(address) = identity_claims.address {
+            body["email"] = json!(address);
+        }
     }
     Ok(Json(body).into_response())
 }

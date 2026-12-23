@@ -28,7 +28,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::json;
-use pyratite_engine::oauth::{NewOauthClient, RegistrationSource, offers_scopes_to_dcr};
+use pyratite_engine::oauth::{
+    EMAIL_SCOPE, NewOauthClient, RegistrationSource, offers_scopes_to_dcr,
+};
 
 use super::AsState;
 use super::error::{OauthError, OauthErrorCode};
@@ -120,10 +122,12 @@ async fn run(
     // the client's effective scopes follow the target resource.
     // A request that names only identity scopes (`openid`, `offline_access`)
     // names no resource scope, so it is an omission too; so is an empty or
-    // whitespace-only `scope`.
-    let scope_ceiling_explicit = requested
-        .iter()
-        .any(|s| !matches!(s.as_str(), "openid" | "profile" | "offline_access"));
+    // whitespace-only `scope`. `email` is one unless a resource defines it.
+    let scope_ceiling_explicit = requested.iter().any(|s| match s.as_str() {
+        "openid" | "profile" | "offline_access" => false,
+        EMAIL_SCOPE => declared.contains(EMAIL_SCOPE),
+        _ => true,
+    });
     let requested = if scope_ceiling_explicit {
         requested
     } else {

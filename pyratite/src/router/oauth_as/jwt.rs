@@ -101,6 +101,8 @@ pub(crate) struct MintedAccessToken {
 
 pub(crate) struct AccessTokenSpec<'a> {
     pub identity_claims: &'a pyratite_engine::IdentityClaims,
+    /// Whether the grant releases the address, as the `email` claim.
+    pub release_email: bool,
     pub issuer: &'a str,
     pub subject: &'a str,
     pub audience: &'a str,
@@ -126,7 +128,11 @@ pub(crate) fn sign_access_token(
     let claims = AccessClaims {
         directory_id: Some(spec.identity_claims.directory_id),
         address_id: Some(spec.identity_claims.address_id),
-        email: spec.identity_claims.address.clone(),
+        email: spec
+            .identity_claims
+            .address
+            .clone()
+            .filter(|_| spec.release_email),
         iss: spec.issuer.to_string(),
         sub: spec.subject.to_string(),
         aud: spec.audience.to_string(),

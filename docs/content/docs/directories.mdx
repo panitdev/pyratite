@@ -45,7 +45,21 @@ Sessions (`whoami` and `/v1/sessions/verify`) carry these fields beside `identit
 | `address` | `username@primary_domain`, or `null` while the directory has no verified domain |
 | `address_id` | The address row's UUID; a reused name gets a new ID |
 
-OAuth access tokens add `directory_id`, `address_id` and `email` (the canonical address, omitted without a domain). Tokens issued before the migration keep working until they expire, without these claims. `/oauth2/userinfo` returns the same fields as the session, plus `email`. Services read the address from these claims and never build it from a username.
+OAuth access tokens add `directory_id` and `address_id`, and with the `email` scope also `email` (the canonical address, omitted without a domain). Tokens issued before the migration keep working until they expire, without these claims. `/oauth2/userinfo` returns the same fields as the session, but `address` only with the `email` scope, which also adds `email`. Services read the address from these claims and never build it from a username.
+
+### Identity scopes
+
+| Scope | Releases |
+| --- | --- |
+| `openid` | An ID token that identifies the account; without a `resource`, also access to `/oauth2/userinfo` |
+| `profile` | `preferred_username`, `name` and `picture` in the ID token |
+| `email` | `email` in access tokens; `address` and `email` from `/oauth2/userinfo` |
+
+They are listed on the consent screen, and in the server metadata. A sign-in without a `resource` may ask for `openid`, `openid profile`, `openid email` or all three.
+
+A resource server that was registered with a scope of its own called `email` keeps it. For that resource, `email` has the resource's meaning and never releases the address; an app gets the address there with a separate `openid email` sign-in. A registered resource cannot add an `email` scope later.
+
+**Upgrading.** Earlier versions put the address in every access token and userinfo answer, and the profile claims in every ID token. An app that reads them must now ask for `email` or `profile`, and its users approve the new scope once. Tokens refreshed from an earlier grant no longer carry the address.
 
 ## Service API
 

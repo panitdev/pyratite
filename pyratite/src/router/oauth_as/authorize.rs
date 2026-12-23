@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use pyratite_engine::oauth::{
     AuthorizationGrant, AuthorizationSession, ConsentFlowRequest, OauthClient, OauthResource,
     canonicalize_resource_uri, cimd_client_may_use_resource, client_may_use_resource,
+    is_identity_scope, is_sign_in,
 };
 use pyratite_engine::{AuthError, Session, SessionToken};
 
@@ -143,7 +144,7 @@ pub(super) async fn authorize_query(
         && query
             .scope
             .as_deref()
-            .is_some_and(|scope| scope.split_whitespace().eq(["openid"]));
+            .is_some_and(|scope| is_sign_in(&scope.split_whitespace().collect::<Vec<_>>()));
     let resource = if identity_only {
         state
             .engine
@@ -514,9 +515,10 @@ pub(crate) fn resolve_scopes(
     }
 
     // `openid` is not a resource scope — it is a request for an ID token, and
-    // it never appears in `oauth_resource.scopes`.
+    // it never appears in `oauth_resource.scopes`. `email` is the resource's
+    // where the resource defines one.
     for scope in &requested {
-        if scope == "openid" || scope == "profile" || scope == "offline_access" {
+        if is_identity_scope(scope, resource) {
             continue;
         }
         if !grantable.contains(scope) {

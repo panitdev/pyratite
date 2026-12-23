@@ -11,7 +11,7 @@ use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
-use pyratite_engine::oauth::ResourceSource;
+use pyratite_engine::oauth::{EMAIL_SCOPE, ResourceSource};
 
 use super::AsState;
 use super::error::OauthError;
@@ -35,6 +35,10 @@ pub(crate) async fn metadata(State(state): State<Arc<AsState>>) -> Response {
             if state.config.enable_oidc {
                 scopes.push("openid".to_string());
                 scopes.push("profile".to_string());
+                // Listed already if a resource has its own.
+                if !scopes.iter().any(|s| s == EMAIL_SCOPE) {
+                    scopes.push(EMAIL_SCOPE.to_string());
+                }
             }
             scopes
         }
@@ -82,7 +86,8 @@ pub(crate) async fn metadata(State(state): State<Arc<AsState>>) -> Response {
             "nonce",
             "preferred_username",
             "name",
-            "picture"
+            "picture",
+            "email"
         ]);
     }
 

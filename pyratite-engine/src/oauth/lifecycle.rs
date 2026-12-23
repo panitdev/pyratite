@@ -102,7 +102,8 @@ const MAX_LIST_LEN: usize = 100;
 const MAX_ENTRY_LEN: usize = 2000;
 
 /// Scopes that ask for identity claims rather than naming a resource scope.
-/// They never appear in a registration's scope list.
+/// They never appear in a registration's scope list. `email` is one too, but
+/// a registration may have its own; see [`super::is_identity_scope`].
 pub(crate) const PSEUDO_SCOPES: [&str; 3] = ["openid", "profile", "offline_access"];
 
 /// Who is managing a registration. Mirrors the service API's authority:
@@ -239,11 +240,11 @@ pub(crate) async fn admit(
     if !client_may_use_resource(&client, &resource, policy) {
         return Err(AuthError::Forbidden);
     }
-    if resource.registration_source == ResourceSource::UserInfo && scopes != ["openid"] {
+    if resource.registration_source == ResourceSource::UserInfo && !super::is_sign_in(scopes) {
         return Err(AuthError::ScopeNotGranted);
     }
     let offered = |s: &String| {
-        PSEUDO_SCOPES.contains(&s.as_str()) || resource.scopes.iter().any(|r| r == s)
+        super::is_identity_scope(s, &resource) || resource.scopes.iter().any(|r| r == s)
     };
     if !scopes.iter().all(offered) {
         return Err(AuthError::ScopeNotGranted);
@@ -253,7 +254,7 @@ pub(crate) async fn admit(
     let permitted = super::permitted_scopes(&client, &resource);
     if !scopes
         .iter()
-        .all(|s| PSEUDO_SCOPES.contains(&s.as_str()) || permitted.contains(s))
+        .all(|s| super::is_identity_scope(s, &resource) || permitted.contains(s))
     {
         return Err(AuthError::ScopeNotGranted);
     }
@@ -488,6 +489,14 @@ impl Engine {
                 }
 
                 let new_scopes = scopes.unwrap_or_else(|| old.scopes.clone());
+                // Grants may already carry it as the identity scope.
+                let has_email = |scopes: &[String]| scopes.iter().any(|s| s == super::EMAIL_SCOPE);
+                if has_email(&new_scopes) && !has_email(&old.scopes) {
+                    return Err(field(
+                        "scopes",
+                        "`email` is an identity scope and cannot be added to a resource",
+                    ));
+                }
                 let new_cimd = cimd.unwrap_or_else(|| old.allowed_cimd_client_ids.clone());
                 let new_cimd_open = patch.cimd_open.unwrap_or(old.cimd_open);
                 let new_dcr = dcr.unwrap_or(old.dcr_enabled);

@@ -159,9 +159,9 @@ async fn directory_and_address_claims_agree_on_every_surface() {
                 &pkce,
                 resource,
                 Some(if resource.is_some() {
-                    "mcp:read openid"
+                    "mcp:read openid email"
                 } else {
-                    "openid"
+                    "openid email"
                 }),
             );
             let response = h.get(&uri, Some(cookie)).await;
@@ -202,7 +202,7 @@ async fn directory_and_address_claims_agree_on_every_surface() {
                     ISSUER,
                     &identity.id.to_string(),
                     pyratite_engine::oauth::USERINFO_AUDIENCE,
-                    "openid",
+                    "openid email",
                     0,
                 );
                 // They do name the client and session of their grant.

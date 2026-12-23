@@ -90,7 +90,8 @@ pub struct ResourceClaims {
     /// Stable Pyratite address row UUID, even when the directory has no domain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address_id: Option<uuid::Uuid>,
-    /// Canonical address. Absent when there is no primary domain.
+    /// Canonical address. Absent unless the `email` identity scope was
+    /// granted, and when there is no primary domain.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
     pub iss: String,

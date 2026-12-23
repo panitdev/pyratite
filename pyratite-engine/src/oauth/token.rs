@@ -36,6 +36,9 @@ use crate::Engine;
 pub struct RotatedRefresh {
     pub token: RefreshToken,
     pub grant: RefreshGrant,
+    /// Whether `email` in the grant is the identity scope
+    /// ([`super::is_identity_scope`]), read under the registration's lock.
+    pub email_is_identity_scope: bool,
 }
 
 /// How a rotation transaction ended. Anything but an `Err` commits: an
@@ -196,8 +199,8 @@ impl Engine {
                     // with it.
                     let admitted =
                         match super::lifecycle::admit(conn, &client_id, registration_id, &token_scopes, policy).await {
-                            Ok(_) => true,
-                            Err(AuthError::Forbidden) => false,
+                            Ok(resource) => Some(resource),
+                            Err(AuthError::Forbidden) => None,
                             Err(AuthError::NotFound) => return Err(AuthError::InvalidToken),
                             Err(other) => return Err(other),
                         };
@@ -234,14 +237,14 @@ impl Engine {
                         return Err(AuthError::InvalidToken);
                     }
 
-                    if !admitted {
+                    let Some(resource) = admitted else {
                         // The client may no longer use the registration at
                         // all, so every grant it holds there ends, not only
                         // this family: eligibility is per (client,
                         // registration). Committed, not rolled back.
                         revoke_client_grants(conn, &client_id, registration_id).await?;
                         return Ok(Rotation::Ineligible);
-                    }
+                    };
 
                     // Before the token is spent, not after.
                     if let Some(requested) = &requested_scopes
@@ -280,6 +283,10 @@ impl Engine {
                     Ok(Rotation::Rotated(RotatedRefresh {
                         token: successor,
                         grant,
+                        email_is_identity_scope: super::is_identity_scope(
+                            super::EMAIL_SCOPE,
+                            &resource,
+                        ),
                     }))
                 }
                 .scope_boxed()

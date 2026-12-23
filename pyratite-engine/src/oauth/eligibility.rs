@@ -155,6 +155,34 @@ pub fn permitted_scopes(client: &OauthClient, resource: &OauthResource) -> Vec<S
         .collect()
 }
 
+/// The scope that releases the identity's address to a client.
+pub const EMAIL_SCOPE: &str = "email";
+
+/// Whether `scope` at `resource` asks about the identity rather than for one
+/// of the resource's own scopes.
+///
+/// `openid`, `profile` and `offline_access` always do. A registration may
+/// have a scope of its own named `email`, and there the name keeps the
+/// resource's meaning and releases no address. An existing registration
+/// cannot add one, only drop it, which ends the grants that carry it. So a
+/// grant's `email` never changes meaning.
+pub fn is_identity_scope(scope: &str, resource: &OauthResource) -> bool {
+    match scope {
+        "openid" | "profile" | "offline_access" => true,
+        EMAIL_SCOPE => !resource.scopes.iter().any(|s| s == EMAIL_SCOPE),
+        _ => false,
+    }
+}
+
+/// Whether `scopes` are those of a sign-in: `openid`, with or without
+/// `profile` and `email`. Its tokens are for the built-in UserInfo audience.
+pub fn is_sign_in(scopes: &[impl AsRef<str>]) -> bool {
+    scopes.iter().any(|s| s.as_ref() == "openid")
+        && scopes
+            .iter()
+            .all(|s| matches!(s.as_ref(), "openid" | "profile" | EMAIL_SCOPE))
+}
+
 /// True when `resource`'s scopes may be offered to anonymous dynamic client
 /// registration as defaults or as a cap: service resources always, delegated
 /// ones only after explicitly opting in, and a source this build does not
