@@ -351,6 +351,8 @@ diesel::table! {
         revoked_at -> Nullable<Timestamptz>,
         default_account_id -> Nullable<Uuid>,
         provisional -> Bool,
+        previous_token_hash -> Nullable<Bytea>,
+        token_replaced_at -> Nullable<Timestamptz>,
     }
 }
 

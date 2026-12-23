@@ -98,6 +98,18 @@ impl Engine {
         let mut conn = self.conn().await?;
         let now = Utc::now();
 
+        {
+            use crate::schema::browser_session as browser;
+            let unused = now - crate::browser_mutation::PREVIOUS_TOKEN_TTL;
+            diesel::update(browser::table.filter(browser::token_replaced_at.le(unused)))
+                .set((
+                    browser::previous_token_hash.eq(None::<Vec<u8>>),
+                    browser::token_replaced_at.eq(None::<chrono::DateTime<Utc>>),
+                ))
+                .execute(&mut conn)
+                .await?;
+        }
+
         crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
                 use crate::schema::{browser_session, browser_session_account as member};

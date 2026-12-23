@@ -12,6 +12,11 @@ use crate::schema::{
 };
 use crate::{AuthError, BrowserSessionToken, Engine, SessionId};
 
+/// How long [`Engine::logout_browser`] accepts the token a login replaced.
+/// Long enough for a request that was under way; anyone else who holds an old
+/// token can sign the browser out for no longer than this.
+pub(crate) const PREVIOUS_TOKEN_TTL: chrono::Duration = chrono::Duration::minutes(5);
+
 /// Locks a live browser session by token. Call only inside `crate::db::transaction`: on SQLite the row lock is a
 /// no-op and that transaction's write lock (`BEGIN IMMEDIATE`) stands in for it.
 pub(crate) async fn lock_browser(
@@ -48,7 +53,11 @@ pub(crate) async fn revoke_empty_browser(conn: &mut DbConn, id: Uuid) -> Result<
         return Ok(false);
     }
     diesel::update(browser::table.find(id.db()))
-        .set(browser::revoked_at.eq(now))
+        .set((
+            browser::revoked_at.eq(now),
+            browser::previous_token_hash.eq(None::<Vec<u8>>),
+            browser::token_replaced_at.eq(None::<chrono::DateTime<Utc>>),
+        ))
         .execute(conn)
         .await?;
     Ok(true)
@@ -157,12 +166,32 @@ impl Engine {
         Ok(())
     }
 
+    /// Signs every account out of a browser session and revokes it. An
+    /// unknown token is not an error: there is nothing left to end.
+    ///
+    /// Also accepts the token the last login replaced, for a few minutes
+    /// (`PREVIOUS_TOKEN_TTL`). A logout that a login overtook still carries
+    /// it, and would otherwise report success and end nothing.
     pub async fn logout_browser(&self, token: &BrowserSessionToken) -> Result<(), AuthError> {
         crate::db::transaction(&mut *self.conn().await?, |conn| {
                 async move {
-                    if let Some(id) = lock_browser(conn, token).await? {
+                    let now = Utc::now();
+                    // One query, so that PostgreSQL applies both alternatives
+                    // to the row as a login it waited for left it.
+                    let id = crate::db::lock!(for_update, browser::table
+                        .filter(browser::token_hash.eq(token.hash()).nullable().or(
+                            browser::previous_token_hash.eq(token.hash())
+                                .and(browser::token_replaced_at.gt(now - PREVIOUS_TOKEN_TTL)),
+                        ))
+                        .filter(browser::expires_at.gt(now))
+                        .filter(browser::revoked_at.is_null())
+                        .select(browser::id)
+                        )
+                        .first::<Uuid>(conn)
+                        .await
+                        .optional()?;
+                    if let Some(id) = id {
                         let members = member::table.filter(member::browser_session_id.eq(id.db()));
-                        let now = Utc::now();
                         diesel::update(
                             session::table
                                 .filter(session::id.eq_any(members.select(member::session_id)))
@@ -173,7 +202,11 @@ impl Engine {
                         .await?;
                         diesel::delete(members).execute(conn).await?;
                         diesel::update(browser::table.find(id.db()))
-                            .set(browser::revoked_at.eq(now))
+                            .set((
+                                browser::revoked_at.eq(now),
+                                browser::previous_token_hash.eq(None::<Vec<u8>>),
+                                browser::token_replaced_at.eq(None::<chrono::DateTime<Utc>>),
+                            ))
                             .execute(conn)
                             .await?;
                     }
@@ -349,13 +382,12 @@ mod tests {
         });
         let (result, retired) = (finish.await.unwrap(), logout.await.unwrap());
         retired.unwrap();
-        // Whichever takes the browser first retires the token the other holds.
+        // Whichever takes the browser first, the logout ends all of it.
         let (browser, added) = match result {
             Ok(added) => (added.browser_cookie.unwrap(), Some(added.issued.token)),
             Err(AuthError::InvalidToken) => (browser, None),
             Err(error) => panic!("unexpected login error: {error}"),
         };
-        engine.logout_browser(&browser.token).await.unwrap();
         assert!(engine.verify_session(&work.issued.token).await.is_err());
         if let Some(added) = added {
             assert!(engine.verify_session(&added).await.is_err());

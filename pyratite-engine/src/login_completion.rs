@@ -63,8 +63,9 @@ impl Engine {
     /// Verifies and completes a login flow in one transaction.
     ///
     /// A multi-account login also gives the browser session a new token in
-    /// that transaction. `token` stops working at commit, with no grace
-    /// period; a login that fails leaves it valid. The browser session keeps
+    /// that transaction. `token` stops working at commit, except that
+    /// [`Engine::logout_browser`] accepts it a little longer; a login that
+    /// fails leaves it valid. The browser session keeps
     /// its ID, so its accounts, and flows other tabs started, stay with it.
     pub async fn finish_login_flow(
         &self,
@@ -140,6 +141,7 @@ impl Engine {
                         if expiry <= Utc::now() {
                             return Err(AuthError::InvalidToken);
                         }
+                        let previous = token.hash();
                         let token = BrowserSessionToken::generate();
                         let expires_at = if provisional {
                             issued_at + crate::browser_session::BROWSER_SESSION_TTL
@@ -149,6 +151,8 @@ impl Engine {
                         diesel::update(browser::table.find(id.db()))
                             .set((
                                 browser::token_hash.eq(token.hash()),
+                                browser::previous_token_hash.eq(previous),
+                                browser::token_replaced_at.eq(Utc::now()),
                                 browser::expires_at.eq(expires_at),
                                 browser::provisional.eq(false),
                             ))

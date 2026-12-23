@@ -127,7 +127,7 @@ await pyratite.logout(); // Sign out of the default account.
 
 In multi-account mode, `logout()` signs out the client’s pinned account or the browser default. Other accounts stay signed in. An unavailable selection or default returns HTTP 401. Signing out the default leaves the browser without a default until one is selected. Signing out the last account also ends the browser session and clears its cookie.
 
-Every completed login replaces the browser’s cookie, and the previous one stops working at once. A request that was already in flight with it returns HTTP 401 and can be repeated.
+Every completed login replaces the browser’s cookie, and the previous one stops working at once. A request that was already in flight with it returns HTTP 401 and can be repeated. `logoutAll()` is the exception: for five minutes after a login it also works with the cookie that login replaced.
 
 ```ts
 const work = new PyratiteClient({ baseUrl: pyratite.baseUrl, accountId: workAccountId });

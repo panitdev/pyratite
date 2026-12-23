@@ -359,6 +359,143 @@ async fn an_expired_account_does_not_keep_the_browser_session() {
     assert_retired(&browser, &old, &[&live]).await;
 }
 
+/// Signing out everywhere also works with the token the last login replaced,
+/// for a short time, and nothing else does.
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn signing_out_everywhere_accepts_the_token_just_replaced() {
+    use pyratite_engine::schema::browser_session as stored;
+    let h = harness_mode(true, |s| s).await;
+    let mut browser = Browser::new(&h.app);
+    let mut accounts = vec![browser.register(SIGN_IN, &name()).await];
+    let first = browser.cookie();
+    accounts.push(browser.register(ADD_ACCOUNT, &name()).await);
+    let second = browser.cookie();
+    accounts.push(browser.register(ADD_ACCOUNT, &name()).await);
+    let id: uuid::Uuid = stored::table
+        .filter(stored::token_hash.eq(browser.token().hash()))
+        .select(stored::id)
+        .first(&mut h.db().await)
+        .await
+        .unwrap();
+    let previous = async || {
+        stored::table
+            .find(id.db())
+            .select((stored::previous_token_hash, stored::token_replaced_at))
+            .first::<(Option<Vec<u8>>, Option<chrono::DateTime<chrono::Utc>>)>(&mut h.db().await)
+            .await
+            .unwrap()
+    };
+    let replaced_ago = async |minutes| {
+        diesel::update(stored::table.find(id.db()))
+            .set(stored::token_replaced_at.eq(chrono::Utc::now() - chrono::Duration::minutes(minutes)))
+            .execute(&mut h.db().await)
+            .await
+            .unwrap();
+    };
+    let sign_out = async |cookie: &str| {
+        let mut old = browser.holding(cookie);
+        let response = old.call("POST", "/v1/logout-all", None, None).await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert_eq!(old.cookie, None);
+    };
+    let all: Vec<_> = accounts.iter().map(String::as_str).collect();
+
+    // No other request accepts it.
+    assert_retired(&browser, &second, &all).await;
+    let mut old = browser.holding(&second);
+    for (method, path, body) in [
+        ("POST", "/v1/logout".to_owned(), None),
+        ("DELETE", format!("/v1/accounts/{}", all[0]), None),
+        ("PUT", "/v1/accounts/default".to_owned(), Some(json!({"account_id": all[0]}))),
+    ] {
+        let response = old.call(method, &path, None, body).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+    }
+
+    // Neither an older token nor one replaced a while ago signs anyone out.
+    sign_out(&first).await;
+    replaced_ago(6).await;
+    sign_out(&second).await;
+    for account in &all {
+        assert_eq!(browser.clone().whoami(Some(account)).await, StatusCode::OK);
+    }
+
+    // The sweep forgets the hash once it is of no use, and not before.
+    replaced_ago(4).await;
+    h.engine.gc_expired_sessions().await.unwrap();
+    assert!(previous().await.0.is_some());
+    replaced_ago(6).await;
+    h.engine.gc_expired_sessions().await.unwrap();
+    assert_eq!(previous().await, (None, None));
+
+    let old = browser.cookie();
+    accounts.push(browser.register(ADD_ACCOUNT, &name()).await);
+    let mut sessions = Vec::new();
+    for account in &accounts {
+        let account = Some(account.parse().unwrap());
+        sessions.push(h.engine.resolve_browser_session(&browser.token(), account).await.unwrap().1);
+    }
+    let mut stale = browser.holding(&old);
+    let response = stale.call("POST", "/v1/logout-all", None, None).await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(stale.cookie, None);
+    for account in &accounts {
+        assert_eq!(browser.whoami(Some(account)).await, StatusCode::UNAUTHORIZED);
+    }
+    use pyratite_engine::schema::session;
+    for ended in sessions {
+        let revoked = session::table
+            .find(ended.id.as_uuid().db())
+            .select(session::revoked_at)
+            .first::<Option<chrono::DateTime<chrono::Utc>>>(&mut h.db().await)
+            .await
+            .unwrap();
+        assert!(revoked.is_some());
+    }
+    assert_eq!(previous().await, (None, None));
+}
+
+/// A logout that has to wait for a login still finds the browser session once
+/// the login has replaced the token.
+#[cfg(feature = "postgres")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires a live Postgres via DATABASE_URL"]
+async fn signing_out_everywhere_waits_for_a_login_in_progress() {
+    use diesel::connection::SimpleConnection;
+    let h = harness_mode(true, |s| s).await;
+    let mut browser = Browser::new(&h.app);
+    browser.register(SIGN_IN, &name()).await;
+    let old = browser.token();
+    let mut login = test_db::connect(&h.database_url);
+    login
+        .batch_execute(&format!(
+            "BEGIN; UPDATE pyratite.browser_session
+                SET token_hash = sha256('{}'::bytea), previous_token_hash = token_hash, token_replaced_at = now()
+              WHERE token_hash = sha256('{}'::bytea)",
+            name(),
+            old.expose_secret(),
+        ))
+        .unwrap();
+    let session = h.engine.resolve_browser_session(&old, None).await.unwrap().1;
+    let logout = tokio::spawn({
+        let (engine, old) = (h.engine.clone(), old.clone());
+        async move { engine.logout_browser(&old).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!logout.is_finished());
+    login.batch_execute("COMMIT").unwrap();
+    logout.await.unwrap().unwrap();
+    use pyratite_engine::schema::session as stored;
+    let revoked = stored::table
+        .find(session.id.as_uuid().db())
+        .select(stored::revoked_at)
+        .first::<Option<chrono::DateTime<chrono::Utc>>>(&mut h.db().await)
+        .await
+        .unwrap();
+    assert!(revoked.is_some());
+}
+
 /// Two tabs finish at once with the same cookie. One login completes; the
 /// other is refused and completes once repeated with the browser's new cookie.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
