@@ -565,6 +565,7 @@ pub(super) fn basic_auth(headers: &HeaderMap) -> Option<(String, Option<String>)
 /// a byte; anything malformed is left verbatim rather than dropped, so a
 /// secret that was never encoded in the first place still compares equal.
 fn form_decode(s: &str) -> String {
+    let hex = |byte: u8| (byte as char).to_digit(16).map(|digit| digit as u8);
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -574,12 +575,12 @@ fn form_decode(s: &str) -> String {
                 out.push(b' ');
                 i += 1;
             }
-            b'%' if i + 2 < bytes.len() => match u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                Ok(byte) => {
-                    out.push(byte);
+            b'%' if i + 2 < bytes.len() => match (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                (Some(high), Some(low)) => {
+                    out.push(high << 4 | low);
                     i += 3;
                 }
-                Err(_) => {
+                _ => {
                     out.push(b'%');
                     i += 1;
                 }
@@ -611,6 +612,21 @@ mod tests {
         let (id, secret) = basic_auth(&headers).unwrap();
         assert_eq!(id, "aeg_cid_abc");
         assert_eq!(secret.as_deref(), Some("aeg_cs_x/y z"));
+    }
+
+    #[test]
+    fn malformed_percent_encoding_is_kept_verbatim() {
+        for (raw, decoded) in [
+            ("%aé", "%aé"),
+            ("%é", "%é"),
+            ("é%C3%A9", "éé"),
+            ("%zz%+1", "%zz% 1"),
+            ("%4", "%4"),
+            ("%", "%"),
+            ("%41", "A"),
+        ] {
+            assert_eq!(form_decode(raw), decoded, "{raw}");
+        }
     }
 
     #[test]

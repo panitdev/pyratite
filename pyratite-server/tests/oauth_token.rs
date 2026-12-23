@@ -615,6 +615,13 @@ async fn failed_basic_client_auth_is_challenged_in_kind() {
             "{endpoint}"
         );
 
+        // So is one whose percent-encoding is malformed.
+        let malformed = h
+            .post_form_authorized(endpoint, &basic("%aé", "x"), &refresh)
+            .await;
+        assert_eq!(malformed.status(), StatusCode::UNAUTHORIZED, "{endpoint}");
+        assert_eq!(body_json(malformed).await["error"], "invalid_client");
+
         // Credentials in the body: §5.2 makes the challenge optional; none is sent.
         let mut form = refresh.to_vec();
         form.extend([
