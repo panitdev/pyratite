@@ -10,14 +10,15 @@
 //! authorization request that fails any later check (session, eligibility,
 //! scopes) leaves no trace. A row is upserted only inside the transaction
 //! that creates the consent flow, under the resource's shared lock, so the
-//! grant tables can reference the client. After that every stage (consent,
+//! grant tables can reference the client. An authorization that a saved
+//! consent covers updates only the row's grant types. After that every stage (consent,
 //! code redemption, refresh) reads the row and the resource's *current*
 //! policy and never fetches again. A revoked row is kept as a tombstone: the
 //! upsert refuses to resurrect it and the sweep never deletes it.
 
 use chrono::Utc;
 use diesel::prelude::*;
-use crate::db::DbConn;
+use crate::db::{DbConn, ToDb};
 #[cfg(feature = "postgres")]
 use crate::db::sql_types::BigInt;
 use crate::db::sql_types::{Array, Bool, Nullable, Text, Timestamptz};
@@ -231,7 +232,8 @@ pub fn parse_cimd_document(client_id: &str, body: &[u8]) -> Result<CimdMetadata,
     // remains still has to pass the shared rules, so a document without
     // authorization_code is still rejected.
     let grant_types: Vec<String> = list("grant_types", 8)?
-        .unwrap_or_else(|| vec!["authorization_code".to_string()])
+        // Omitted means both, as in dynamic registration.
+        .unwrap_or_else(|| SUPPORTED_GRANT_TYPES.iter().map(|g| g.to_string()).collect())
         .into_iter()
         .filter(|g| SUPPORTED_GRANT_TYPES.contains(&g.as_str()))
         .collect();
@@ -352,6 +354,25 @@ impl Engine {
             .optional()
             .map_err(|e| AuthError::Internal(e.into()))?;
         Ok(revoked.flatten().is_some())
+    }
+
+    /// Brings the stored grant types of a CIMD client in line with its
+    /// validated document, for an authorization that a saved consent covers
+    /// and that therefore creates no consent flow. The token endpoint reads
+    /// them from the row. A missing or revoked row is left alone.
+    pub async fn sync_cimd_grant_types(&self, metadata: &CimdMetadata) -> Result<(), AuthError> {
+        validate_metadata(metadata)?;
+        let mut conn = self.conn().await?;
+        diesel::update(
+            oauth_client::table
+                .find(&metadata.client_id)
+                .filter(oauth_client::revoked_at.is_null()),
+        )
+        .set(oauth_client::grant_types.eq((&metadata.grant_types).db()))
+        .execute(&mut conn)
+        .await
+        .map_err(|e| AuthError::Internal(e.into()))?;
+        Ok(())
     }
 
     /// Deletes CIMD client rows that nothing needs: idle for `ttl` (measured
@@ -504,7 +525,7 @@ mod tests {
         assert_eq!(m.scopes.as_deref(), Some(&["mcp:read".to_string(), "mcp:write".to_string()][..]));
         assert_eq!(m.publisher_host().as_deref(), Some("app.example"));
         let m = parse_cimd_document(ID, &doc("")).unwrap();
-        assert_eq!(m.grant_types, ["authorization_code"]);
+        assert_eq!(m.grant_types, ["authorization_code", "refresh_token"]);
         assert_eq!(m.scopes, None);
     }
 

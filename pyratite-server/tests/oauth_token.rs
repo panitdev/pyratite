@@ -417,6 +417,73 @@ async fn a_repeated_parameter_is_an_oauth_error() {
     assert_eq!(status, StatusCode::OK);
 }
 
+async fn set_grant_types(h: &Harness, client_id: &str, grants: &[&str]) {
+    use diesel::prelude::*;
+    use diesel_async::RunQueryDsl;
+    use pyratite_engine::db::ToDb;
+    use pyratite_engine::schema::oauth_client;
+
+    let grants: Vec<String> = grants.iter().map(|g| g.to_string()).collect();
+    diesel::update(oauth_client::table.find(client_id))
+        .set(oauth_client::grant_types.eq((&grants).db()))
+        .execute(&mut h.db().await)
+        .await
+        .unwrap();
+}
+
+/// Such a client gets an access token whose grant can still be ended, and
+/// nothing to refresh it with.
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn a_client_without_the_refresh_grant_gets_an_access_token_only() {
+    let h = harness().await;
+    let session = h.sign_in().await;
+    let client_id = h.client(true).await;
+    set_grant_types(&h, &client_id, &["authorization_code"]).await;
+
+    let pkce = Pkce::generate();
+    let code = h.authorize_code(&client_id, &session, &pkce).await;
+    let (status, body) = exchange(&h, &client_id, &code, &pkce).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.get("refresh_token").is_none(), "{body}");
+
+    let access = body["access_token"].as_str().unwrap();
+    let active = body_json(h.introspect(access, &h.service_token).await).await;
+    assert_eq!(active["active"], true);
+    h.engine
+        .revoke_refresh_tokens_for_identity(h.identity_id().await)
+        .await
+        .unwrap();
+    let ended = body_json(h.introspect(access, &h.service_token).await).await;
+    assert_eq!(ended["active"], false);
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn a_client_without_the_refresh_grant_cannot_refresh() {
+    let h = harness().await;
+    let session = h.sign_in().await;
+    let client_id = h.client(true).await;
+    let pkce = Pkce::generate();
+    let code = h.authorize_code(&client_id, &session, &pkce).await;
+    let (_, tokens) = exchange(&h, &client_id, &code, &pkce).await;
+    let form = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", tokens["refresh_token"].as_str().unwrap()),
+        ("client_id", &client_id),
+    ];
+
+    set_grant_types(&h, &client_id, &["authorization_code"]).await;
+    let refused = h.post_form("/oauth2/token", &form).await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(body_json(refused).await["error"], "unauthorized_client");
+
+    // Refused before the token was spent.
+    set_grant_types(&h, &client_id, &["authorization_code", "refresh_token"]).await;
+    let refreshed = h.post_form("/oauth2/token", &form).await;
+    assert_eq!(refreshed.status(), StatusCode::OK);
+}
+
 #[tokio::test]
 #[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn unsupported_grant_types_are_refused_by_name() {

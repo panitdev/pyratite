@@ -67,6 +67,10 @@ async fn dispatch(
 
     match form.grant_type.as_deref() {
         Some("authorization_code") => authorization_code_grant(state, client, form).await,
+        Some("refresh_token") if !may_refresh(&client) => Err(OauthError::new(
+            OauthErrorCode::UnauthorizedClient,
+            "this client is not registered for the refresh_token grant",
+        )),
         Some("refresh_token") => refresh_token_grant(state, client, form).await,
         Some(other) => Err(OauthError::new(
             OauthErrorCode::UnsupportedGrantType,
@@ -77,6 +81,11 @@ async fn dispatch(
             "grant_type is required",
         )),
     }
+}
+
+/// Whether the client registered for refresh tokens.
+fn may_refresh(client: &OauthClient) -> bool {
+    client.grant_types.iter().any(|g| g == "refresh_token")
 }
 
 /// Client authentication. A confidential client must present its secret (HTTP
@@ -385,7 +394,10 @@ async fn ensure_eligible(
 
 /// Mints the access token (and, when in play, the ID token) plus a fresh
 /// refresh token for a brand-new grant. Nothing is handed over unless the
-/// refresh token, whose issue re-checks the authorization, was written.
+/// refresh token, whose issue re-checks the authorization, was written. It is
+/// written for every client, because it is the record of the grant that
+/// revocation and introspection use, but handed only to one that
+/// [`may_refresh`].
 async fn issue_token_response(
     state: &AsState,
     client: &OauthClient,
@@ -417,7 +429,12 @@ async fn issue_token_response(
             other => OauthError::from(other),
         })?;
 
-    Ok(Json(with_refresh(body, refresh.expose_secret())).into_response())
+    let body = if may_refresh(client) {
+        with_refresh(body, refresh.expose_secret())
+    } else {
+        body
+    };
+    Ok(Json(body).into_response())
 }
 
 async fn build_token_body(

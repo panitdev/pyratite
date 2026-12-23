@@ -631,6 +631,61 @@ async fn redemption_and_refresh_use_the_stored_binding_without_fetching() {
 
 #[tokio::test]
 #[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn a_documents_grant_types_decide_whether_it_may_refresh() {
+    let docs = CimdDocs::new();
+    let h = harness_cimd(&docs).await;
+    let session = h.sign_in().await;
+    open(&h).await;
+
+    for (name, grants, refreshes) in [
+        ("omitted", None, true),
+        ("listed", Some(json!(["authorization_code", "refresh_token"])), true),
+        ("code-only", Some(json!(["authorization_code"])), false),
+    ] {
+        let id = cimd_url(&h, name);
+        let mut doc = CimdDocs::default_doc(&id);
+        match grants {
+            Some(grants) => doc["grant_types"] = grants,
+            None => drop(doc.as_object_mut().unwrap().remove("grant_types")),
+        }
+        docs.publish(&id, doc);
+        let (code, pkce) = code_for(&h, &id, &session).await;
+        let (status, tokens) = redeem(&h, &id, &code, &pkce).await;
+        assert_eq!(status, StatusCode::OK, "{name}: {tokens}");
+        assert_eq!(tokens["refresh_token"].is_string(), refreshes, "{name}");
+    }
+}
+
+/// A row can hold older grant types than the document gives. The next
+/// authorization brings it up to date, also when a saved consent covers it.
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn authorizing_again_updates_the_stored_grant_types() {
+    let docs = CimdDocs::new();
+    let h = harness_cimd(&docs).await;
+    let session = h.sign_in().await;
+    open(&h).await;
+    let id = cimd_url(&h, "stored");
+    let mut doc = CimdDocs::default_doc(&id);
+    doc.as_object_mut().unwrap().remove("grant_types");
+    docs.publish(&id, doc);
+    code_for(&h, &id, &session).await;
+
+    diesel::update(oauth_client::table.find(&id))
+        .set(oauth_client::grant_types.eq((&vec!["authorization_code".to_string()]).db()))
+        .execute(&mut db(&h).await)
+        .await
+        .unwrap();
+    let again = authorize(&h, &id, Some(&session)).await;
+    assert!(query_param(&location(&again), "code").is_some(), "no consent");
+
+    let (code, pkce) = code_for(&h, &id, &session).await;
+    let (_, tokens) = redeem(&h, &id, &code, &pkce).await;
+    assert!(tokens["refresh_token"].is_string(), "{tokens}");
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
 async fn a_revoked_row_stays_a_tombstone() {
     let docs = CimdDocs::new();
     let h = harness_cimd(&docs).await;

@@ -316,6 +316,11 @@ pub(super) async fn authorize_query(
     }
 
     // --- Phase 5: mint. ---
+    if let Some(metadata) = &cimd
+        && let Err(e) = state.engine.sync_cimd_grant_types(metadata).await
+    {
+        return fail(OauthErrorCode::ServerError, &e.to_string());
+    }
     let grant = AuthorizationGrant {
         client_id: client.client_id.clone(),
         identity_id: session.identity.id,
