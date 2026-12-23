@@ -10,9 +10,16 @@
 //! Types are compared after the spellings that differ by design are mapped
 //! together: SQLite's `TimestamptzSqlite` is PostgreSQL's `Timestamptz` (see
 //! `db::sql_types`).
+//!
+//! One table exists on PostgreSQL only, see [`POSTGRES_ONLY_TABLE`].
 
 use std::collections::BTreeSet;
 use std::path::Path;
+
+/// The rate-limit counters. PostgreSQL keeps them in this table so that
+/// several engines share them; SQLite keeps them in memory, per engine (see
+/// `counter`), and its migrations drop the table.
+const POSTGRES_ONLY_TABLE: &str = "rate_limit_window";
 
 #[derive(Debug, PartialEq)]
 struct Table {
@@ -134,9 +141,28 @@ fn parse(file: &str) -> Schema {
     }
 }
 
+/// Takes [`POSTGRES_ONLY_TABLE`] out of the comparison. Panics unless it is
+/// in PostgreSQL's schema and absent from SQLite's, so that the exception
+/// cannot outlive its reason.
+fn remove_postgres_only_table(postgres: &mut Schema, sqlite: &Schema) {
+    let is_exception = |table: &Table| table.name == POSTGRES_ONLY_TABLE;
+    assert!(
+        !sqlite.tables.iter().any(is_exception),
+        "{POSTGRES_ONLY_TABLE} is in the SQLite schema: remove the exception"
+    );
+    let position = postgres
+        .tables
+        .iter()
+        .position(is_exception)
+        .unwrap_or_else(|| {
+            panic!("{POSTGRES_ONLY_TABLE} is not in the PostgreSQL schema: remove the exception")
+        });
+    postgres.tables.remove(position);
+}
+
 #[test]
 fn postgres_and_sqlite_schemas_define_the_same_tables_and_columns() {
-    let postgres = parse("postgres.rs");
+    let mut postgres = parse("postgres.rs");
     let sqlite = parse("sqlite.rs");
 
     // The parser found the schema at all.
@@ -146,6 +172,8 @@ fn postgres_and_sqlite_schemas_define_the_same_tables_and_columns() {
         postgres.tables.len()
     );
     assert!(postgres.tables.iter().all(|t| !t.columns.is_empty()));
+
+    remove_postgres_only_table(&mut postgres, &sqlite);
 
     let names =
         |schema: &Schema| -> Vec<String> { schema.tables.iter().map(|t| t.name.clone()).collect() };
