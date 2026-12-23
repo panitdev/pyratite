@@ -175,7 +175,12 @@ export class PyratiteServiceClient implements AuthProvider {
     return { issued: { session, token }, created };
   }
 
-  /** Requires `external_link`. */
+  /**
+   * Requires `external_link`. Links an external account to an identity, or
+   * confirms a link it already has. Without `verified`, a link already verified
+   * stays verified. With it, the link replaces an unverified one held by
+   * another identity.
+   */
   async linkIdentity(
     identityId: string,
     provider: string,

@@ -56,14 +56,14 @@ impl Engine {
             Err(AuthError::Validation(ValidationError::Field {
                 field: LINK_CONFLICT_FIELD,
                 ..
-            })) => {
-                let identity = self
-                    .resolve_verified_link(provider, subject)
-                    .await?
-                    .ok_or(AuthError::NotFound)?;
-                let issued = self.mint_for(identity).await?;
-                Ok(LinkAuth::new(issued, false))
-            }
+            })) => match self.authenticate_existing_link(provider, subject).await? {
+                Some(issued) => Ok(LinkAuth::new(issued, false)),
+                // It went to an unverified link, which this one replaces.
+                None => self
+                    .create_identity_with_link(provider, subject, seed)
+                    .await
+                    .map(|issued| LinkAuth::new(issued, true)),
+            },
             Err(other) => Err(other),
         }
     }
@@ -89,9 +89,13 @@ impl Engine {
     /// Re-attaching the same `(provider, subject)` to the same identity is
     /// idempotent and refreshes `verified_at`, which is how a pending email
     /// claim becomes a usable one once its confirmation token comes back.
+    /// Without `verified` it leaves a link that is already verified as it is.
+    ///
     /// Attaching a subject already linked to a *different* identity fails:
     /// silently moving it would hand the second identity a login for the
-    /// first.
+    /// first. The exception is an unverified link, which authenticates nobody:
+    /// a verified one replaces it. The other identity loses that pending link
+    /// and nothing else; its sessions stay valid.
     pub async fn link_identity(
         &self,
         identity_id: IdentityId,
@@ -257,20 +261,39 @@ pub(crate) async fn insert_link(
         .map_err(|e| AuthError::Internal(e.into()))?;
 
     if let Some(row) = existing {
+        let own = row.identity_id == *identity_id.as_uuid();
+        if own && !verified {
+            return Ok(row_to_link(row));
+        }
         // Re-linking a subject already bound elsewhere would hand this
-        // identity a login for that one.
-        if row.identity_id != *identity_id.as_uuid() {
+        // identity a login for that one, unless nobody could sign in by it.
+        if !own && (!verified || row.verified_at.is_some()) {
             return Err(link_conflict());
         }
 
-        let updated: IdentityLinkRow = diesel::update(identity_link::table.find((provider, subject)))
-            .set(identity_link::verified_at.eq(verified_at))
-            .returning(IdentityLinkRow::as_returning())
-            .get_result(conn)
-            .await
-            .map_err(|e| AuthError::Internal(e.into()))?;
+        // It may have been verified or replaced since the read.
+        let updated: Option<IdentityLinkRow> = diesel::update(
+            identity_link::table
+                .find((provider, subject))
+                .filter(identity_link::identity_id.eq(row.identity_id.db()))
+                .filter(
+                    identity_link::verified_at
+                        .is_null()
+                        .or(identity_link::identity_id.eq(identity_id.as_uuid().db())),
+                ),
+        )
+        .set((
+            identity_link::identity_id.eq(identity_id.as_uuid().db()),
+            identity_link::verified_at.eq(verified_at),
+            identity_link::linked_at.eq(if own { row.linked_at } else { now }),
+        ))
+        .returning(IdentityLinkRow::as_returning())
+        .get_result(conn)
+        .await
+        .optional()
+        .map_err(link_write_error)?;
 
-        return Ok(row_to_link(updated));
+        return updated.map(row_to_link).ok_or_else(link_conflict);
     }
 
     let new = NewIdentityLink {
@@ -285,19 +308,7 @@ pub(crate) async fn insert_link(
         .values(new)
         .execute(conn)
         .await
-        .map_err(|e| match e {
-            diesel::result::Error::DatabaseError(
-                diesel::result::DatabaseErrorKind::UniqueViolation,
-                _,
-            ) => link_conflict(),
-            // The only foreign key on this table is identity_id -> identity(id),
-            // so a violation means the identity being linked to is not there.
-            diesel::result::Error::DatabaseError(
-                diesel::result::DatabaseErrorKind::ForeignKeyViolation,
-                _,
-            ) => AuthError::NotFound,
-            other => AuthError::Internal(other.into()),
-        })?;
+        .map_err(link_write_error)?;
 
     Ok(IdentityLink::new(
         provider.to_string(),
@@ -306,6 +317,17 @@ pub(crate) async fn insert_link(
         verified_at,
         now,
     ))
+}
+
+fn link_write_error(error: diesel::result::Error) -> AuthError {
+    use diesel::result::{DatabaseErrorKind, Error::DatabaseError};
+    match error {
+        DatabaseError(DatabaseErrorKind::UniqueViolation, _) => link_conflict(),
+        // The only foreign key on this table is identity_id -> identity(id),
+        // so a violation means the identity being linked to is not there.
+        DatabaseError(DatabaseErrorKind::ForeignKeyViolation, _) => AuthError::NotFound,
+        other => AuthError::Internal(other.into()),
+    }
 }
 
 fn link_conflict() -> AuthError {

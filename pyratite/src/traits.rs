@@ -134,6 +134,10 @@ pub trait AuthProvider: Send + Sync {
     /// confirm one already attached. Distinct from signing in through a link:
     /// binding a subject to an established account is how an account takeover
     /// would be staged, so it is a separate capability.
+    ///
+    /// Without `verified`, a link already verified stays verified. With it, a
+    /// link replaces an unverified one held by another identity; a verified
+    /// one stays where it is, and the call fails.
     async fn link_identity(
         &self,
         identity_id: IdentityId,

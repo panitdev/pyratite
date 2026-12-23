@@ -137,3 +137,112 @@ async fn a_registration_without_its_password_leaves_no_identity() {
             .unwrap();
     }
 }
+
+impl Service {
+    /// The ID of a new identity.
+    async fn identity(&self, name: &str) -> String {
+        let (status, body) = self.register(name).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        body["id"].as_str().unwrap().to_string()
+    }
+
+    /// Links the external account `subject`. `verified: None` leaves the
+    /// field out of the request.
+    async fn link(&self, id: &str, subject: &str, verified: Option<bool>) -> (StatusCode, Value) {
+        let mut body = json!({"provider": "email", "subject": subject});
+        if let Some(verified) = verified {
+            body["verified"] = json!(verified);
+        }
+        self.send("POST", &format!("/identities/{id}/links"), body)
+            .await
+    }
+
+    /// Signs in through the external account `subject`, as `name` when that
+    /// creates an identity.
+    async fn link_login(&self, subject: &str, name: &str) -> (StatusCode, Value) {
+        let body = json!({
+            "provider": "email",
+            "subject": subject,
+            "seed": {"identifier": name, "display_name": name},
+        });
+        self.send("POST", "/authenticate/link", body).await
+    }
+}
+
+fn identity_of(login: &Value) -> &str {
+    login["session"]["identity"]["id"].as_str().unwrap()
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires PostgreSQL with CREATE DATABASE")]
+async fn linking_again_without_verification_keeps_a_link_verified() {
+    let s = Service::new().await;
+    let id = s.identity("ada").await;
+    let (status, linked) = s.link(&id, "ada@example.test", Some(true)).await;
+    assert_eq!(status, StatusCode::CREATED, "{linked}");
+
+    for verified in [None, Some(false)] {
+        let (status, again) = s.link(&id, "ada@example.test", verified).await;
+        assert_eq!(status, StatusCode::CREATED, "{again}");
+        assert!(again["verified_at"].is_string(), "{again}");
+        let (status, login) = s.link_login("ada@example.test", "unused").await;
+        assert_eq!(status, StatusCode::OK, "{login}");
+        assert_eq!(identity_of(&login), id);
+    }
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires PostgreSQL with CREATE DATABASE")]
+async fn a_verified_link_replaces_only_an_unverified_one() {
+    let s = Service::new().await;
+    let (ada, bob) = (s.identity("ada").await, s.identity("bob").await);
+    let password = Password::new(PASSWORD.to_string().into()).unwrap();
+    let session = s
+        .provider
+        .authenticate_password("ada", &password)
+        .await
+        .unwrap();
+    let links = |id: &str| {
+        s.count(&format!(
+            "SELECT count(*) FROM pyratite.identity_link WHERE identity_id = '{id}'"
+        ))
+    };
+
+    // An unverified link holds the account against another unverified one.
+    for subject in ["linked@example.test", "signed-up@example.test"] {
+        assert_eq!(s.link(&ada, subject, None).await.0, StatusCode::CREATED);
+        let (status, body) = s.link(&bob, subject, None).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+
+    // Linking with verification takes it, for an identity that exists.
+    let missing = uuid::Uuid::now_v7().to_string();
+    let (status, body) = s.link(&missing, "linked@example.test", Some(true)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(links(&ada), 2);
+    let (status, body) = s.link(&bob, "linked@example.test", Some(true)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["identity_id"], bob);
+    let (status, login) = s.link_login("linked@example.test", "unused").await;
+    assert_eq!(status, StatusCode::OK, "{login}");
+    assert_eq!(identity_of(&login), bob);
+
+    // So does signing in through the external account.
+    let (status, login) = s.link_login("signed-up@example.test", "carol").await;
+    assert_eq!(status, StatusCode::CREATED, "{login}");
+    assert_eq!(login["session"]["identity"]["username"], "carol");
+
+    // The other identity loses the links and nothing else.
+    assert_eq!(links(&ada), 0);
+    s.provider
+        .verify_session(Some(session.token))
+        .await
+        .unwrap();
+
+    // A verified link stays where it is.
+    for verified in [None, Some(true)] {
+        let (status, body) = s.link(&ada, "linked@example.test", verified).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    assert_eq!(links(&bob), 1);
+}
