@@ -125,6 +125,12 @@ impl Engine {
         id: IdentityId,
         patch: &ProfilePatch,
     ) -> Result<Identity, AuthError> {
+        if let Some(name) = &patch.display_name {
+            validate_display_name(name)?;
+        }
+        if let Some(Some(url)) = &patch.avatar_url {
+            validate_avatar_url(url)?;
+        }
         let mut conn = self.conn().await?;
         let now = Utc::now();
 
@@ -243,6 +249,7 @@ async fn insert_identity_with_reuse(
     display_name: &str,
     reuse_retired: bool,
 ) -> Result<Identity, AuthError> {
+    validate_display_name(display_name)?;
     use crate::schema::{address, directory};
     // The policy enum as text: PostgreSQL stores a native enum, SQLite text.
     #[cfg(feature = "postgres")]

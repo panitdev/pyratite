@@ -79,6 +79,8 @@ A resource server that was registered with a scope of its own called `email` kee
 
 `GET /v1/identities` takes `?identifier=local@domain`, or `?directory_id=<uuid>&username=<name>`. `POST /v1/register` and `POST /v1/authenticate/password` take an `identifier`. Requests that still send a bare `username` field fail.
 
+A `display_name` may have up to 200 characters in any script, and may be empty. Control, bidirectional and zero-width characters are refused, except joiners that scripts and emoji need. An `avatar_url` must be `http` or `https`. Other values fail with `validation_error`, so shorten or clean a name that comes from an external provider before passing it on. Values stored earlier are kept.
+
 The `domain_read` grant allows `GET /v1/domains/{name}`, which returns `{ name, directory_id, verified_at }`. A service that binds mail or other resources to a domain uses it to check that Pyratite has verified the domain for the right directory. Grant it when creating the service:
 
 ```sh

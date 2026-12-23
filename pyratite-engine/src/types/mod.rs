@@ -1,6 +1,7 @@
 mod error;
 mod id;
 mod password;
+mod text;
 mod token;
 mod username;
 
@@ -11,6 +12,8 @@ pub use token::{
     AuthorizationCode, BrowserSessionToken, ClientId, ClientSecret, FlowId, PendingLogin, PendingLoginToken, RefreshToken, ResetToken, ServiceToken,
     SessionToken,
 };
+pub(crate) use text::{validate_avatar_url, validate_display_name};
+pub use text::MAX_DISPLAY_NAME_CHARS;
 pub(crate) use username::RESERVED_NAMES;
 pub use username::{NamePolicy, Username, UsernameError};
 
@@ -179,6 +182,9 @@ impl From<AuthMethod> for String {
 /// A profile change. `None` leaves a field as it is. For `avatar_url`,
 /// `Some(None)` clears the avatar: in JSON, an absent `avatar_url` leaves it
 /// and `"avatar_url": null` clears it.
+///
+/// A display name has at most [`MAX_DISPLAY_NAME_CHARS`] characters and no
+/// control, bidirectional or zero-width ones. An avatar is an http(s) URL.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProfilePatch {
     pub display_name: Option<String>,
