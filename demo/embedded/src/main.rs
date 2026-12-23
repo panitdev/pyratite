@@ -33,7 +33,8 @@ async fn main() -> anyhow::Result<()> {
         .map(|value| value.parse::<uuid::Uuid>())
         .transpose()?;
 
-    info!(%database_url, %bind, "embedded demo starting");
+    // The database URL can carry a password, so it is not logged.
+    info!(%bind, "embedded demo starting");
     let auth = pyratite::embedded(EmbeddedConfig {
         database_url: SecretString::from(database_url),
         pepper: SecretString::from(pepper),
