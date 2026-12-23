@@ -34,24 +34,42 @@ pub(crate) async fn lock_browser(
         .optional()?)
 }
 
-/// Revokes a browser session, already locked by the caller, if none of its
-/// accounts is signed in any more. Returns whether it did.
-pub(crate) async fn revoke_empty_browser(conn: &mut DbConn, id: Uuid) -> Result<bool, AuthError> {
-    let now = Utc::now();
-    // Expired and revoked members linger until the sweep.
-    let remaining = member::table
+/// Up to two of the accounts signed in to a browser session, enough to tell
+/// none, one and several apart. Expired and revoked members linger until the
+/// sweep, and do not count.
+async fn some_live_accounts(conn: &mut DbConn, id: Uuid) -> Result<Vec<Uuid>, AuthError> {
+    Ok(member::table
         .inner_join(session::table.inner_join(identity::table))
         .filter(member::browser_session_id.eq(id.db()))
-        .filter(session::expires_at.gt(now))
+        .filter(session::expires_at.gt(Utc::now()))
         .filter(session::revoked_at.is_null())
         .filter(identity::state.eq("active"))
         .select(member::account_id)
-        .first::<Uuid>(conn)
-        .await
-        .optional()?;
-    if remaining.is_some() {
+        .limit(2)
+        .load::<Uuid>(conn)
+        .await?)
+}
+
+/// Makes the only account signed in to a browser session, already locked by
+/// the caller, its default. With several, the default stays as it is, even if
+/// that account is signed out or there is none.
+pub(crate) async fn default_to_only_account(conn: &mut DbConn, id: Uuid) -> Result<(), AuthError> {
+    if let [only] = some_live_accounts(conn, id).await?.as_slice() {
+        diesel::update(browser::table.find(id.db()))
+            .set(browser::default_account_id.eq(only.db()))
+            .execute(conn)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Revokes a browser session, already locked by the caller, if none of its
+/// accounts is signed in any more. Returns whether it did.
+pub(crate) async fn revoke_empty_browser(conn: &mut DbConn, id: Uuid) -> Result<bool, AuthError> {
+    if !some_live_accounts(conn, id).await?.is_empty() {
         return Ok(false);
     }
+    let now = Utc::now();
     diesel::update(browser::table.find(id.db()))
         .set((
             browser::revoked_at.eq(now),

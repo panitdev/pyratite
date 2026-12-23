@@ -115,8 +115,6 @@ impl Engine {
                 let token = crate::browser_session::flow_token(conn, &flow, token).await?;
                 let bound_username = flow.username.as_deref().ok_or(AuthError::InvalidToken)?;
                 let mut browser_cookie = None;
-                // Whether this login is the first in its browser session.
-                let mut opens_browser = false;
                 let browser_id = match (flow.login_intent.as_str(), flow.bound_browser_id, token) {
                     ("legacy", None, None) => None,
                     ("sign_in" | "add_account", Some(bound), Some(token)) if multi_account => {
@@ -164,7 +162,6 @@ impl Engine {
                             token,
                             expires_at,
                         });
-                        opens_browser = provisional;
                         Some(id)
                     }
                     ("add_account", None, None) if multi_account => {
@@ -224,7 +221,6 @@ impl Engine {
                         let new = crate::browser_session::create_browser_session_conn(conn).await?;
                         let id = new.id;
                         browser_cookie = Some(new);
-                        opens_browser = true;
                         Some(id)
                     }
                     _ => return Err(AuthError::InvalidToken),
@@ -396,12 +392,7 @@ impl Engine {
                             .get_result(conn)
                             .await?
                     });
-                    if opens_browser {
-                        diesel::update(browser::table.find(browser_id.db()))
-                            .set(browser::default_account_id.eq(account_id))
-                            .execute(conn)
-                            .await?;
-                    }
+                    crate::browser_mutation::default_to_only_account(conn, browser_id).await?;
                 }
                 use crate::schema::oauth_authorization_request as chooser;
                 if let Some(browser_id) = browser_id {

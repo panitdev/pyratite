@@ -360,6 +360,63 @@ async fn an_expired_account_does_not_keep_the_browser_session() {
     assert_retired(&browser, &old, &[&live]).await;
 }
 
+/// A login that leaves one account signed in makes it the default. Otherwise
+/// the default stays as it is.
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn the_only_account_signed_in_becomes_the_default() {
+    let h = harness_mode(true, |s| s).await;
+    let end = async |browser: &Browser, account: &str| {
+        let account = Some(account.parse().unwrap());
+        let session = h.engine.resolve_browser_session(&browser.token(), account).await.unwrap().1;
+        h.engine.revoke_all_sessions(session.identity.id).await.unwrap();
+    };
+    let password = || json!({"password": PASSWORD});
+    let account = |body: Value| body["account_id"].as_str().unwrap().to_owned();
+
+    for swept in [false, true] {
+        for login in [SIGN_IN, ADD_ACCOUNT] {
+            // The same account again, then another one, after all have ended.
+            let mut browser = Browser::new(&h.app);
+            let (first, second) = (name(), name());
+            let old = browser.register(SIGN_IN, &first).await;
+            end(&browser, &old).await;
+            if swept {
+                h.engine.gc_expired_sessions().await.unwrap();
+            }
+            let again = account(browser.login(login, &first, "password", password()).await);
+            assert_eq!(again == old, !swept);
+            assert_eq!(browser.whoami(None).await, StatusCode::OK);
+            assert_eq!(browser.accounts().await, (sorted([&first]), Some(again.clone())));
+            end(&browser, &again).await;
+            if swept {
+                h.engine.gc_expired_sessions().await.unwrap();
+            }
+            let other = browser.register(login, &second).await;
+            assert_eq!(browser.whoami(None).await, StatusCode::OK);
+            assert_eq!(browser.accounts().await, (sorted([&second]), Some(other.clone())));
+
+            // Next to a live default, a login leaves it alone.
+            let back = account(browser.login(login, &first, "password", password()).await);
+            assert_eq!(browser.accounts().await, (sorted([&first, &second]), Some(other.clone())));
+
+            // Several accounts and no live default: still none, until chosen.
+            end(&browser, &other).await;
+            if swept {
+                h.engine.gc_expired_sessions().await.unwrap();
+            }
+            let third = name();
+            browser.register(login, &third).await;
+            assert_eq!(browser.accounts().await, (sorted([&first, &third]), None));
+            assert_eq!(browser.whoami(None).await, StatusCode::UNAUTHORIZED);
+            let body = json!({"account_id": back});
+            let response = browser.call("PUT", "/v1/accounts/default", None, Some(body)).await;
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+            assert_eq!(browser.whoami(None).await, StatusCode::OK);
+        }
+    }
+}
+
 /// Signing out everywhere also works with the token the last login replaced,
 /// for a short time, and nothing else does.
 #[tokio::test]
