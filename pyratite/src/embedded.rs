@@ -175,9 +175,8 @@ impl AuthProvider for EmbeddedProvider {
         let (directory_id, req) = self.resolve_registration(req).await?;
         let identity = self
             .engine
-            .create_identity(directory_id, &req.username, &req.display_name)
+            .create_identity_with_password(directory_id, req)
             .await?;
-        self.engine.set_password(identity.id, &req.password).await?;
 
         self.engine
             .audit(

@@ -307,11 +307,7 @@ pub(crate) async fn register(
     let (directory, req) = parse_register_body(&state, body).await?;
     let identity = state
         .engine
-        .create_identity(directory, &req.username, &req.display_name)
-        .await?;
-    state
-        .engine
-        .set_password(identity.id, &req.password)
+        .create_identity_with_password(directory, req)
         .await?;
     state
         .engine

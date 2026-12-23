@@ -28,6 +28,26 @@ impl Engine {
         mint_session_conn(&mut conn, identity, method, self.session_ttl).await
     }
 
+    /// Atomically create an identity in an explicitly resolved directory and
+    /// set its password: both, or neither.
+    pub async fn create_identity_with_password(
+        &self,
+        directory_id: uuid::Uuid,
+        req: RegisterRequest,
+    ) -> Result<Identity, AuthError> {
+        let hash = self.hash_password(&req.password)?;
+        crate::db::transaction::<_, AuthError, _>(&mut *self.conn().await?, |conn| {
+            async move {
+                let identity =
+                    insert_identity(conn, directory_id, &req.username, &req.display_name).await?;
+                insert_password(conn, identity.id, &hash).await?;
+                Ok(identity)
+            }
+            .scope_boxed()
+        })
+        .await
+    }
+
     /// Atomically create an identity in an explicitly resolved directory, set
     /// its password, and mint a session for it — one identity + one session,
     /// or neither, on a single connection/transaction. This is
