@@ -95,6 +95,7 @@ mod tests {
                 session_ttl: Duration::from_secs(3600),
                 auth_ui_origin: "http://localhost:5173".into(),
                 browser_public_origin: None,
+                trusted_proxies: Default::default(),
                 session_cors_origins: Vec::new(),
                 rate_limiter: None,
                 return_origins: None,

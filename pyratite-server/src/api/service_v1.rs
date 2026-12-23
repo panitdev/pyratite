@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::Arc;
 use pyratite::CLIENT_IP_HEADER;
-use pyratite::router::{Charge, EngineRateLimiter, RateLimitConfig, RateLimiter};
+use pyratite::router::{Client, EngineRateLimiter, RateLimitConfig, RateLimiter};
 
 use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
@@ -247,11 +247,13 @@ pub(crate) async fn update_profile(
 
 // Only the authenticated service can assert the client IP. Forwarded
 // headers and the service connection's peer address are not end-user IPs.
-fn direct_client_ip(auth: &ServiceAuth, headers: &HeaderMap) -> Result<Option<IpAddr>, AuthError> {
+fn direct_client(auth: &ServiceAuth, headers: &HeaderMap) -> Result<Client, AuthError> {
     require_grant(auth, "direct_auth").map_err(|_| AuthError::Forbidden)?;
     let mut claims = headers.get_all(CLIENT_IP_HEADER).iter();
     let Some(value) = claims.next() else {
-        return Ok(None);
+        return Ok(Client::Unknown {
+            service: Some(auth.service_id),
+        });
     };
     let ip = value
         .to_str()
@@ -262,44 +264,7 @@ fn direct_client_ip(auth: &ServiceAuth, headers: &HeaderMap) -> Result<Option<Ip
             field: CLIENT_IP_HEADER,
             message: "expected a single IP address".into(),
         })?;
-    Ok(Some(ip.to_canonical()))
-}
-
-/// What a direct attempt counted. `fallback` is the budget that callers
-/// without a client IP share per service, even across identifiers.
-struct DirectCharge {
-    fallback: Charge,
-    attempt: Charge,
-}
-
-async fn charge_direct(
-    limiter: &dyn RateLimiter,
-    auth: &ServiceAuth,
-    scope: &str,
-    action: &str,
-    ip: Option<IpAddr>,
-    account: Option<&str>,
-) -> Result<DirectCharge, AuthError> {
-    let fallback = if ip.is_none() {
-        let service = auth.service_id.to_string();
-        limiter
-            .check("service-fallback", action, None, Some(&service))
-            .await?
-    } else {
-        Charge::default()
-    };
-    match limiter.check(scope, action, ip, account).await {
-        Ok(attempt) => Ok(DirectCharge { fallback, attempt }),
-        Err(error) => {
-            limiter.refund(fallback).await;
-            Err(error)
-        }
-    }
-}
-
-async fn refund_direct(limiter: &dyn RateLimiter, charge: DirectCharge) {
-    limiter.refund(charge.fallback).await;
-    limiter.refund(charge.attempt).await;
+    Ok(Client::Ip(ip))
 }
 
 /// The account an identifier names, for rate limiting. Resolved without
@@ -333,9 +298,11 @@ pub(crate) async fn register(
     headers: HeaderMap,
     Json(body): Json<RegisterBody>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let ip = direct_client_ip(&auth, &headers)?;
+    let client = direct_client(&auth, &headers)?;
     let account = account_key(&state, &body.identifier).await?;
-    charge_direct(limiter.as_ref(), &auth, "service", "register", ip, account.as_deref()).await?;
+    limiter
+        .check("service", "register", client, account.as_deref())
+        .await?;
 
     let (directory, req) = parse_register_body(&state, body).await?;
     let identity = state
@@ -370,9 +337,11 @@ pub(crate) async fn register_and_authenticate(
     headers: HeaderMap,
     Json(body): Json<RegisterBody>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let ip = direct_client_ip(&auth, &headers)?;
+    let client = direct_client(&auth, &headers)?;
     let account = account_key(&state, &body.identifier).await?;
-    charge_direct(limiter.as_ref(), &auth, "service", "register", ip, account.as_deref()).await?;
+    limiter
+        .check("service", "register", client, account.as_deref())
+        .await?;
 
     let (directory, req) = parse_register_body(&state, body).await?;
     let issued = state
@@ -424,12 +393,12 @@ pub(crate) async fn authenticate_password(
     headers: HeaderMap,
     Json(body): Json<AuthenticateBody>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let ip = direct_client_ip(&auth, &headers)?;
+    let client = direct_client(&auth, &headers)?;
     let account = account_key(&state, &body.identifier).await?;
     // One budget with browser sign-in.
-    let charge =
-        charge_direct(limiter.as_ref(), &auth, "login", "authenticate", ip, account.as_deref())
-            .await?;
+    let charge = limiter
+        .check("login", "authenticate", client, account.as_deref())
+        .await?;
 
     let password = Password::new(secrecy::SecretString::from(body.password))
         .map_err(|e| AuthError::Validation(ValidationError::from(e)))?;
@@ -456,7 +425,7 @@ pub(crate) async fn authenticate_password(
         .await;
     // Only wrong passwords count.
     if matches!(result, Ok(_) | Err(AuthError::TotpRequired(_))) {
-        refund_direct(limiter.as_ref(), charge).await;
+        limiter.refund(charge).await;
     }
     Ok(issued_session(&result?))
 }
@@ -483,17 +452,16 @@ pub(crate) async fn authenticate_totp(
     headers: HeaderMap,
     Json(body): Json<AuthenticateTotpBody>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let ip = direct_client_ip(&auth, &headers)?;
+    let client = direct_client(&auth, &headers)?;
     // The account has its own budget of code checks, in the engine.
-    let charge =
-        charge_direct(limiter.as_ref(), &auth, "login", "authenticate", ip, None).await?;
+    let charge = limiter.check("login", "authenticate", client, None).await?;
 
     let token = PendingLoginToken::from_raw(&body.login_token).ok_or(AuthError::InvalidToken)?;
     let issued = state
         .engine
         .authenticate_totp_direct(DirectCaller::Service(auth.service_id), &token, &body.code)
         .await?;
-    refund_direct(limiter.as_ref(), charge).await;
+    limiter.refund(charge).await;
     Ok(issued_session(&issued))
 }
 

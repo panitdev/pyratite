@@ -68,6 +68,7 @@ async fn test_app(database_url: &str, policy: FactorPolicy) -> (axum::Router, St
         bare_identifier_directory: Some(engine.list_directories().await.unwrap()[0].id),
         factor_policy: policy,
         browser_public_origin: None,
+        trusted_proxies: Default::default(),
         session_cors_origins: vec![],
         allow_served_inline: true,
         multi_account: false,

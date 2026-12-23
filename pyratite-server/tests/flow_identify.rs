@@ -21,7 +21,7 @@ use std::{
 };
 use pyratite::{
     AuthProvider, EmbeddedConfig, EmbeddedProvider,
-    router::{BrowserRouterConfig, Charge, RateLimiter},
+    router::{BrowserRouterConfig, Charge, Client, RateLimiter},
 };
 use pyratite_engine::{AuthError, Engine, Password, Username};
 use tower::ServiceExt;
@@ -35,7 +35,7 @@ impl RateLimiter for Limits {
         &self,
         _: &str,
         _: &str,
-        _: Option<std::net::IpAddr>,
+        _: Client,
         key: Option<&str>,
     ) -> Result<Charge, AuthError> {
         if let Some(key) = key {
@@ -67,6 +67,7 @@ fn router(
         auth_ui_origin: "https://auth.test".into(),
         session_cors_origins: vec![],
         browser_public_origin: None,
+        trusted_proxies: Default::default(),
         rate_limiter: Some(limits.clone()),
         return_origins: None,
         bare_identifier_directory,

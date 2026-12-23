@@ -15,7 +15,7 @@ use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::Request;
 use oauth_support::*;
-use pyratite::router::{EngineRateLimiter, RateLimitConfig, RateLimiter};
+use pyratite::router::{Client, EngineRateLimiter, RateLimitConfig, RateLimiter};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -143,7 +143,7 @@ async fn an_account_has_one_budget_across_addresses_and_routes() {
             let limiter = EngineRateLimiter::new(h.engine.clone(), RateLimitConfig::default());
             let (ip, account) = (addresses[i % 8], format!("{directory}:{name}"));
             tasks.spawn(async move {
-                limiter.check("login", "authenticate", Some(ip), Some(&account)).await.is_ok()
+                limiter.check("login", "authenticate", Client::Ip(ip), Some(&account)).await.is_ok()
             });
         }
         let accepted = tasks.join_all().await.into_iter().filter(|ok| *ok).count();

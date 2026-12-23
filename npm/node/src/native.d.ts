@@ -205,6 +205,12 @@ export interface PyratiteConfig {
   /** Origin the auth UI is served from. Required outside dev mode. */
   authUiOrigin?: string
   /**
+   * Reverse proxies in front of the app, as IP addresses or CIDR ranges.
+   * When `remoteAddress` is one of them, the client address comes from
+   * `X-Forwarded-For`. Unset trusts none.
+   */
+  trustedProxies?: Array<string>
+  /**
    * Origins allowed to call the session-management routes with
    * credentials. Empty restricts them to `authUiOrigin`.
    */

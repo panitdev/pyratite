@@ -69,6 +69,9 @@ pub async fn harness() -> Harness {
 
 /// The same harness with the AS settings adjusted — for the tests that are
 /// specifically about a configuration knob (dynamic registration, say).
+/// The reverse proxy the harness trusts.
+pub const TRUSTED_PROXY: &str = "10.99.0.1";
+
 pub async fn harness_with(tune: impl FnOnce(OauthAsSettings) -> OauthAsSettings) -> Harness {
     harness_mode(false, tune).await
 }
@@ -170,6 +173,7 @@ pub async fn harness_at(
         bare_identifier_directory: Some(engine.list_directories().await.unwrap()[0].id),
         factor_policy: pyratite::router::FactorPolicy::None,
         browser_public_origin: None,
+        trusted_proxies: TRUSTED_PROXY.parse().unwrap(),
         session_cors_origins: vec![],
         allow_served_inline: true,
         multi_account,

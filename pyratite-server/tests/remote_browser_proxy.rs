@@ -74,6 +74,7 @@ async fn setup() -> Setup {
         auth_ui_origin: AUTH_UI_ORIGIN.into(),
         session_cors_origins: vec![],
         browser_public_origin: None,
+        trusted_proxies: Default::default(),
         rate_limiter: None,
         return_origins: None,
         bare_identifier_directory: None,

@@ -8,12 +8,11 @@
 //! rate limits on the actual user instead of on this service. See
 //! `trusted_proxy` for the receiving half.
 
-use std::net::SocketAddr;
 use std::sync::{Arc, Once};
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{ConnectInfo, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -22,6 +21,7 @@ use secrecy::{ExposeSecret, SecretString};
 use tracing::warn;
 use url::Url;
 
+use super::client_ip::TrustedProxies;
 use super::cors;
 use super::trusted_proxy::{CLIENT_IP_HEADER, SERVICE_TOKEN_HEADER};
 
@@ -73,6 +73,7 @@ pub(crate) struct ProxyConfig {
     pub auth_ui_origin: String,
     pub session_cors_origins: Vec<String>,
     pub browser_public_origin: Option<String>,
+    pub trusted_proxies: TrustedProxies,
     pub service_token: SecretString,
     pub client: Client,
 }
@@ -143,7 +144,7 @@ async fn proxy_handler(
     // (`.nest("/api/pyratite", ..)`), that prefix is local addressing.
     // Upstream serves `/v1/...` and would 404 on `/api/pyratite/v1/...`.
     uri: Uri,
-    PeerIp(peer_ip): PeerIp,
+    extensions: http::Extensions,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
@@ -190,13 +191,12 @@ async fn proxy_handler(
     // the incoming request — a browser cannot smuggle either one through.
     upstream_req = upstream_req.header(SERVICE_TOKEN_HEADER, config.service_token.expose_secret());
 
-    match peer_ip {
+    match config.trusted_proxies.client_ip(&extensions, &headers) {
         Some(ip) => {
             upstream_req = upstream_req.header(CLIENT_IP_HEADER, ip.to_string());
         }
-        // Without it, upstream keys every one of this service's users on
-        // this service's own address, and one user's failed logins lock
-        // out the rest. Serve with `into_make_service_with_connect_info`.
+        // Without it, upstream counts this service's users under one shared
+        // limit. Serve with `into_make_service_with_connect_info`.
         None => warn_missing_connect_info(),
     }
 
@@ -300,35 +300,13 @@ fn is_plain_segment(segment: &str) -> bool {
         && !decoded.contains(|c: char| matches!(c, '/' | '\\') || c.is_control())
 }
 
-/// The browser's address, when the server was bound with
-/// `into_make_service_with_connect_info`. Never fails the request when it
-/// wasn't — the proxy still works, it just cannot tell upstream who the
-/// user is.
-struct PeerIp(Option<std::net::IpAddr>);
-
-impl<S: Send + Sync> axum::extract::FromRequestParts<S> for PeerIp {
-    type Rejection = std::convert::Infallible;
-
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        _state: &S,
-    ) -> Result<Self, Self::Rejection> {
-        Ok(Self(
-            parts
-                .extensions
-                .get::<ConnectInfo<SocketAddr>>()
-                .map(|ConnectInfo(addr)| addr.ip()),
-        ))
-    }
-}
-
 fn warn_missing_connect_info() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         warn!(
             "pyratite browser proxy cannot see the client address: the server was not \
-             bound with `into_make_service_with_connect_info::<SocketAddr>()`. Upstream \
-             will rate-limit every user of this service under one bucket."
+             bound with `into_make_service_with_connect_info::<SocketAddr>()`, or a trusted \
+             proxy did not name it. Upstream will rate-limit such users under one bucket."
         );
     });
 }
@@ -461,6 +439,7 @@ mod tests {
             upstream_base_url: upstream,
             cookie_domain: "app.example.com".into(),
             browser_public_origin: None,
+            trusted_proxies: Default::default(),
             auth_ui_origin: "https://app.example.com".into(),
             session_cors_origins: vec![],
             service_token: SecretString::from("aeg_svc_test"),
@@ -767,6 +746,7 @@ mod tests {
                 cookie_domain: "app.example.com".into(),
                 session_ttl: std::time::Duration::from_secs(3600),
                 browser_public_origin: None,
+                trusted_proxies: Default::default(),
                 auth_ui_origin: "https://auth.example.com".into(),
                 session_cors_origins: vec!["https://app.example.com".into()],
                 rate_limiter: None,

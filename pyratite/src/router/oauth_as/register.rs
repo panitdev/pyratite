@@ -34,7 +34,8 @@ use pyratite_engine::oauth::{
 
 use super::AsState;
 use super::error::{OauthError, OauthErrorCode};
-use crate::router::browser::MaybeClientIp;
+use crate::router::Client;
+use crate::router::browser::ClientOf;
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct RegisterBody {
@@ -56,10 +57,10 @@ pub(crate) struct RegisterBody {
 
 pub(crate) async fn register(
     State(state): State<Arc<AsState>>,
-    MaybeClientIp(ip): MaybeClientIp,
+    ClientOf(client): ClientOf,
     Json(body): Json<RegisterBody>,
 ) -> Response {
-    match run(&state, ip, body).await {
+    match run(&state, client, body).await {
         Ok(response) => response,
         Err(e) => e.into_response(),
     }
@@ -67,12 +68,12 @@ pub(crate) async fn register(
 
 async fn run(
     state: &AsState,
-    ip: Option<std::net::IpAddr>,
+    client: Client,
     body: RegisterBody,
 ) -> Result<Response, OauthError> {
     state
         .rate_limiter
-        .check("oauth", "oauth_register", ip, None)
+        .check("oauth", "oauth_register", client, None)
         .await
         .map_err(OauthError::from)?;
 

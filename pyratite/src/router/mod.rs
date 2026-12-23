@@ -3,6 +3,7 @@
 //! which the trusted `AuthProvider` surface carries itself.
 
 mod browser;
+mod client_ip;
 mod cookie;
 mod cors;
 mod csrf;
@@ -17,6 +18,7 @@ mod trusted_proxy;
 
 pub(crate) use browser::embedded_browser_router;
 pub use browser::{BrowserRouterConfig, FactorPolicy};
+pub use client_ip::{Client, TrustedProxies};
 pub use browser::{DEFAULT_MAINTENANCE_INTERVAL, spawn_maintenance};
 #[cfg(feature = "oauth-as")]
 pub use oauth_as::{

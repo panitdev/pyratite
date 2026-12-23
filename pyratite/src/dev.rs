@@ -102,6 +102,7 @@ impl crate::router::BrowserRouterConfig {
             auth_ui_origin: origin.clone(),
             session_cors_origins: Vec::new(),
             browser_public_origin: Some(origin.clone()),
+            trusted_proxies: Default::default(),
             rate_limiter: Some(std::sync::Arc::new(crate::router::EngineRateLimiter::new(
                 provider.engine(),
                 crate::router::RateLimitConfig::default(),

@@ -421,7 +421,15 @@ async fn direct_auth_limits_clients_accounts_and_legacy_services() {
         attempt(login, "nobody@missing.test", &[]).await,
         StatusCode::UNAUTHORIZED
     );
-    assert_eq!(attempt(login, "charlie", &[]).await, limited);
+    // Without an address, a service has 20 times the limit of one.
+    assert_eq!(attempt(login, "charlie", &[]).await, StatusCode::UNAUTHORIZED);
+    for _ in 0..20 {
+        assert_eq!(
+            attempt("/register", "new@missing.test", &[]).await,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(attempt("/register", "new@missing.test", &[]).await, limited);
     assert_eq!(
         attempt("/register", "new@missing.test", first).await,
         StatusCode::NOT_FOUND

@@ -16,8 +16,9 @@ import type { HttpRequest, HttpResponse, Pyratite as NativePyratite, PyratiteCon
 /** Facts about one request that a Fetch `Request` does not carry. */
 export interface RequestInfo {
   /**
-   * The client's IP address. Rate limiting keys on it; without it, every
-   * request shares one bucket per route. Bun:
+   * The address of the connection. Rate limiting keys on it, or on the
+   * client that a proxy named in `trustedProxies` states; without it, all
+   * requests share one larger limit per route. Bun:
    * `server.requestIP(request)?.address`; Deno: `info.remoteAddr.hostname`.
    */
   remoteAddress?: string;

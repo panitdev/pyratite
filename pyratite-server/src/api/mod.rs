@@ -155,6 +155,7 @@ pub async fn router(
         auth_ui_origin: config.auth_ui_origin.clone(),
         session_cors_origins: config.session_cors_origins.clone(),
         browser_public_origin: config.browser_public_origin.clone(),
+        trusted_proxies: config.trusted_proxies.clone(),
         rate_limiter: Some(rate_limiter.clone()),
         return_origins: Some(return_origins),
         bare_identifier_directory: config.bare_identifier_directory,

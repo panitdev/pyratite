@@ -3,7 +3,8 @@
 The demo has one shared Axum UI and two provider binaries:
 
 - `common` owns the HTML, sign-up, sign-in, session cookie, and sign-out routes.
-- `embedded` runs Pyratite in-process and defaults to `127.0.0.1:3100`.
+- `embedded` runs Pyratite in-process and defaults to `127.0.0.1:3100`. It calls
+  the trusted API directly, which has no rate limit.
 - `served` connects to `pyratite-server` and defaults to `127.0.0.1:3200`.
 
 Both modes run on SQLite with no database server, or on PostgreSQL. The

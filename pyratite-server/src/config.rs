@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use secrecy::SecretString;
 use pyratite::EmbeddedConfig;
-use pyratite::router::FactorPolicy;
+use pyratite::router::{FactorPolicy, TrustedProxies};
 
 pub struct ServerConfig {
     pub database_url: SecretString,
@@ -11,6 +11,9 @@ pub struct ServerConfig {
     pub cookie_domain: String,
     pub auth_ui_origin: String,
     pub browser_public_origin: Option<String>,
+    /// Reverse proxies whose `X-Forwarded-For` names the client
+    /// (`PYRATITE_TRUSTED_PROXIES`). Empty trusts none.
+    pub trusted_proxies: TrustedProxies,
     pub session_ttl_hours: u64,
     /// Defaults to the seeded directory; an empty value disables bare names.
     pub bare_identifier_directory: Option<uuid::Uuid>,
@@ -218,6 +221,10 @@ impl ServerConfig {
             cookie_domain,
             auth_ui_origin,
             browser_public_origin: get("PYRATITE_BROWSER_PUBLIC_ORIGIN"),
+            trusted_proxies: get("PYRATITE_TRUSTED_PROXIES")
+                .unwrap_or_default()
+                .parse()
+                .map_err(|e| anyhow::anyhow!("PYRATITE_TRUSTED_PROXIES: {e}"))?,
             session_ttl_hours,
             bare_identifier_directory: parse_bare_identifier_directory(
                 get("PYRATITE_BARE_IDENTIFIER_DIRECTORY").as_deref(),
@@ -583,6 +590,24 @@ mod dev_tests {
         assert_eq!(config.pepper.expose_secret(), "mine");
         assert!(!config.embedded_config().dev);
         assert!(!config.allow_served_inline);
+    }
+
+    #[test]
+    fn trusted_proxies_default_to_none_and_must_parse() {
+        let with = |proxies| {
+            let mut vars = vec![DB, ("PYRATITE_PEPPER", "mine")];
+            vars.extend(proxies);
+            serve(&vars)
+        };
+        assert_eq!(with(None).unwrap().trusted_proxies, Default::default());
+        for name in ["PYRATITE_TRUSTED_PROXIES", "SURGE_TRUSTED_PROXIES"] {
+            let config = with(Some((name, "172.18.0.0/16"))).unwrap();
+            assert_eq!(config.trusted_proxies, "172.18.0.0/16".parse().unwrap());
+            for bad in ["traefik", "0.0.0.0/0"] {
+                let error = with(Some((name, bad))).err().unwrap().to_string();
+                assert!(error.contains("PYRATITE_TRUSTED_PROXIES"), "{error}");
+            }
+        }
     }
 
     #[test]

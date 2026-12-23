@@ -47,16 +47,19 @@ Bun.serve({ fetch: (req, server) => auth.handler(req, { remoteAddress: server.re
 // Deno
 Deno.serve((req, info) => auth.handler(req, { remoteAddress: info.remoteAddr.hostname }));
 
-// Hono
-app.all("/v1/*", (c) => auth.handler(c.req.raw));
+// Hono, on Node (getConnInfo comes from "@hono/node-server/conninfo")
+app.all("/v1/*", (c) => auth.handler(c.req.raw, { remoteAddress: getConnInfo(c).remote.address }));
 
 // Next (app/v1/[...path]/route.ts)
 export const GET = auth.handler, POST = auth.handler, PUT = auth.handler, DELETE = auth.handler;
 ```
 
 Remix, SvelteKit and Astro take the same `Request` to `Response` function.
-`remoteAddress` is the client IP that rate limiting keys on; without it every
-client shares one bucket per route.
+`remoteAddress` is the address of the connection, which rate limiting keys on.
+Behind a reverse proxy, name the proxy in `trustedProxies` (addresses or CIDR
+ranges, such as `["172.18.0.0/16"]`) and the client's address is taken from
+`X-Forwarded-For`. Without `remoteAddress`, as with Next's route handlers, which
+do not have it, all clients share one larger limit per route.
 
 Express and Fastify speak Node's req/res, so they get an adapter:
 

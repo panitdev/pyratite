@@ -132,6 +132,7 @@ async fn list_grants_apply_directly_and_through_proxy() {
         session_ttl: Duration::from_secs(3600),
         auth_ui_origin: hosted.into(),
         browser_public_origin: Some(granted.clone()),
+        trusted_proxies: Default::default(),
         session_cors_origins: vec![missing.clone()],
         rate_limiter: Some(Arc::new(EngineRateLimiter::new(
             engine.clone(),
@@ -159,6 +160,7 @@ async fn list_grants_apply_directly_and_through_proxy() {
         cookie_domain: "example".into(),
         auth_ui_origin: hosted.into(),
         browser_public_origin: Some(granted.clone()),
+        trusted_proxies: Default::default(),
         session_cors_origins: vec![missing.clone()],
         service_token: proxy_token.expose_secret().to_owned().into(),
         client: reqwest::Client::new(),

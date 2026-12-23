@@ -495,6 +495,7 @@ impl AuthProvider for RemoteProvider {
             auth_ui_origin: config.auth_ui_origin,
             session_cors_origins: config.session_cors_origins,
             browser_public_origin: config.browser_public_origin,
+            trusted_proxies: config.trusted_proxies,
             service_token: self.service_token.clone(),
             client: self.client.clone(),
         })

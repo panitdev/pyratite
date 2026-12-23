@@ -12,7 +12,7 @@ use std::time::Duration;
 use napi_derive::napi;
 use pyratite::router::{
     BrowserRouterConfig, DEFAULT_MAINTENANCE_INTERVAL, FactorPolicy, EngineRateLimiter,
-    RateLimitConfig,
+    RateLimitConfig, TrustedProxies,
 };
 use pyratite::{EmbeddedConfig, EmbeddedProvider};
 use secrecy::SecretString;
@@ -47,6 +47,10 @@ pub struct PyratiteConfig {
     pub cookie_domain: Option<String>,
     /// Origin the auth UI is served from. Required outside dev mode.
     pub auth_ui_origin: Option<String>,
+    /// Reverse proxies in front of the app, as IP addresses or CIDR ranges.
+    /// When `remoteAddress` is one of them, the client address comes from
+    /// `X-Forwarded-For`. Unset trusts none.
+    pub trusted_proxies: Option<Vec<String>>,
     /// Origins allowed to call the session-management routes with
     /// credentials. Empty restricts them to `authUiOrigin`.
     pub session_cors_origins: Option<Vec<String>>,
@@ -75,6 +79,7 @@ pub struct RouterPlan {
     pub auth_ui_origin: String,
     pub session_cors_origins: Vec<String>,
     pub browser_public_origin: Option<String>,
+    pub trusted_proxies: TrustedProxies,
     pub return_origins: Vec<String>,
     pub bare_identifier_directory: Option<uuid::Uuid>,
     pub factor_policy: Option<FactorPolicy>,
@@ -96,6 +101,7 @@ impl RouterPlan {
         config.auth_ui_origin = self.auth_ui_origin.clone();
         config.session_cors_origins = self.session_cors_origins.clone();
         config.browser_public_origin = self.browser_public_origin.clone();
+        config.trusted_proxies = self.trusted_proxies.clone();
         config.rate_limiter = Some(Arc::new(EngineRateLimiter::new(
             provider.engine(),
             RateLimitConfig::default(),
@@ -175,6 +181,12 @@ pub fn map_config(config: PyratiteConfig) -> Result<(EmbeddedConfig, RouterPlan)
         (None, Some(origin)) if dev => vec![origin.clone()],
         _ => Vec::new(),
     };
+    let trusted_proxies = config
+        .trusted_proxies
+        .unwrap_or_default()
+        .join(",")
+        .parse()
+        .map_err(|e| NodeError::config(format!("trustedProxies: {e}")))?;
     let factor_policy = config
         .factor_policy
         .as_deref()
@@ -197,6 +209,7 @@ pub fn map_config(config: PyratiteConfig) -> Result<(EmbeddedConfig, RouterPlan)
         auth_ui_origin,
         session_cors_origins,
         browser_public_origin: origin,
+        trusted_proxies,
         return_origins,
         bare_identifier_directory,
         factor_policy,
@@ -334,6 +347,7 @@ mod tests {
             bare_identifier_directory: Some(directory.to_string()),
             cookie_domain: Some(".example.com".into()),
             session_cors_origins: Some(vec!["https://app.example.com/".into()]),
+            trusted_proxies: Some(vec!["10.0.0.5".into(), "172.18.0.0/16".into()]),
             factor_policy: Some("totp".into()),
             multi_account: Some(true),
             allow_inline: Some(false),
@@ -346,6 +360,7 @@ mod tests {
         assert_eq!(embedded.bare_identifier_directory, Some(directory));
         assert_eq!(plan.cookie_domain, ".example.com");
         assert_eq!(plan.session_cors_origins, vec!["https://app.example.com"]);
+        assert_eq!(plan.trusted_proxies, "10.0.0.5,172.18.0.0/16".parse().unwrap());
         assert_eq!(plan.factor_policy, Some(FactorPolicy::Totp));
         assert!(plan.multi_account);
         assert!(!plan.allow_inline);
@@ -399,6 +414,13 @@ mod tests {
                     ..dev()
                 },
                 "factorPolicy",
+            ),
+            (
+                PyratiteConfig {
+                    trusted_proxies: Some(vec!["0.0.0.0/0".into()]),
+                    ..dev()
+                },
+                "trustedProxies",
             ),
             (
                 PyratiteConfig {

@@ -1,8 +1,7 @@
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{ConnectInfo, FromRequestParts, Path, Query, State};
+use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware;
@@ -19,11 +18,12 @@ use tracing::warn;
 use super::cookie::{
     browser_removal_cookie, clear_duplicate_browser_cookie, removal_cookie, session_cookie,
 };
+use super::client_ip::{Client, TrustedProxies};
 use super::cors;
 use super::csrf::check_flow_csrf;
 use super::error::ApiError;
 use super::rate_limit::RateLimiter;
-use super::trusted_proxy::{TrustedClientIp, TrustedProxyState, trusted_proxy};
+use super::trusted_proxy::{TrustedProxyState, trusted_proxy};
 use crate::extract::{
     ACCOUNT_HEADER, ResolvedSession, browser_cookie, browser_cookie_count, require_header_csrf,
     resolve_request_parts, sign_in_browser_cookie,
@@ -94,6 +94,9 @@ pub struct BrowserRouterConfig {
     /// the browser suppresses its referrer. Terminate TLS at a trusted ingress
     /// that enforces this origin and preserves the original request authority.
     pub browser_public_origin: Option<String>,
+    /// Reverse proxies in front of this router. Without them, everyone behind
+    /// a proxy shares its address for rate limiting.
+    pub trusted_proxies: TrustedProxies,
 
     // -- Embedded-only fields (ignored by RemoteProvider) --
     pub rate_limiter: Option<Arc<dyn RateLimiter>>,
@@ -175,6 +178,13 @@ pub(crate) fn embedded_browser_router(
     });
     let v1 = V1Router::new(Arc::clone(&state)).into_router();
 
+    // Outside every CORS zone: it resolves who the caller is on behalf of
+    // before any handler reads a rate-limit key.
+    let proxies = Arc::new(TrustedProxyState::new(
+        Arc::clone(&state.engine),
+        config.trusted_proxies,
+    ));
+
     // The AS mounts two halves: its own browser API under `/v1`, and the
     // OAuth wire protocol at the origin root (see `router::oauth_as`).
     #[cfg(feature = "oauth-as")]
@@ -203,19 +213,17 @@ pub(crate) fn embedded_browser_router(
                 Arc::clone(&as_state),
                 session_cors,
             )),
-            super::oauth_as::root_router(as_state),
+            super::oauth_as::root_router(as_state).layer(middleware::from_fn_with_state(
+                Arc::clone(&proxies),
+                trusted_proxy,
+            )),
         )
     } else {
         (v1, Router::new())
     };
 
-    // Outside both CORS zones: it resolves who the caller is on behalf of
-    // before any handler reads a rate-limit key.
     let v1 = v1
-        .layer(middleware::from_fn_with_state(
-            Arc::new(TrustedProxyState::new(Arc::clone(&state.engine))),
-            trusted_proxy,
-        ))
+        .layer(middleware::from_fn_with_state(proxies, trusted_proxy))
         .layer(middleware::map_response(super::no_store));
 
     let interval = config
@@ -344,32 +352,15 @@ impl V1Router {
     }
 }
 
-/// The address rate limiting is keyed on.
-///
-/// Prefers the end-user address stated by an authenticated proxy (see
-/// `trusted_proxy`) — behind a `RemoteProvider` the peer address is the
-/// service, and keying on it would put every one of that service's users
-/// in a single bucket. Falls back to the peer address, which itself is
-/// absent unless the server was bound via
-/// `into_make_service_with_connect_info`; missing it must not fail the
-/// request.
-pub(crate) struct MaybeClientIp(pub(crate) Option<std::net::IpAddr>);
+/// The address rate limiting is keyed on, as the `trusted_proxy` middleware
+/// resolved it.
+pub(crate) struct ClientOf(pub(crate) Client);
 
-impl<S: Send + Sync> FromRequestParts<S> for MaybeClientIp {
+impl<S: Send + Sync> FromRequestParts<S> for ClientOf {
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let trusted = parts
-            .extensions
-            .get::<TrustedClientIp>()
-            .map(|TrustedClientIp(ip)| *ip);
-
-        Ok(Self(trusted.or_else(|| {
-            parts
-                .extensions
-                .get::<ConnectInfo<SocketAddr>>()
-                .map(|ConnectInfo(addr)| addr.ip())
-        })))
+        Ok(Self(parts.extensions.get().copied().unwrap_or(Client::from(None))))
     }
 }
 
@@ -520,7 +511,7 @@ struct IdentifySubmit {
 
 async fn identify(
     State(state): State<Arc<EmbeddedState>>,
-    MaybeClientIp(ip): MaybeClientIp,
+    ClientOf(client): ClientOf,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<IdentifySubmit>,
@@ -539,7 +530,7 @@ async fn identify(
     check_flow_csrf(&flow.csrf_token, &body.csrf_token)?;
     state
         .rate_limiter
-        .check("flow", "flow_submit", ip, None)
+        .check("flow", "flow_submit", client, None)
         .await?;
     let display = state
         .engine
@@ -578,7 +569,7 @@ struct PasswordSubmit {
 
 async fn submit_password(
     State(state): State<Arc<EmbeddedState>>,
-    MaybeClientIp(ip): MaybeClientIp,
+    ClientOf(client): ClientOf,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<PasswordSubmit>,
@@ -599,7 +590,7 @@ async fn submit_password(
 
     state
         .rate_limiter
-        .check("flow", "flow_submit", ip, None)
+        .check("flow", "flow_submit", client, None)
         .await?;
 
     let (directory_id, username) = flow_binding(&flow)?;
@@ -607,7 +598,7 @@ async fn submit_password(
 
     let charge = state
         .rate_limiter
-        .check("login", "authenticate", ip, Some(&identifier_key))
+        .check("login", "authenticate", client, Some(&identifier_key))
         .await?;
 
     let password = match Password::new(SecretString::from(body.password)) {
@@ -786,7 +777,7 @@ struct TotpSubmit {
 /// Mandatory second step after password when TOTP is enrolled.
 async fn submit_totp(
     State(state): State<Arc<EmbeddedState>>,
-    MaybeClientIp(ip): MaybeClientIp,
+    ClientOf(client): ClientOf,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<TotpSubmit>,
@@ -807,13 +798,13 @@ async fn submit_totp(
 
     state
         .rate_limiter
-        .check("flow", "flow_submit", ip, None)
+        .check("flow", "flow_submit", client, None)
         .await?;
     // A wrong code counts against the address. The account has its own budget
     // of code checks, shared by every route that takes one.
     let charge = state
         .rate_limiter
-        .check("login", "authenticate", ip, None)
+        .check("login", "authenticate", client, None)
         .await?;
     state.engine.check_totp_budget(identity_id).await?;
 
@@ -847,7 +838,7 @@ struct PassphraseLogin {
 /// Standalone passphrase login — bypasses password and TOTP entirely.
 async fn submit_passphrase(
     State(state): State<Arc<EmbeddedState>>,
-    MaybeClientIp(ip): MaybeClientIp,
+    ClientOf(client): ClientOf,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<PassphraseLogin>,
@@ -867,14 +858,14 @@ async fn submit_passphrase(
 
     state
         .rate_limiter
-        .check("flow", "flow_submit", ip, None)
+        .check("flow", "flow_submit", client, None)
         .await?;
 
     let (directory_id, username) = flow_binding(&flow)?;
     let identifier_key = flow_rate_key(directory_id, &username);
     let charge = state
         .rate_limiter
-        .check("login", "recover", ip, Some(&identifier_key))
+        .check("login", "recover", client, Some(&identifier_key))
         .await?;
 
     match state
@@ -916,7 +907,7 @@ struct RecoverSubmit {
 /// Unauthenticated password recovery, authorized by the passphrase.
 async fn submit_recover(
     State(state): State<Arc<EmbeddedState>>,
-    MaybeClientIp(ip): MaybeClientIp,
+    ClientOf(client): ClientOf,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<RecoverSubmit>,
@@ -936,7 +927,7 @@ async fn submit_recover(
 
     state
         .rate_limiter
-        .check("flow", "flow_submit", ip, None)
+        .check("flow", "flow_submit", client, None)
         .await?;
 
     // Before touching the passphrase oracle or its budget.
@@ -947,7 +938,7 @@ async fn submit_recover(
     let identifier_key = flow_rate_key(directory_id, &username);
     let charge = state
         .rate_limiter
-        .check("login", "recover", ip, Some(&identifier_key))
+        .check("login", "recover", client, Some(&identifier_key))
         .await?;
 
     match state
@@ -984,12 +975,12 @@ async fn submit_recover(
 /// brute-forceable from a stolen session.
 async fn rate_limit_step_up(
     state: &EmbeddedState,
-    ip: Option<std::net::IpAddr>,
+    client: Client,
     id: IdentityId,
 ) -> Result<(), ApiError> {
     state
         .rate_limiter
-        .check("account", "step_up", ip, Some(&id.to_string()))
+        .check("account", "step_up", client, Some(&id.to_string()))
         .await?;
     Ok(())
 }
@@ -1027,13 +1018,13 @@ async fn get_factors(
 
 async fn enroll_totp(
     State(state): State<Arc<EmbeddedState>>,
-    MaybeClientIp(ip): MaybeClientIp,
+    ClientOf(client): ClientOf,
     resolved: ResolvedSession,
     Json(body): Json<StepUp>,
 ) -> Result<Response, ApiError> {
     let session = resolved.session;
     let id = session.identity.id;
-    rate_limit_step_up(&state, ip, id).await?;
+    rate_limit_step_up(&state, client, id).await?;
     state.engine.verify_step_up(id, &body.step_up).await?;
 
     let enrollment = state.engine.begin_totp_enrollment(id).await?;
@@ -1051,13 +1042,13 @@ struct ConfirmTotp {
 
 async fn confirm_totp(
     State(state): State<Arc<EmbeddedState>>,
-    MaybeClientIp(ip): MaybeClientIp,
+    ClientOf(client): ClientOf,
     resolved: ResolvedSession,
     Json(body): Json<ConfirmTotp>,
 ) -> Result<Response, ApiError> {
     let session = resolved.session;
     let id = session.identity.id;
-    rate_limit_step_up(&state, ip, id).await?;
+    rate_limit_step_up(&state, client, id).await?;
     state.engine.confirm_totp(id, &body.code).await?;
     state
         .engine
@@ -1081,13 +1072,13 @@ struct RemoveTotp {
 
 async fn remove_totp(
     State(state): State<Arc<EmbeddedState>>,
-    MaybeClientIp(ip): MaybeClientIp,
+    ClientOf(client): ClientOf,
     resolved: ResolvedSession,
     Json(body): Json<RemoveTotp>,
 ) -> Result<Response, ApiError> {
     let session = resolved.session;
     let id = session.identity.id;
-    rate_limit_step_up(&state, ip, id).await?;
+    rate_limit_step_up(&state, client, id).await?;
     match (body.code, body.step_up) {
         (Some(code), None) => state.engine.remove_totp_with_code(id, &code).await?,
         (None, Some(step_up)) => {
@@ -1116,13 +1107,13 @@ async fn remove_totp(
 
 async fn enroll_passphrase(
     State(state): State<Arc<EmbeddedState>>,
-    MaybeClientIp(ip): MaybeClientIp,
+    ClientOf(client): ClientOf,
     resolved: ResolvedSession,
     Json(body): Json<StepUp>,
 ) -> Result<Response, ApiError> {
     let session = resolved.session;
     let id = session.identity.id;
-    rate_limit_step_up(&state, ip, id).await?;
+    rate_limit_step_up(&state, client, id).await?;
     state.engine.verify_step_up(id, &body.step_up).await?;
     let passphrase = state.engine.begin_passphrase_enrollment(id).await?;
     Ok(Json(json!({ "passphrase": passphrase })).into_response())
@@ -1137,13 +1128,13 @@ struct ConfirmPassphrase {
 
 async fn confirm_passphrase(
     State(state): State<Arc<EmbeddedState>>,
-    MaybeClientIp(ip): MaybeClientIp,
+    ClientOf(client): ClientOf,
     resolved: ResolvedSession,
     Json(body): Json<ConfirmPassphrase>,
 ) -> Result<Response, ApiError> {
     let session = resolved.session;
     let id = session.identity.id;
-    rate_limit_step_up(&state, ip, id).await?;
+    rate_limit_step_up(&state, client, id).await?;
     state
         .engine
         .confirm_passphrase(id, &body.passphrase, body.code.as_deref())
@@ -1154,13 +1145,13 @@ async fn confirm_passphrase(
 
 async fn remove_passphrase(
     State(state): State<Arc<EmbeddedState>>,
-    MaybeClientIp(ip): MaybeClientIp,
+    ClientOf(client): ClientOf,
     resolved: ResolvedSession,
     Json(body): Json<StepUp>,
 ) -> Result<Response, ApiError> {
     let session = resolved.session;
     let id = session.identity.id;
-    rate_limit_step_up(&state, ip, id).await?;
+    rate_limit_step_up(&state, client, id).await?;
     state.engine.verify_step_up(id, &body.step_up).await?;
     state.engine.remove_passphrase(id).await?;
     let policy = policy_block(&state, id).await?;
@@ -1171,14 +1162,14 @@ async fn remove_passphrase(
 /// clears this browser's cookies. Other accounts signed in here stay.
 async fn change_password(
     State(state): State<Arc<EmbeddedState>>,
-    MaybeClientIp(ip): MaybeClientIp,
+    ClientOf(client): ClientOf,
     resolved: ResolvedSession,
     headers: HeaderMap,
     Json(body): Json<ChangePassword>,
 ) -> Result<Response, ApiError> {
     let session = resolved.session;
     let id = session.identity.id;
-    rate_limit_step_up(&state, ip, id).await?;
+    rate_limit_step_up(&state, client, id).await?;
     state.engine.verify_step_up(id, &body.step_up).await?;
 
     let new_password = Password::new(SecretString::from(body.new_password))
@@ -1207,7 +1198,7 @@ struct RegisterSubmit {
 
 async fn submit_register(
     State(state): State<Arc<EmbeddedState>>,
-    MaybeClientIp(ip): MaybeClientIp,
+    ClientOf(client): ClientOf,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<RegisterSubmit>,
@@ -1227,13 +1218,13 @@ async fn submit_register(
 
     state
         .rate_limiter
-        .check("flow", "flow_submit", ip, None)
+        .check("flow", "flow_submit", client, None)
         .await?;
     let (directory_id, username) = flow_binding(&flow)?;
     let identifier_key = flow_rate_key(directory_id, &username);
     state
         .rate_limiter
-        .check("flow", "register", ip, Some(&identifier_key))
+        .check("flow", "register", client, Some(&identifier_key))
         .await?;
     let password = Password::new(SecretString::from(body.password))
         .map_err(|e| AuthError::Validation(ValidationError::from(e)))?;

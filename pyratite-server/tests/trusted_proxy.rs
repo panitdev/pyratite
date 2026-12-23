@@ -98,6 +98,7 @@ async fn test_app() -> (axum::Router, Tokens) {
         bare_identifier_directory: None,
         factor_policy: pyratite::router::FactorPolicy::None,
         browser_public_origin: None,
+        trusted_proxies: Default::default(),
         session_cors_origins: vec![],
         allow_served_inline: true,
         multi_account: false,

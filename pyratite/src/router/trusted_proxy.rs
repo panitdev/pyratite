@@ -11,6 +11,9 @@
 //! `X-Pyratite-Service-Token` carrying the `browser_proxy` grant. A claim
 //! without a valid token is rejected outright rather than ignored, so a
 //! browser cannot spoof its way out of a rate-limit bucket.
+//!
+//! Without a claim, the address is the peer's, or what a reverse proxy named
+//! in `TrustedProxies` says.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,7 +27,8 @@ use moka::future::Cache;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use pyratite_engine::Engine;
-use tracing::warn;
+
+use super::client_ip::{Client, TrustedProxies};
 
 /// States the end user's IP address on a proxied browser request.
 pub(crate) use crate::CLIENT_IP_HEADER;
@@ -39,24 +43,21 @@ pub(crate) const BROWSER_PROXY_GRANT: &str = "browser_proxy";
 /// visible within this window.
 const TOKEN_CACHE_TTL: Duration = Duration::from_secs(60);
 
-/// The end user's address, as stated by an authenticated proxy. Present
-/// only when the trusted-proxy middleware verified the statement.
-#[derive(Clone, Copy)]
-pub(crate) struct TrustedClientIp(pub std::net::IpAddr);
-
 pub(crate) struct TrustedProxyState {
     engine: Arc<Engine>,
-    /// token hash -> whether it carries `browser_proxy`. Absent means
+    proxies: TrustedProxies,
+    /// token hash -> its service, if it carries `browser_proxy`. Absent means
     /// "not looked up yet", not "invalid" — invalid tokens are cached as
-    /// `false` too, so a token-guessing loop still costs one lookup per
+    /// `None` too, so a token-guessing loop still costs one lookup per
     /// distinct token rather than one per request.
-    verdicts: Cache<Vec<u8>, bool>,
+    verdicts: Cache<Vec<u8>, Option<uuid::Uuid>>,
 }
 
 impl TrustedProxyState {
-    pub(crate) fn new(engine: Arc<Engine>) -> Self {
+    pub(crate) fn new(engine: Arc<Engine>, proxies: TrustedProxies) -> Self {
         Self {
             engine,
+            proxies,
             verdicts: Cache::builder()
                 .max_capacity(1024)
                 .time_to_live(TOKEN_CACHE_TTL)
@@ -64,7 +65,7 @@ impl TrustedProxyState {
         }
     }
 
-    async fn is_trusted_proxy(&self, token: &str) -> bool {
+    async fn trusted_service(&self, token: &str) -> Option<uuid::Uuid> {
         let hash = Sha256::digest(token.as_bytes()).to_vec();
 
         if let Some(verdict) = self.verdicts.get(&hash).await {
@@ -72,8 +73,8 @@ impl TrustedProxyState {
         }
 
         let verdict = match self.engine.verify_service_token(&hash).await {
-            Ok(svc) => svc.grants.iter().any(|g| g == BROWSER_PROXY_GRANT),
-            Err(_) => false,
+            Ok(svc) if svc.grants.iter().any(|g| g == BROWSER_PROXY_GRANT) => Some(svc.id),
+            _ => None,
         };
         self.verdicts.insert(hash, verdict).await;
         verdict
@@ -88,10 +89,13 @@ pub(crate) async fn trusted_proxy(
     mut req: Request,
     next: Next,
 ) -> Response {
+    let repeated = req.headers().get_all(CLIENT_IP_HEADER).iter().count() > 1;
     let claimed_ip = take_header(&mut req, CLIENT_IP_HEADER);
     let token = take_header(&mut req, SERVICE_TOKEN_HEADER);
 
     if claimed_ip.is_none() && token.is_none() {
+        let ip = state.proxies.client_ip(req.extensions(), req.headers());
+        req.extensions_mut().insert(Client::from(ip));
         return next.run(req).await;
     }
 
@@ -106,7 +110,7 @@ pub(crate) async fn trusted_proxy(
             .into_response();
     };
 
-    if !state.is_trusted_proxy(&token).await {
+    let Some(service) = state.trusted_service(&token).await else {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({
@@ -115,30 +119,28 @@ pub(crate) async fn trusted_proxy(
             })),
         )
             .into_response();
-    }
+    };
 
-    match claimed_ip.as_deref().map(str::parse) {
-        Some(Ok(ip)) => {
-            req.extensions_mut().insert(TrustedClientIp(ip));
-        }
-        Some(Err(_)) => {
+    let client = match claimed_ip.as_deref().map(str::parse) {
+        Some(Ok(ip)) if !repeated => Client::Ip(ip),
+        Some(_) => {
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({
                     "error": "invalid_request",
-                    "message": format!("`{CLIENT_IP_HEADER}` is not an IP address"),
+                    "message": format!("`{CLIENT_IP_HEADER}` is not a single IP address"),
                 })),
             )
                 .into_response();
         }
         // Authenticated but silent about the end user: the proxy could not
-        // determine one. Rate limiting falls back to the peer address,
-        // which for a proxy is the whole service — worth saying out loud.
-        None => warn!(
-            "trusted proxy sent no {CLIENT_IP_HEADER}; rate limiting this \
-             request against the proxy's own address"
-        ),
-    }
+        // determine one. The peer address is the whole service, so the
+        // user's is not known.
+        None => Client::Unknown {
+            service: Some(service),
+        },
+    };
+    req.extensions_mut().insert(client);
 
     next.run(req).await
 }
