@@ -49,7 +49,7 @@
 //!
 //! # Invalidation
 //!
-//! Introspection answers from grant liveness (`oauth_grant_is_live`), not
+//! Introspection answers from grant liveness (`access_token_is_live`), not
 //! from eligibility, so every invalidation here ends the *refresh families* —
 //! that is what makes an already-issued access token introspect inactive.
 //! Consents, pending flows, unredeemed codes and pending account choices are

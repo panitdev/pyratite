@@ -3,7 +3,8 @@
 //! Reads only what the identity already publishes to any service holding
 //! `identity_read`. Nothing here is derived from the OAuth grant beyond
 //! "which identity": a token minted for userinfo's own audience with the
-//! `openid` scope gets in, and the claims are the same for every such token.
+//! `openid` scope gets in while that grant stands, and the claims are the same
+//! for every such token.
 
 use std::sync::Arc;
 
@@ -60,6 +61,13 @@ async fn run(state: &AsState, headers: &HeaderMap) -> Result<Response, OauthErro
         return Err(OauthError::bearer(
             OauthErrorCode::InvalidToken,
             "this token does not carry the openid scope",
+        ));
+    }
+
+    if !claims.is_live(&state.engine).await? {
+        return Err(OauthError::bearer(
+            OauthErrorCode::InvalidToken,
+            "the access token was revoked",
         ));
     }
 

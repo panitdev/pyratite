@@ -456,6 +456,7 @@ async fn build_token_body(
             client_id: &client.client_id,
             scopes: &grant.scopes,
             session_id: &grant.session_id.to_string(),
+            grant_id: grant.family_id,
             ttl: state.config.access_ttl,
             issued_at,
         },

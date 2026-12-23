@@ -19,7 +19,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Form, Json};
 use serde::Deserialize;
 use serde_json::json;
-use pyratite_engine::{IdentityId, ServiceToken};
+use pyratite_engine::ServiceToken;
 
 use super::AsState;
 use super::error::{OauthError, OauthErrorCode};
@@ -100,21 +100,11 @@ async fn run(
         .oauth_resources_for_service(service.id)
         .await
         .map_err(OauthError::from)?;
-    let Some(registration) = owned.iter().find(|r| r.resource_uri == claims.aud) else {
+    if !owned.iter().any(|r| r.resource_uri == claims.aud) {
         return inactive();
-    };
+    }
 
-    let Ok(identity_id) = claims.sub.parse::<uuid::Uuid>() else {
-        return inactive();
-    };
-    let identity_id = IdentityId::from_uuid(identity_id);
-
-    let live = state
-        .engine
-        .oauth_grant_is_live(&claims.client_id, identity_id, registration.registration_id)
-        .await
-        .map_err(OauthError::from)?;
-    if !live {
+    if !claims.is_live(&state.engine).await? {
         return inactive();
     }
 

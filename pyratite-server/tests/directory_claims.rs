@@ -198,30 +198,22 @@ async fn directory_and_address_claims_agree_on_every_surface() {
                 assert_session(&info, &expected);
                 assert_access(&info, &expected);
                 // Still accept signed pre-cutover tokens without tenancy claims.
-                let legacy_claims = access_claims(
+                let mut legacy_claims = access_claims(
                     ISSUER,
                     &identity.id.to_string(),
                     pyratite_engine::oauth::USERINFO_AUDIENCE,
                     "openid",
                     0,
                 );
+                // They do name the client and session of their grant.
+                legacy_claims["client_id"] = json!(client);
+                legacy_claims["sid"] = json!(issued.session.id.to_string());
                 let legacy_shape: pyratite::resource::ResourceClaims =
-                    serde_json::from_value(legacy_claims).unwrap();
+                    serde_json::from_value(legacy_claims.clone()).unwrap();
                 assert!(legacy_shape.directory_id.is_none());
                 assert!(legacy_shape.address_id.is_none());
                 assert!(legacy_shape.email.is_none());
-                let legacy = forge_jwt(
-                    &h.engine,
-                    Some("at+jwt"),
-                    access_claims(
-                        ISSUER,
-                        &identity.id.to_string(),
-                        pyratite_engine::oauth::USERINFO_AUDIENCE,
-                        "openid",
-                        0,
-                    ),
-                )
-                .await;
+                let legacy = forge_jwt(&h.engine, Some("at+jwt"), legacy_claims).await;
                 let response = h.bearer_get("/oauth2/userinfo", &legacy).await;
                 assert_eq!(response.status(), StatusCode::OK);
                 assert_session(&body_json(response).await, &expected);

@@ -2,8 +2,9 @@
 //!
 //! Revoking one refresh token takes down its whole family: a client saying
 //! "I'm done with this grant" means the grant is over, not that one link in a
-//! rotation chain is. Access tokens already outstanding are not recalled —
-//! they cannot be — which is what the short TTL is for.
+//! rotation chain is. Introspection and userinfo refuse the grant's access
+//! tokens from then on. A resource server that verifies them offline cannot
+//! know, which is what the short TTL is for.
 
 use std::sync::Arc;
 

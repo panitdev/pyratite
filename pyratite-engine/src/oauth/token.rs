@@ -22,7 +22,7 @@ use diesel_async::{RunQueryDsl};
 use uuid::Uuid;
 
 use super::{now, RefreshGrant};
-use crate::db::DbConn;
+use crate::db::{Backend, DbConn};
 use crate::models::{NewOauthRefreshToken, OauthRefreshTokenRow};
 use crate::schema::{
     identity, oauth_authorization_code, oauth_client, oauth_consent, oauth_refresh_token, session,
@@ -354,66 +354,46 @@ impl Engine {
         revoke_identity_tokens(&mut conn, *identity_id.as_uuid()).await
     }
 
-    /// Is the grant behind an already-issued access token still live?
-    ///
-    /// This is what makes introspection authoritative for a resource server
-    /// that cannot tolerate the access-token TTL as a revocation window. A
-    /// grant is live when the identity is active, the client is live, consent
-    /// (where consent applies) stands, and at least one refresh token in the
-    /// grant has not been revoked — the last being what every cascade above
-    /// actually writes.
+    /// Does this client hold any live grant from this identity at this
+    /// registration? For one particular access token ask
+    /// [`Engine::access_token_is_live`].
     pub async fn oauth_grant_is_live(
         &self,
         client_id: &str,
         identity_id: IdentityId,
         registration_id: Uuid,
     ) -> Result<bool, AuthError> {
-        let identity = match self.get_identity(identity_id).await {
-            Ok(identity) => identity,
-            Err(AuthError::NotFound) => return Ok(false),
-            Err(e) => return Err(e),
-        };
-        if identity.state != IdentityState::Active {
-            return Ok(false);
-        }
-
         let mut conn = self.conn().await?;
+        live_grant_exists(&mut conn, client_id, identity_id, |unrevoked| {
+            unrevoked.filter(oauth_refresh_token::registration_id.eq(registration_id.db()))
+        })
+        .await
+    }
 
-        let client_live: i64 = oauth_client::table
-            .find(client_id)
-            .filter(oauth_client::revoked_at.is_null())
-            .count()
-            .get_result(&mut conn)
-            .await
-            .map_err(|e| AuthError::Internal(e.into()))?;
-        if client_live == 0 {
-            return Ok(false);
-        }
-
-        let tokens_live: i64 = oauth_refresh_token::table
-            .filter(oauth_refresh_token::client_id.eq(client_id))
-            .filter(oauth_refresh_token::identity_id.eq(identity_id.as_uuid().db()))
-            .filter(oauth_refresh_token::registration_id.eq(registration_id.db()))
-            .filter(oauth_refresh_token::revoked_at.is_null())
-            .count()
-            .get_result(&mut conn)
-            .await
-            .map_err(|e| AuthError::Internal(e.into()))?;
-        if tokens_live == 0 {
-            return Ok(false);
-        }
-
-        // A first-party client has no consent row by design, so its absence
-        // is only disqualifying when a row was revoked.
-        let consent_revoked: i64 = oauth_consent::table
-            .find((client_id, identity_id.as_uuid().db(), registration_id.db()))
-            .filter(oauth_consent::revoked_at.is_not_null())
-            .count()
-            .get_result(&mut conn)
-            .await
-            .map_err(|e| AuthError::Internal(e.into()))?;
-
-        Ok(consent_revoked == 0)
+    /// Is the grant behind an already-issued access token still live?
+    ///
+    /// This is what makes introspection authoritative for a resource server
+    /// that cannot tolerate the access-token TTL as a revocation window. A
+    /// grant is live when the identity is active, the client is live, consent
+    /// (where consent applies) stands, and its refresh family has not been
+    /// revoked, the last being what every cascade above actually writes.
+    ///
+    /// One query, on the family index when the token names its grant.
+    pub async fn access_token_is_live(
+        &self,
+        token: &super::AccessTokenGrant<'_>,
+    ) -> Result<bool, AuthError> {
+        let mut conn = self.conn().await?;
+        live_grant_exists(&mut conn, token.client_id, token.identity_id, |unrevoked| {
+            let unrevoked = unrevoked
+                .filter(oauth_refresh_token::resource_uri.eq(token.audience.to_string()))
+                .filter(oauth_refresh_token::session_id.eq(token.session_id.db()));
+            match token.grant_id {
+                Some(id) => unrevoked.filter(oauth_refresh_token::family_id.eq(id.db())),
+                None => unrevoked,
+            }
+        })
+        .await
     }
 
     pub async fn gc_expired_refresh_tokens(&self) -> Result<u64, AuthError> {
@@ -429,6 +409,50 @@ impl Engine {
         .map_err(|e| AuthError::Internal(e.into()))?;
         Ok(deleted as u64)
     }
+}
+
+type Unrevoked = oauth_refresh_token::BoxedQuery<'static, Backend>;
+
+/// Whether an unrevoked refresh token of this client and identity, narrowed
+/// by `narrow`, belongs to a live grant. An expired one counts: what it was
+/// exchanged for may not have expired yet.
+async fn live_grant_exists(
+    conn: &mut DbConn,
+    client_id: &str,
+    identity_id: IdentityId,
+    narrow: impl FnOnce(Unrevoked) -> Unrevoked,
+) -> Result<bool, AuthError> {
+    use diesel::dsl::{exists, not};
+    let identity_id = identity_id.as_uuid().db();
+    let unrevoked = oauth_refresh_token::table
+        .filter(oauth_refresh_token::client_id.eq(client_id.to_string()))
+        .filter(oauth_refresh_token::identity_id.eq(identity_id))
+        .filter(oauth_refresh_token::revoked_at.is_null())
+        // A first-party client has no consent row by design, so its absence
+        // does not matter, only one that was revoked.
+        .filter(not(exists(
+            oauth_consent::table
+                .filter(oauth_consent::client_id.eq(oauth_refresh_token::client_id))
+                .filter(oauth_consent::identity_id.eq(oauth_refresh_token::identity_id))
+                .filter(oauth_consent::registration_id.eq(oauth_refresh_token::registration_id))
+                .filter(oauth_consent::revoked_at.is_not_null()),
+        )))
+        .into_boxed();
+    Ok(diesel::select(
+        exists(
+            identity::table
+                .find(identity_id)
+                .filter(identity::state.eq(IdentityState::Active.to_string())),
+        )
+        .and(exists(
+            oauth_client::table
+                .find(client_id)
+                .filter(oauth_client::revoked_at.is_null()),
+        ))
+        .and(exists(narrow(unrevoked))),
+    )
+    .get_result(conn)
+    .await?)
 }
 
 /// Taken before the token row; see `crate::identity::lock_identity`.

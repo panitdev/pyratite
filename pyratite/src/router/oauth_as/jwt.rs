@@ -5,13 +5,15 @@
 //! connection and should not need a network hop per call. The cost of that
 //! choice is that a signed token cannot be recalled mid-flight, which is why
 //! the lifetime is short and why `/oauth2/introspect` exists for callers that
-//! need an authoritative answer instead of a fast one.
+//! need an authoritative answer instead of a fast one. That answer is about
+//! the token's own grant, which `grant_id` names.
 
 use std::time::Duration;
 
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
-use pyratite_engine::oauth::SigningKeyMaterial;
+use pyratite_engine::IdentityId;
+use pyratite_engine::oauth::{AccessTokenGrant, SigningKeyMaterial};
 use uuid::Uuid;
 
 use super::error::{OauthError, OauthErrorCode};
@@ -40,6 +42,11 @@ pub(crate) struct AccessClaims {
     /// The session the grant was authorized from. Audit and traceability; the
     /// grant itself is bound to the identity (internal/oauth-as.md §7).
     pub sid: String,
+    /// The grant the token was issued under: the same through every refresh,
+    /// different for each authorization. An opaque random ID that nothing
+    /// accepts as a credential. Absent on tokens issued before the claim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_id: Option<Uuid>,
     pub jti: String,
     pub iat: i64,
     pub exp: i64,
@@ -64,6 +71,29 @@ pub(crate) struct IdClaims {
     pub picture: Option<String>,
 }
 
+impl AccessClaims {
+    /// Whether the grant behind a verified token still stands. The caller
+    /// checks the audience first.
+    pub(crate) async fn is_live(
+        &self,
+        engine: &pyratite_engine::Engine,
+    ) -> Result<bool, OauthError> {
+        let (Ok(identity_id), Ok(session_id)) = (self.sub.parse(), self.sid.parse()) else {
+            return Ok(false);
+        };
+        engine
+            .access_token_is_live(&AccessTokenGrant {
+                client_id: &self.client_id,
+                identity_id: IdentityId::from_uuid(identity_id),
+                audience: &self.aud,
+                session_id,
+                grant_id: self.grant_id,
+            })
+            .await
+            .map_err(OauthError::from)
+    }
+}
+
 pub(crate) struct MintedAccessToken {
     pub token: String,
     pub expires_in: i64,
@@ -77,6 +107,7 @@ pub(crate) struct AccessTokenSpec<'a> {
     pub client_id: &'a str,
     pub scopes: &'a [String],
     pub session_id: &'a str,
+    pub grant_id: Uuid,
     pub ttl: Duration,
     /// When the grant behind this token was authorized to issue it: before
     /// the transaction that took the registration's lock committed. `iat`
@@ -102,6 +133,7 @@ pub(crate) fn sign_access_token(
         client_id: spec.client_id.to_string(),
         scope: spec.scopes.join(" "),
         sid: spec.session_id.to_string(),
+        grant_id: Some(spec.grant_id),
         jti: Uuid::new_v4().to_string(),
         iat: now,
         exp: now + ttl,

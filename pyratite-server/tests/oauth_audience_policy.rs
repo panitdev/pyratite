@@ -12,6 +12,7 @@ use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
 use oauth_support::*;
 use serde_json::{Value, json};
+use pyratite_engine::SessionToken;
 use pyratite_engine::db::ToDb;
 use pyratite_engine::oauth::{NewOauthClient, RegistrationSource};
 use pyratite_engine::schema::{oauth_client_audience, oauth_resource};
@@ -535,19 +536,26 @@ async fn tokens_without_the_access_token_type_or_from_the_future_are_refused() {
     let h = harness().await;
     let session = h.sign_in().await;
     let sub = h.identity_id().await.to_string();
-    // A real, live grant, so introspection would say `active` if only the
-    // header or `iat` were wrong.
+    // Real, live grants for both audiences, so each endpoint would accept the
+    // token if only the header or `iat` were wrong.
     let client_id = client(&h, true, RegistrationSource::Admin, None).await;
-    let (pkce, target) = authorize(&h, &client_id, &session, &h.resource_uri).await;
-    let code = query_param(&target, "code").unwrap();
-    let (status, _) = redeem(&h, &client_id, &code, &pkce).await;
-    assert_eq!(status, StatusCode::OK);
+    let verified = SessionToken::from_raw(&session).unwrap();
+    let sid = h.engine.verify_session(&verified).await.unwrap().id;
+    for (resource, scope) in [(Some(h.resource_uri.as_str()), "mcp:read"), (None, "openid")] {
+        let pkce = Pkce::generate();
+        let uri = h.authorize_uri(&client_id, &pkce, resource, Some(scope));
+        let target = location(&h.get(&uri, Some(&session)).await);
+        let code = query_param(&target, "code").unwrap();
+        let (status, _) = redeem(&h, &client_id, &code, &pkce).await;
+        assert_eq!(status, StatusCode::OK);
+    }
     // Each token is checked at both endpoints, minted for the audience that
     // endpoint accepts: userinfo's own for userinfo, the resource for
     // introspection.
     let claims = |aud: &str, iat| {
         let mut c = access_claims(ISSUER, &sub, aud, "openid mcp:read", iat);
         c["client_id"] = json!(client_id);
+        c["sid"] = json!(sid.to_string());
         c
     };
     let userinfo_aud = pyratite_engine::oauth::USERINFO_AUDIENCE;

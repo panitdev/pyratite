@@ -328,6 +328,23 @@ pub struct RefreshGrant {
     pub family_id: Uuid,
 }
 
+/// What an access token says about the grant it was issued under, for
+/// [`crate::Engine::access_token_is_live`].
+#[derive(Debug, Clone)]
+pub struct AccessTokenGrant<'a> {
+    pub client_id: &'a str,
+    pub identity_id: IdentityId,
+    /// The token's `aud`: the resource URI of the grant.
+    pub audience: &'a str,
+    /// The token's `sid`, which a grant keeps when it is refreshed.
+    pub session_id: Uuid,
+    /// The grant's [`RefreshGrant::family_id`]. `None` for a token issued
+    /// before access tokens named their grant: it then counts as live while
+    /// any grant matching the other fields is, so it is refused only once its
+    /// own grant is certain to be revoked.
+    pub grant_id: Option<Uuid>,
+}
+
 /// Signing material for one key, decrypted. The private half is a PKCS#8 DER
 /// blob in a `Zeroizing` buffer — the caller signs with it and drops it; it is
 /// never cloned into a long-lived cache, because the encrypted-at-rest

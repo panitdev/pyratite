@@ -384,6 +384,219 @@ async fn a_code_outlives_a_later_approval_of_other_scopes() {
     assert_eq!(body["scope"], "mcp:read");
 }
 
+/// What the holder of an access token gets back from the server.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Endpoint {
+    UserInfo,
+    Introspection,
+}
+
+impl User {
+    /// Signs in with the app for one endpoint's audience; returns the token
+    /// response.
+    async fn tokens(&self, endpoint: Endpoint) -> Value {
+        let h = &self.h;
+        let pkce = Pkce::generate();
+        let code = match endpoint {
+            Endpoint::Introspection => self.code(&pkce).await,
+            Endpoint::UserInfo => {
+                let uri = h.authorize_uri(&self.client, &pkce, None, Some("openid"));
+                let target = location(&h.get(&uri, Some(&self.session)).await);
+                query_param(&target, "code").expect("a first-party client")
+            }
+        };
+        let (status, body) = self.exchange(&code, &pkce).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        body
+    }
+
+    async fn accepted(&self, endpoint: Endpoint, access_token: &str) -> bool {
+        let h = &self.h;
+        match endpoint {
+            Endpoint::UserInfo => {
+                let response = h.bearer_get("/oauth2/userinfo", access_token).await;
+                let status = response.status();
+                let body = body_json(response).await;
+                if status != StatusCode::OK {
+                    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+                    assert_eq!(body["error"], "invalid_token");
+                }
+                status == StatusCode::OK
+            }
+            Endpoint::Introspection => {
+                let response = h.introspect(access_token, &h.service_token).await;
+                assert_eq!(response.status(), StatusCode::OK);
+                let body = body_json(response).await;
+                let active = body["active"].as_bool().unwrap();
+                if !active {
+                    assert_eq!(body, json!({"active": false}));
+                }
+                active
+            }
+        }
+    }
+
+    async fn revoke_token(&self, token: &Value) {
+        let form = [
+            ("token", token.as_str().unwrap()),
+            ("client_id", &self.client),
+        ];
+        let response = self.h.post_form("/oauth2/revoke", &form).await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+}
+
+fn access(tokens: &Value) -> &str {
+    tokens["access_token"].as_str().unwrap()
+}
+
+fn claims(tokens: &Value) -> Value {
+    use base64::Engine as _;
+    let payload = access(tokens).split('.').nth(1).unwrap();
+    let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .unwrap();
+    serde_json::from_slice(&payload).unwrap()
+}
+
+/// The same access token as an earlier version would have issued it.
+async fn without_grant_id(user: &User, tokens: &Value) -> String {
+    let mut claims = claims(tokens);
+    assert!(claims.as_object_mut().unwrap().remove("grant_id").is_some());
+    forge_jwt(&user.h.engine, Some("at+jwt"), claims).await
+}
+
+#[tokio::test]
+#[cfg_attr(
+    feature = "postgres",
+    ignore = "requires a live Postgres via DATABASE_URL"
+)]
+async fn an_access_token_is_refused_once_access_has_ended() {
+    for endpoint in [Endpoint::UserInfo, Endpoint::Introspection] {
+        for end in [End::Disconnect, End::RevokeAll, End::Disable] {
+            let user = User::new(true).await;
+            let tokens = user.tokens(endpoint).await;
+            let older = without_grant_id(&user, &tokens).await;
+            for token in [access(&tokens), &older] {
+                assert!(user.accepted(endpoint, token).await);
+            }
+            user.end(end).await;
+            for token in [access(&tokens), &older] {
+                assert!(
+                    !user.accepted(endpoint, token).await,
+                    "{endpoint:?} {end:?}"
+                );
+            }
+        }
+
+        let user = User::new(true).await;
+        let tokens = user.tokens(endpoint).await;
+        user.h
+            .engine
+            .revoke_oauth_client(&user.client)
+            .await
+            .unwrap();
+        assert!(!user.accepted(endpoint, access(&tokens)).await);
+    }
+}
+
+#[tokio::test]
+#[cfg_attr(
+    feature = "postgres",
+    ignore = "requires a live Postgres via DATABASE_URL"
+)]
+async fn an_access_token_outlives_a_refresh_and_an_ordinary_logout() {
+    for endpoint in [Endpoint::UserInfo, Endpoint::Introspection] {
+        let user = User::new(true).await;
+        let first = user.tokens(endpoint).await;
+        let (_, second) = user.refresh(&first["refresh_token"]).await;
+        assert_eq!(claims(&first)["grant_id"], claims(&second)["grant_id"]);
+        let session = SessionToken::from_raw(&user.session).unwrap();
+        user.h.engine.revoke_session(&session).await.unwrap();
+        for tokens in [&first, &second] {
+            assert!(user.accepted(endpoint, access(tokens)).await);
+        }
+        // Both belong to the grant that a replay ends.
+        user.refresh(&first["refresh_token"]).await;
+        for tokens in [&first, &second] {
+            assert!(!user.accepted(endpoint, access(tokens)).await);
+        }
+    }
+}
+
+/// Two authorizations of one app by one user are two grants.
+#[tokio::test]
+#[cfg_attr(
+    feature = "postgres",
+    ignore = "requires a live Postgres via DATABASE_URL"
+)]
+async fn an_access_token_depends_on_its_own_grant_only() {
+    for endpoint in [Endpoint::UserInfo, Endpoint::Introspection] {
+        let user = User::new(true).await;
+        let ended = user.tokens(endpoint).await;
+        let kept = user.tokens(endpoint).await;
+        assert_ne!(claims(&ended)["grant_id"], claims(&kept)["grant_id"]);
+        user.revoke_token(&ended["refresh_token"]).await;
+        assert!(!user.accepted(endpoint, access(&ended)).await);
+        assert!(user.accepted(endpoint, access(&kept)).await);
+
+        // A new authorization does not bring back what a disconnect ended.
+        user.end(End::Disconnect).await;
+        let new = user.tokens(endpoint).await;
+        assert!(!user.accepted(endpoint, access(&kept)).await);
+        assert!(user.accepted(endpoint, access(&new)).await);
+    }
+}
+
+/// Without the claim the grant is known only by its session, client, user and
+/// audience, and the token is refused once every such grant is revoked.
+#[tokio::test]
+#[cfg_attr(
+    feature = "postgres",
+    ignore = "requires a live Postgres via DATABASE_URL"
+)]
+async fn an_access_token_without_a_grant_id_is_refused_when_no_match_is_left() {
+    let endpoint = Endpoint::Introspection;
+    let user = User::new(true).await;
+    let first = user.tokens(endpoint).await;
+    let second = user.tokens(endpoint).await;
+    let older = without_grant_id(&user, &first).await;
+    user.revoke_token(&first["refresh_token"]).await;
+    assert!(user.accepted(endpoint, &older).await);
+
+    // A grant from another session cannot be the one.
+    let engine = &user.h.engine;
+    let elsewhere = engine
+        .mint_session(user.id, pyratite_engine::AuthMethod::Password)
+        .await
+        .unwrap();
+    let other = User {
+        session: elsewhere.token.expose_secret().to_string(),
+        ..user
+    };
+    let third = other.tokens(endpoint).await;
+    other.revoke_token(&second["refresh_token"]).await;
+    assert!(!other.accepted(endpoint, &older).await);
+    assert!(other.accepted(endpoint, access(&third)).await);
+}
+
+#[tokio::test]
+#[cfg_attr(
+    feature = "postgres",
+    ignore = "requires a live Postgres via DATABASE_URL"
+)]
+async fn introspection_does_not_report_the_grant_id() {
+    let user = User::new(true).await;
+    let tokens = user.tokens(Endpoint::Introspection).await;
+    let response = user
+        .h
+        .introspect(access(&tokens), &user.h.service_token)
+        .await;
+    let body = body_json(response).await;
+    assert_eq!(body["active"], true);
+    assert!(body.get("grant_id").is_none());
+}
+
 /// Revocation overlapping issuance on PostgreSQL. SQLite runs one writing
 /// transaction at a time.
 #[cfg(feature = "postgres")]

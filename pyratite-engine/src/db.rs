@@ -28,6 +28,13 @@ pub(crate) type DbConn = diesel_async::AsyncPgConnection;
 pub(crate) type DbConn =
     diesel_async::sync_connection_wrapper::SyncConnectionWrapper<diesel::SqliteConnection>;
 
+/// Diesel's name for the backend, for boxed queries.
+#[cfg(feature = "postgres")]
+pub(crate) type Backend = diesel::pg::Pg;
+/// Diesel's name for the backend, for boxed queries.
+#[cfg(feature = "sqlite")]
+pub(crate) type Backend = diesel::sqlite::Sqlite;
+
 /// The connection pool the engine holds.
 pub(crate) type DbPool = Pool<DbConn>;
 
