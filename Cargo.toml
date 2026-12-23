@@ -30,6 +30,8 @@ base64 = "0.22"
 chacha20poly1305 = "0.10"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive", "env"] }
+# Reached only through p256; named to state the lowest version accepted.
+crypto-bigint = { version = "0.7.9", default-features = false }
 deadpool = "0.12"
 # Backend features (postgres, sqlite) are enabled by pyratite-engine's own features.
 diesel = { version = "2.2", features = ["uuid", "chrono", "serde_json"] }
@@ -40,12 +42,16 @@ hex = "0.4"
 hkdf = "0.12"
 http = "1"
 hyper = "1"
-jsonwebtoken = { version = "10", default-features = false, features = ["rust_crypto"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
 moka = { version = "0.12", features = ["future"] }
 p256 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
 password-hash = "0.5"
 rand = "0.9"
 reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
+# rustls, rustls-webpki and webpki-roots are reached only through reqwest;
+# named to state the lowest version accepted.
+rustls = { version = "0.23.46", default-features = false }
+rustls-webpki = { version = "0.103.16", default-features = false }
 secrecy = { version = "0.10", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
@@ -61,6 +67,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 unicode-normalization = "0.1"
 url = { version = "2.5.9", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
+webpki-roots = "1.0.10"
 zeroize = "1"
 
 # Release binaries ship without symbols, which keeps the npm packages and
