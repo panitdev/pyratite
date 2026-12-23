@@ -20,7 +20,7 @@ mod direct_login;
 pub use direct_login::DirectCaller;
 mod factor;
 mod flow;
-pub use flow::FlowInfo;
+pub use flow::{FLOW_TTL_MINUTES, FlowInfo};
 mod login_completion;
 pub use login_completion::{CompletedLogin, PassphraseProof, PasswordProof, VerifiedLogin};
 mod directory;

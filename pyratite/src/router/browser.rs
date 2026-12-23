@@ -16,7 +16,8 @@ use pyratite_engine::{Directory, Engine, VerifiedLogin};
 use tracing::warn;
 
 use super::cookie::{
-    browser_removal_cookie, clear_duplicate_browser_cookie, removal_cookie, session_cookie,
+    browser_removal_cookie, clear_duplicate_browser_cookie, flow_cookie, removal_cookie,
+    session_cookie,
 };
 use super::client_ip::{Client, TrustedProxies};
 use super::cors;
@@ -25,8 +26,8 @@ use super::error::ApiError;
 use super::rate_limit::RateLimiter;
 use super::trusted_proxy::{TrustedProxyState, trusted_proxy};
 use crate::extract::{
-    ACCOUNT_HEADER, ResolvedSession, browser_cookie, browser_cookie_count, require_header_csrf,
-    resolve_request_parts, sign_in_browser_cookie,
+    ACCOUNT_HEADER, ResolvedSession, browser_cookie, browser_cookie_count, flow_cookies,
+    require_header_csrf, resolve_request_parts, sign_in_browser_cookie,
 };
 use crate::traits::AuthProvider;
 use crate::*;
@@ -468,8 +469,13 @@ async fn start_login(
         state.engine.create_login_flow(return_to).await?
     };
 
+    let mut jar = CookieJar::new();
+    if let Some(token) = &flow.token {
+        jar = jar.add(flow_cookie(&flow.id, token, &state.cookie_domain));
+    }
+
     if wants_json {
-        return Ok(Json(json!({
+        let body = json!({
             "flow_id": flow.id,
             "csrf_token": flow.csrf_token,
             "registration_mode": if registration_open(signup_directory(&state).await?.as_ref()) {
@@ -477,12 +483,12 @@ async fn start_login(
             } else {
                 "closed"
             },
-        }))
-        .into_response());
+        });
+        return Ok((jar, Json(body)).into_response());
     }
 
     let redirect_url = format!("{}/login?flow={}", state.auth_ui_origin, flow.id);
-    Ok(Redirect::to(&redirect_url).into_response())
+    Ok((jar, Redirect::to(&redirect_url)).into_response())
 }
 
 async fn return_origin_allowed(state: &EmbeddedState, origin: &String) -> Result<bool, AuthError> {
@@ -513,6 +519,7 @@ async fn get_flow(
         .engine
         .get_browser_login_flow(
             &id,
+            &flow_cookies(&headers, &id),
             flow_browser(&state, &headers).as_ref(),
             legacy_cookie(&headers).as_ref(),
         )
@@ -545,6 +552,7 @@ async fn identify(
         .engine
         .get_browser_login_flow(
             &id,
+            &flow_cookies(&headers, &id),
             flow_browser(&state, &headers).as_ref(),
             legacy_cookie(&headers).as_ref(),
         )
@@ -603,6 +611,7 @@ async fn submit_password(
         .engine
         .get_browser_login_flow(
             &id,
+            &flow_cookies(&headers, &id),
             flow_browser(&state, &headers).as_ref(),
             legacy_cookie(&headers).as_ref(),
         )
@@ -811,6 +820,7 @@ async fn submit_totp(
         .engine
         .get_browser_login_flow(
             &id,
+            &flow_cookies(&headers, &id),
             flow_browser(&state, &headers).as_ref(),
             legacy_cookie(&headers).as_ref(),
         )
@@ -872,6 +882,7 @@ async fn submit_passphrase(
         .engine
         .get_browser_login_flow(
             &id,
+            &flow_cookies(&headers, &id),
             flow_browser(&state, &headers).as_ref(),
             legacy_cookie(&headers).as_ref(),
         )
@@ -941,6 +952,7 @@ async fn submit_recover(
         .engine
         .get_browser_login_flow(
             &id,
+            &flow_cookies(&headers, &id),
             flow_browser(&state, &headers).as_ref(),
             legacy_cookie(&headers).as_ref(),
         )
@@ -1251,6 +1263,7 @@ async fn submit_register(
         .engine
         .get_browser_login_flow(
             &id,
+            &flow_cookies(&headers, &id),
             flow_browser(&state, &headers).as_ref(),
             legacy_cookie(&headers).as_ref(),
         )

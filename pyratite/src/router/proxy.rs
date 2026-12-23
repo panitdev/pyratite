@@ -319,7 +319,7 @@ fn pyratite_cookies(cookie_header: &str) -> Option<String> {
         .map(str::trim)
         .filter(|pair| {
             let name = pair.split('=').next().unwrap_or_default().trim();
-            FORWARDED_COOKIES.contains(&name)
+            FORWARDED_COOKIES.contains(&name) || name.starts_with(crate::extract::FLOW_COOKIE_PREFIX)
         })
         .collect();
 

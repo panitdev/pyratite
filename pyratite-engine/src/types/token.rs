@@ -74,6 +74,33 @@ impl BrowserSessionToken {
     }
 }
 
+/// Ties a login flow to the browser that started it, which keeps it in a
+/// cookie. Only its SHA-256 digest is persisted.
+#[derive(Clone)]
+pub struct FlowToken(SecretString);
+
+impl FlowToken {
+    const PREFIX: &'static str = "aeg_ft_";
+
+    pub fn generate() -> Self {
+        Self(SessionToken::generate_with_prefix(Self::PREFIX).0)
+    }
+
+    pub fn from_raw(raw: &str) -> Option<Self> {
+        let suffix = raw.strip_prefix(Self::PREFIX)?;
+        (suffix.len() == 22 && suffix.bytes().all(|c| c.is_ascii_alphanumeric()))
+            .then(|| Self(SecretString::from(raw.to_owned())))
+    }
+
+    pub fn hash(&self) -> Vec<u8> {
+        Sha256::digest(self.expose_secret().as_bytes()).to_vec()
+    }
+
+    pub fn expose_secret(&self) -> &str {
+        self.0.expose_secret()
+    }
+}
+
 pub struct ServiceToken(SecretString);
 
 impl ServiceToken {

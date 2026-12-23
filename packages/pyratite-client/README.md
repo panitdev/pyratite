@@ -71,7 +71,7 @@ if (identified.next === "password") {
 
 ### Auth UI (redirect target)
 
-An auth UI receiving `?flow=aeg_f_...` can load the flow's CSRF token and state:
+An auth UI receiving `?flow=aeg_f_...` can load the flow's CSRF token and state. Do so from the browser that started the flow: once a flow has been used with its cookie, requests without the cookie get HTTP 401 `invalid_token`.
 
 ```ts
 const flow = await pyratite.getFlow(new URLSearchParams(location.search).get("flow")!);

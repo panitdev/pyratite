@@ -361,7 +361,9 @@ async fn signing_in_without_multi_account_drops_the_cookie() {
         assert_eq!(client.whoami(&h, None).await.as_ref(), Some(&name), "{i}");
         let response = client.call(&h, "POST", "/v1/logout", None, json!({})).await;
         assert_eq!(response.status(), StatusCode::NO_CONTENT, "{i}");
-        assert!(client.0.is_empty(), "{i}");
+        for cookie in [BROWSER, SESSION] {
+            assert!(client.values(cookie).is_empty(), "{i}");
+        }
     }
 }
 

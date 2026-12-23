@@ -97,6 +97,15 @@ impl Browser {
             .await
     }
 
+    /// The names of the session cookies held, leaving out those of login flows.
+    fn sessions(&self) -> Vec<&str> {
+        self.0
+            .keys()
+            .map(String::as_str)
+            .filter(|name| !name.starts_with("pyratite_flow_"))
+            .collect()
+    }
+
     async fn sign_in(&mut self, h: &Harness, start: &str, name: &str, password: &str) -> Value {
         let response = self
             .login(h, start, name, "password", json!({"password": password}))
@@ -332,7 +341,7 @@ async fn a_password_change_ends_all_access() {
     let used = Browser(browser.0.clone());
     let response = browser.change_password(&h, None, PASSWORD).await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    assert!(browser.0.is_empty(), "the session cookie is cleared");
+    assert!(browser.sessions().is_empty(), "the session cookie is cleared");
     assert_eq!({ used }.whoami(&h, None).await, StatusCode::UNAUTHORIZED);
     access.assert_ended(&h).await;
     let ended = json!({
@@ -442,7 +451,7 @@ async fn a_password_change_keeps_the_other_accounts_in_the_browser() {
     let response = browser.change_password(&h, None, PASSWORD).await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     first.assert_ended(&h).await;
-    assert_eq!(browser.0.keys().collect::<Vec<_>>(), ["pyratite_browser"]);
+    assert_eq!(browser.sessions(), ["pyratite_browser"]);
     assert_eq!(browser.0["pyratite_browser"], cookie);
     assert_eq!(
         browser.whoami(&h, Some(work)).await,
@@ -477,7 +486,7 @@ async fn a_password_change_keeps_the_other_accounts_in_the_browser() {
     let old = single.0.clone();
     let response = single.change_password(&h, id.as_str(), PASSWORD).await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    assert!(single.0.is_empty(), "both cookies are cleared");
+    assert!(single.sessions().is_empty(), "both cookies are cleared");
     let login = Browser(old)
         .call(&h, "GET", add, None, json!({}))
         .await;
@@ -671,7 +680,7 @@ async fn a_login_awaiting_its_code_does_not_survive_a_new_password() {
             .call(&h, "POST", &format!("{path}/totp"), None, body)
             .await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        assert!(browser.0.is_empty());
+        assert!(browser.sessions().is_empty());
 
         // The code itself is good.
         let direct = h

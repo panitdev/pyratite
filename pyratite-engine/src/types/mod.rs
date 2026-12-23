@@ -9,7 +9,7 @@ pub use error::{AuthError, ValidationError};
 pub use id::{IdentityId, ServiceId, SessionId};
 pub use password::{Password, PasswordError};
 pub use token::{
-    AuthorizationCode, BrowserSessionToken, ClientId, ClientSecret, FlowId, PendingLogin, PendingLoginToken, RefreshToken, ResetToken, ServiceToken,
+    AuthorizationCode, BrowserSessionToken, ClientId, ClientSecret, FlowId, FlowToken, PendingLogin, PendingLoginToken, RefreshToken, ResetToken, ServiceToken,
     SessionToken,
 };
 pub(crate) use text::{has_misleading_characters, validate_avatar_url, validate_display_name};

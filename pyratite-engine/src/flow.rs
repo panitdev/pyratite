@@ -8,7 +8,7 @@ use crate::schema::login_flow;
 use crate::types::*;
 use crate::Engine;
 
-pub(crate) const FLOW_TTL_MINUTES: i64 = 10;
+pub const FLOW_TTL_MINUTES: i64 = 10;
 pub(crate) const FLOW_MAX_ATTEMPTS: i32 = 5;
 
 pub struct FlowInfo {
@@ -25,6 +25,8 @@ pub struct FlowInfo {
     pub directory_id: Option<uuid::Uuid>,
     /// Some marks an immutable identifier binding, including a failed resolution.
     pub username: Option<String>,
+    /// For the flow's cookie. Set only on the flow just created.
+    pub token: Option<FlowToken>,
 }
 
 impl Engine {
@@ -95,6 +97,7 @@ impl Engine {
     ) -> Result<FlowInfo, AuthError> {
         let flow_id = FlowId::generate();
         let csrf = FlowId::generate();
+        let token = FlowToken::generate();
         let now = Utc::now();
         let expires = now + Duration::minutes(FLOW_TTL_MINUTES);
 
@@ -110,6 +113,7 @@ impl Engine {
             error: None,
             expires_at: expires,
             created_at: now,
+            flow_token_hash: token.hash(),
         };
 
         diesel::insert_into(login_flow::table)
@@ -128,16 +132,22 @@ impl Engine {
             identity_id: None,
             directory_id: None,
             username: None,
+            token: Some(token),
         })
     }
 
     pub async fn get_login_flow(&self, id: &str) -> Result<FlowInfo, AuthError> {
-        self.get_browser_login_flow(id, None, None).await
+        self.get_browser_login_flow(id, &[], None, None).await
     }
 
+    /// The flow, for a request that carries `flow_tokens`. The first request
+    /// with the flow's own token makes it required: from then on a request
+    /// without it is `InvalidToken` and changes nothing. A token of another
+    /// flow counts as none.
     pub async fn get_browser_login_flow(
         &self,
         id: &str,
+        flow_tokens: &[FlowToken],
         token: Option<&BrowserSessionToken>,
         legacy: Option<&SessionToken>,
     ) -> Result<FlowInfo, AuthError> {
@@ -157,6 +167,14 @@ impl Engine {
         // A direct login has no browser: only its own caller completes it.
         if row.direct_caller.is_some() {
             return Err(AuthError::NotFound);
+        }
+
+        let has_flow_token = row
+            .flow_token_hash
+            .as_ref()
+            .is_some_and(|hash| flow_tokens.iter().any(|token| token.hash() == *hash));
+        if row.flow_token_required && !has_flow_token {
+            return Err(AuthError::InvalidToken);
         }
 
         let token = crate::browser_session::flow_token(&mut conn, &row, token).await?;
@@ -197,6 +215,15 @@ impl Engine {
             return Err(AuthError::SessionExpired);
         }
 
+        // Before the CSRF token is handed out. Only ever set, so concurrent
+        // first requests agree.
+        if has_flow_token && !row.flow_token_required {
+            diesel::update(login_flow::table.find(id))
+                .set(login_flow::flow_token_required.eq(true))
+                .execute(&mut conn)
+                .await?;
+        }
+
         Ok(FlowInfo {
             id: row.id,
             return_to: row.return_to,
@@ -207,6 +234,7 @@ impl Engine {
             identity_id: row.identity_id.map(IdentityId::from_uuid),
             directory_id: row.directory_id,
             username: row.username,
+            token: None,
         })
     }
 

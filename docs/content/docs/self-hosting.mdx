@@ -84,7 +84,7 @@ For a bind mount, give the directory to that user first: `chown 10001:10001 /srv
 
 `serve` does not start without these two settings. The administration commands do not need them, and `pyratite-server dev` has defaults for one machine.
 
-- **`PYRATITE_COOKIE_DOMAIN`**: the `Domain` of the session cookies. Set it to the domain that your applications and Pyratite share, such as `.example.com` for `app.example.com` and `pyratite.example.com`. Every host under that domain receives the cookies, so name one you control completely. Set it to an empty value for cookies that only Pyratite's own host receives.
+- **`PYRATITE_COOKIE_DOMAIN`**: the `Domain` of the session and login flow cookies. Set it to the domain that your applications and Pyratite share, such as `.example.com` for `app.example.com` and `pyratite.example.com`. Every host under that domain receives the cookies, so name one you control completely. Set it to an empty value for cookies that only Pyratite's own host receives.
 - **`PYRATITE_AUTH_UI_ORIGIN`**: the origin of your sign-in UI, such as `https://auth.example.com`, with no path or trailing slash. Pyratite sends browsers there to sign in and lets its pages call the sign-in API with the user's cookies.
 
 Earlier versions used the domains of Pyratite's own maintainers, `.panit.dev` and `https://auth.panit.dev`, when these were unset. If you relied on that, set both before upgrading.

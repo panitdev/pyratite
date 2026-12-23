@@ -146,6 +146,8 @@ pub struct LoginFlowRow {
     pub directory_id: Option<Uuid>,
     pub username: Option<String>,
     pub direct_caller: Option<String>,
+    pub flow_token_hash: Option<Vec<u8>>,
+    pub flow_token_required: bool,
 }
 
 #[derive(Insertable)]
@@ -164,6 +166,7 @@ pub struct NewLoginFlow<'a> {
     pub error: Option<&'a str>,
     pub expires_at: DateTime<Utc>,
     pub created_at: DateTime<Utc>,
+    pub flow_token_hash: Vec<u8>,
 }
 
 #[derive(Queryable, Selectable)]

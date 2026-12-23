@@ -133,6 +133,8 @@ diesel::table! {
         directory_id -> Nullable<Uuid>,
         username -> Nullable<Text>,
         direct_caller -> Nullable<Text>,
+        flow_token_hash -> Nullable<Bytea>,
+        flow_token_required -> Bool,
     }
 }
 

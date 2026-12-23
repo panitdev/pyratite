@@ -1,6 +1,7 @@
 use axum::http::{HeaderMap, HeaderName, header::SET_COOKIE};
 use axum::response::AppendHeaders;
 use axum_extra::extract::cookie::{Cookie, SameSite};
+use pyratite_engine::{FLOW_TTL_MINUTES, FlowToken};
 
 /// Sets `Domain` to `domain`, or leaves the cookie host-only when `domain` is
 /// empty (as in development on `localhost`; see `crate::dev`).
@@ -35,6 +36,15 @@ pub(crate) fn removal_cookie(domain: &str) -> Cookie<'static> {
 pub(crate) fn browser_removal_cookie(domain: &str) -> Cookie<'static> {
     let mut cookie = removal_cookie(domain);
     cookie.set_name(crate::extract::BROWSER_COOKIE);
+    cookie
+}
+
+/// The cookie of one login flow. Each flow has its own, so several can be open
+/// in one browser. It lapses with the flow's lifetime and is not cleared
+/// sooner: a sign-in page opened again reads that its flow is completed.
+pub(crate) fn flow_cookie(flow_id: &str, token: &FlowToken, domain: &str) -> Cookie<'static> {
+    let mut cookie = session_cookie(token.expose_secret(), domain, FLOW_TTL_MINUTES * 60);
+    cookie.set_name(format!("{}{flow_id}", crate::extract::FLOW_COOKIE_PREFIX));
     cookie
 }
 

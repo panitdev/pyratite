@@ -56,6 +56,9 @@ where
 
 pub(crate) const ACCOUNT_HEADER: &str = "x-pyratite-account";
 pub(crate) const BROWSER_COOKIE: &str = "pyratite_browser";
+/// A login flow's cookie is named this, then the flow's id.
+#[cfg(feature = "router")]
+pub(crate) const FLOW_COOKIE_PREFIX: &str = "pyratite_flow_";
 
 #[derive(Clone)]
 pub(crate) struct ResolvedSession {
@@ -90,25 +93,45 @@ pub(crate) async fn resolve_request_parts(
     Ok(resolved)
 }
 
-/// Each browser cookie sent, in order; `None` for a malformed one. Read from
-/// the wire, because `CookieJar` drops undecodable values and repeated names.
-fn browser_cookies(headers: &http::HeaderMap) -> Vec<Option<BrowserSessionToken>> {
+/// Each cookie sent under `name`, in order, as `parse` reads it; `None` for a
+/// malformed one. Read from the wire, because `CookieJar` drops undecodable
+/// values and repeated names.
+fn cookies_named<T>(
+    headers: &http::HeaderMap,
+    name: &str,
+    parse: fn(&str) -> Option<T>,
+) -> Vec<Option<T>> {
     let mut found = Vec::new();
     for header in headers.get_all(http::header::COOKIE) {
         for pair in header.as_bytes().split(|byte| *byte == b';') {
             let mut fields = pair.trim_ascii().splitn(2, |byte| *byte == b'=');
-            if fields.next().unwrap_or_default().trim_ascii() != BROWSER_COOKIE.as_bytes() {
+            if fields.next().unwrap_or_default().trim_ascii() != name.as_bytes() {
                 continue;
             }
             found.push(
                 fields
                     .next()
                     .and_then(|raw| std::str::from_utf8(raw).ok())
-                    .and_then(BrowserSessionToken::from_raw),
+                    .and_then(parse),
             );
         }
     }
     found
+}
+
+fn browser_cookies(headers: &http::HeaderMap) -> Vec<Option<BrowserSessionToken>> {
+    cookies_named(headers, BROWSER_COOKIE, BrowserSessionToken::from_raw)
+}
+
+/// The tokens sent in the cookie of login flow `id`. A browser can hold both a
+/// host-only cookie and one for the domain; either will do.
+#[cfg(feature = "router")]
+pub(crate) fn flow_cookies(headers: &http::HeaderMap, id: &str) -> Vec<pyratite_engine::FlowToken> {
+    let name = format!("{FLOW_COOKIE_PREFIX}{id}");
+    cookies_named(headers, &name, pyratite_engine::FlowToken::from_raw)
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// How many browser cookies the request carries, usable or not.

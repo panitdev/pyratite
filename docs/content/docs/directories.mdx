@@ -49,6 +49,8 @@ Full identifiers such as `alice@example.com` resolve through the domain's verifi
 
 Browser sign-in starts with `POST /v1/flows/{id}/identify` and a body of `{ identifier, csrf_token }`. Pyratite binds the flow to a directory and username and answers `{ next, identifier_display }`. The answer is the same for known accounts, unknown accounts and unknown or unverified domains. The password, passphrase and register steps take no username; they use the flow's binding and reject an unbound flow.
 
+Starting a flow also sets a cookie, `pyratite_flow_<flow id>`, which lasts as long as the flow. Once a request for the flow carries it, every later one must too, or it gets HTTP 401 `invalid_token` and the flow stays as it was. A flow whose cookie never arrives works without it. If your own server or proxy passes flow requests on, forward this cookie on all of them or on none.
+
 Sessions (`whoami` and `/v1/sessions/verify`) carry these fields beside `identity`:
 
 | Field | Meaning |

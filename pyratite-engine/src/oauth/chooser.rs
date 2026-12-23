@@ -172,7 +172,7 @@ impl Engine {
         credential: &ChooserCredential,
         id: &str,
         resume: &str,
-    ) -> Result<String, AuthError> {
+    ) -> Result<crate::FlowInfo, AuthError> {
         let mut conn = self.conn().await?;
         crate::db::transaction(&mut *conn, |conn| {
             async move {
@@ -198,7 +198,7 @@ impl Engine {
                 if changed == 0 {
                     return Err(AuthError::InvalidToken);
                 }
-                Ok(flow.id)
+                Ok(flow)
             }
             .scope_boxed()
         })

@@ -5,6 +5,7 @@ use super::{
 };
 use crate::router::Client;
 use crate::router::browser::{ClientOf, limit_flow_start};
+use crate::router::cookie::flow_cookie;
 use crate::router::error::ApiError;
 use axum::{
     Json,
@@ -12,7 +13,7 @@ use axum::{
     http::HeaderMap,
     response::{IntoResponse, Redirect, Response},
 };
-use axum_extra::extract::CookieJar;
+use axum_extra::extract::{CookieJar, cookie::Cookie};
 use serde::Deserialize;
 use std::sync::Arc;
 use pyratite_engine::{AuthError, SessionToken, oauth::ChooserCredential};
@@ -86,24 +87,33 @@ pub(super) async fn start_request(
         } {
         format!("{ui}/choose-account?request_id={id}")
     } else {
-        chooser_login_url(state, &token, &id).await?
+        let (url, cookie) = chooser_login(state, &token, &id).await?;
+        jar = jar.add(cookie);
+        url
     };
     let duplicate =
         super::super::cookie::clear_duplicate_browser_cookie(headers, &state.cookie_domain);
     Ok((duplicate, jar, Redirect::to(&target)).into_response())
 }
 
-async fn chooser_login_url(
+/// Starts the sign-in for a parked request: where to send the browser, and the
+/// flow's cookie.
+async fn chooser_login(
     state: &AsState,
     token: &ChooserCredential,
     id: &str,
-) -> Result<String, ApiError> {
+) -> Result<(String, Cookie<'static>), ApiError> {
     let resume = state.endpoint(&format!("/v1/oauth/authorization-requests/{id}/resume"));
     let flow = state.engine.start_chooser_login(token, id, &resume).await?;
-    Ok(format!(
-        "{}/login?flow={flow}",
-        state.config.auth_ui_origin.trim_end_matches('/')
-    ))
+    let token = flow
+        .token
+        .ok_or_else(|| AuthError::Internal(anyhow::anyhow!("new flow without a token")))?;
+    let url = format!(
+        "{}/login?flow={}",
+        state.config.auth_ui_origin.trim_end_matches('/'),
+        flow.id
+    );
+    Ok((url, flow_cookie(&flow.id, &token, &state.cookie_domain)))
 }
 
 #[derive(Deserialize)]
@@ -122,6 +132,7 @@ pub(crate) async fn choose_account(
     Json(choice): Json<Choice>,
 ) -> Result<Response, ApiError> {
     let token = chooser_credential(&headers)?.ok_or(AuthError::InvalidToken)?;
+    let mut jar = CookieJar::new();
     let target = match (
         choice.account_id,
         choice.use_another_account,
@@ -158,7 +169,9 @@ pub(crate) async fn choose_account(
         }
         (None, Some(true), None, _) => {
             limit_flow_start(state.rate_limiter.as_ref(), caller).await?;
-            chooser_login_url(&state, &token, &id).await?
+            let (url, cookie) = chooser_login(&state, &token, &id).await?;
+            jar = jar.add(cookie);
+            url
         }
         _ => {
             return Err(AuthError::Validation(pyratite_engine::ValidationError::Field {
@@ -168,7 +181,7 @@ pub(crate) async fn choose_account(
             .into());
         }
     };
-    Ok(Json(serde_json::json!({"redirect_to":target})).into_response())
+    Ok((jar, Json(serde_json::json!({"redirect_to":target}))).into_response())
 }
 
 pub(crate) async fn resume_login(
