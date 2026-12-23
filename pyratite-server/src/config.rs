@@ -41,7 +41,8 @@ pub struct ServerConfig {
 /// The values a setting takes when its environment variable is unset.
 struct Defaults {
     database_url: &'static str,
-    pepper: &'static str,
+    /// `None`: `PYRATITE_PEPPER` is required.
+    pepper: Option<&'static str>,
     bind: &'static str,
     cookie_domain: &'static str,
     /// `None`: the server's own origin, `http://localhost:<port>`.
@@ -54,7 +55,7 @@ impl Defaults {
     /// `pyratite-server serve`: Panit's production deployment.
     const SERVE: Self = Self {
         database_url: DEFAULT_DATABASE_URL,
-        pepper: "dev-pepper-change-me",
+        pepper: None,
         bind: "0.0.0.0:3000",
         cookie_domain: ".panit.dev",
         auth_ui_origin: Some("https://auth.panit.dev"),
@@ -65,7 +66,7 @@ impl Defaults {
     /// `pyratite-server dev`: one machine, plain HTTP on localhost.
     const DEV: Self = Self {
         database_url: pyratite::dev::DATABASE_URL,
-        pepper: pyratite::dev::PEPPER,
+        pepper: Some(pyratite::dev::PEPPER),
         bind: pyratite::dev::BIND,
         cookie_domain: pyratite::dev::COOKIE_DOMAIN,
         auth_ui_origin: None,
@@ -143,8 +144,14 @@ impl ServerConfig {
         let database_url = SecretString::from(database_url(
             get("DATABASE_URL").unwrap_or_else(|| defaults.database_url.to_string()),
         )?);
-        let pepper =
-            SecretString::from(get("PYRATITE_PEPPER").unwrap_or_else(|| defaults.pepper.to_string()));
+        let pepper = get("PYRATITE_PEPPER")
+            .or_else(|| defaults.pepper.map(str::to_string))
+            .map(SecretString::from)
+            .ok_or_else(|| {
+                anyhow::anyhow!("PYRATITE_PEPPER is required; set it to a long random secret")
+            })?;
+        pyratite::check_pepper(&pepper, defaults.dev)
+            .map_err(|problem| anyhow::anyhow!("PYRATITE_PEPPER {problem}"))?;
         let bind_addr = get("PYRATITE_BIND").unwrap_or_else(|| defaults.bind.to_string());
         let cookie_domain =
             get("PYRATITE_COOKIE_DOMAIN").unwrap_or_else(|| defaults.cookie_domain.to_string());
@@ -231,6 +238,7 @@ impl ServerConfig {
             pepper: self.pepper.clone(),
             session_ttl: self.session_ttl(),
             bare_identifier_directory: self.bare_identifier_directory,
+            dev: self.dev,
         }
     }
 
@@ -482,6 +490,14 @@ mod dev_tests {
         ServerConfig::dev_from_lookup(|key| vars.get(key).cloned()).unwrap()
     }
 
+    fn serve(vars: &[(&str, &str)]) -> anyhow::Result<ServerConfig> {
+        let vars: HashMap<&str, &str> = vars.iter().copied().collect();
+        ServerConfig::from_lookup(
+            |key| vars.get(key).map(|v| v.to_string()),
+            &super::Defaults::SERVE,
+        )
+    }
+
     /// The database URL every test passes: the build's default only parses
     /// on SQLite builds without touching a server, which these tests never
     /// open.
@@ -559,17 +575,43 @@ mod dev_tests {
 
     #[test]
     fn serve_defaults_are_unchanged() {
-        let vars: HashMap<&str, &str> = HashMap::from([DB]);
-        let config = ServerConfig::from_lookup(
-            |key| vars.get(key).map(|v| v.to_string()),
-            &super::Defaults::SERVE,
-        )
-        .unwrap();
+        let config = serve(&[DB, ("PYRATITE_PEPPER", "mine")]).unwrap();
         assert!(!config.dev);
         assert_eq!(config.bind_addr, "0.0.0.0:3000");
         assert_eq!(config.cookie_domain, ".panit.dev");
         assert_eq!(config.auth_ui_origin, "https://auth.panit.dev");
-        assert_eq!(config.pepper.expose_secret(), "dev-pepper-change-me");
+        assert_eq!(config.pepper.expose_secret(), "mine");
+        assert!(!config.embedded_config().dev);
         assert!(!config.allow_served_inline);
+    }
+
+    #[test]
+    fn serve_needs_a_pepper_of_its_own() {
+        let error = |vars: &[(&str, &str)]| serve(vars).err().unwrap().to_string();
+        assert!(error(&[DB]).contains("PYRATITE_PEPPER is required"));
+        for empty in ["", "  \n"] {
+            let error = error(&[DB, ("PYRATITE_PEPPER", empty), ("SURGE_PEPPER", "old")]);
+            assert!(error.contains("PYRATITE_PEPPER must not be empty"), "{error}");
+        }
+        for name in ["PYRATITE_PEPPER", "SURGE_PEPPER"] {
+            for public in ["dev-pepper-change-me", pyratite::dev::PEPPER] {
+                let error = error(&[DB, (name, public)]);
+                assert!(error.contains("PYRATITE_PEPPER is a published"), "{error}");
+                assert!(!error.contains(public), "{error}");
+            }
+        }
+    }
+
+    #[test]
+    fn dev_refuses_only_an_empty_pepper() {
+        let lookup = |pepper: &'static str| {
+            ServerConfig::dev_from_lookup(move |key| match key {
+                "DATABASE_URL" => Some(DB.1.to_string()),
+                "PYRATITE_PEPPER" => Some(pepper.to_string()),
+                _ => None,
+            })
+        };
+        assert!(lookup(" ").is_err());
+        assert!(lookup(pyratite::dev::PEPPER).unwrap().embedded_config().dev);
     }
 }

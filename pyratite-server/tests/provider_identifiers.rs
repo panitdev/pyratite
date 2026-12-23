@@ -30,6 +30,7 @@ async fn embedded(url: &str, bare_identifier_directory: Option<Uuid>) -> Arc<Emb
             pepper: "test-pepper".to_string().into(),
             session_ttl: Duration::from_secs(3600),
             bare_identifier_directory,
+            dev: false,
         })
         .await
         .unwrap(),

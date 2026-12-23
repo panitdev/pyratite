@@ -64,6 +64,9 @@ pub struct EngineConfig {
     pub session_ttl: Duration,
 }
 
+/// The peppers, by version. [`Engine::new`] uses them as given and does not
+/// check them: a caller that opens the engine directly must refuse empty and
+/// published values itself, as `pyratite::EmbeddedProvider` does.
 pub struct PepperConfig {
     pub current_version: u8,
     pub peppers: std::collections::HashMap<u8, SecretString>,

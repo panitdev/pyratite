@@ -75,6 +75,7 @@ async fn test_app_inner(database_url: &str, ) -> (axum::Router, Arc<pyratite_eng
             pepper: SecretString::from("pyratite-oauth-test-pepper".to_string()),
             session_ttl: Duration::from_secs(3600),
             bare_identifier_directory: None,
+            dev: false,
         })
         .await
         .expect("failed to stand up EmbeddedProvider against DATABASE_URL"),

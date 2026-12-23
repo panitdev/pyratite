@@ -13,11 +13,18 @@ one backend, and a `DATABASE_URL` for the other one is refused at startup.
 
 ## Embedded mode
 
+`PYRATITE_PEPPER` is required. Generate one, and keep using the same value for
+as long as you keep the demo's database, since its passwords depend on it:
+
+```sh
+openssl rand -hex 32 > ~/.pyratite-demo-pepper
+export PYRATITE_PEPPER="$(cat ~/.pyratite-demo-pepper)"
+```
+
 On SQLite, run:
 
 ```sh
-PYRATITE_PEPPER=replace-this-for-real-use \
-  cargo run -p pyratite-demo-embedded --no-default-features --features sqlite
+cargo run -p pyratite-demo-embedded --no-default-features --features sqlite
 ```
 
 The database is `pyratite-demo-embedded.db` in the working directory, created on
@@ -29,7 +36,6 @@ On PostgreSQL, create a database, then run:
 ```sh
 createdb pyratite_demo_embedded
 DATABASE_URL=postgres://localhost/pyratite_demo_embedded \
-  PYRATITE_PEPPER=replace-this-for-real-use \
   cargo run -p pyratite-demo-embedded
 ```
 
@@ -44,11 +50,11 @@ names a directory, as with `pyratite-server`; find its ID with
 ## Served mode
 
 Start the auth server and create a service token with the grants used by the
-demo. The demo itself has no database; `pyratite-server` does. On SQLite:
+demo. The demo itself has no database; `pyratite-server` does. Set
+`PYRATITE_PEPPER` as in embedded mode, the same for both commands. On SQLite:
 
 ```sh
 export DATABASE_URL=sqlite://./pyratite-demo-served.db
-export PYRATITE_PEPPER=replace-this-for-real-use
 cargo run -p pyratite-server --no-default-features --features sqlite -- svc create \
   --name demo \
   --grant introspect direct_auth revoke
@@ -60,7 +66,6 @@ On PostgreSQL:
 ```sh
 createdb pyratite_demo_served
 export DATABASE_URL=postgres://localhost/pyratite_demo_served
-export PYRATITE_PEPPER=replace-this-for-real-use
 cargo run -p pyratite-server -- svc create \
   --name demo \
   --grant introspect direct_auth revoke

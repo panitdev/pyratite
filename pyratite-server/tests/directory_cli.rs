@@ -15,6 +15,7 @@ use uuid::Uuid;
 fn run(url: &str, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_pyratite-server"))
         .env("DATABASE_URL", url)
+        .env("PYRATITE_PEPPER", "cli-test-pepper")
         // Removed settings must not reject startup or override directory policy.
         .env("PYRATITE_REGISTRATION", "obsolete-invalid-value")
         .env_remove("PYRATITE_OAUTH_ISSUER")
@@ -155,4 +156,40 @@ fn operator_can_configure_cutover_and_grant_roles() {
     );
     let list = ok(url, &["directory", "list"]);
     assert_eq!(list[0]["primary_domain"], "staff.example");
+}
+
+/// Every command but `dev` checks the pepper, before opening the database.
+#[test]
+fn commands_refuse_a_missing_empty_or_published_pepper() {
+    let commands: [&[&str]; 5] = [
+        &["serve"],
+        &["directory", "list"],
+        &["identity", "reset-password", "someone"],
+        &["svc", "list"],
+        &["oauth", "key", "list"],
+    ];
+    let peppers = [
+        (None, "PYRATITE_PEPPER is required"),
+        (Some(""), "PYRATITE_PEPPER must not be empty"),
+        (Some(" "), "PYRATITE_PEPPER must not be empty"),
+        (Some("dev-pepper-change-me"), "PYRATITE_PEPPER is a published"),
+        (Some(pyratite::dev::PEPPER), "PYRATITE_PEPPER is a published"),
+    ];
+    for args in commands {
+        for (pepper, message) in peppers {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_pyratite-server"));
+            command
+                .args(args)
+                .env("DATABASE_URL", pyratite::dev::DATABASE_URL)
+                .env_remove("PYRATITE_PEPPER")
+                .env_remove("SURGE_PEPPER");
+            if let Some(pepper) = pepper {
+                command.env("PYRATITE_PEPPER", pepper);
+            }
+            let output = command.output().unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(!output.status.success(), "{args:?} {pepper:?}");
+            assert!(stderr.contains(message), "{args:?} {pepper:?}: {stderr}");
+        }
+    }
 }

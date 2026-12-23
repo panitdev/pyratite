@@ -162,7 +162,10 @@ export interface PyratiteConfig {
    * was built for.
    */
   databaseUrl?: string
-  /** The password pepper. Required outside dev mode. */
+  /**
+   * The password pepper: a long random secret. Required outside dev mode,
+   * which is also the only place published example values are accepted.
+   */
   pepper?: string
   /** Session lifetime in seconds. Defaults to 72 hours. */
   sessionTtlSeconds?: number

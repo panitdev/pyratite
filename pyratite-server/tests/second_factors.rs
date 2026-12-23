@@ -38,6 +38,7 @@ async fn test_app(database_url: &str, policy: FactorPolicy) -> (axum::Router, St
             pepper: SecretString::from("factors-test-pepper".to_string()),
             session_ttl: Duration::from_secs(3600),
             bare_identifier_directory: None,
+            dev: false,
         })
         .await
         .expect("failed to stand up EmbeddedProvider against DATABASE_URL"),

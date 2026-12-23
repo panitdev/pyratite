@@ -30,7 +30,8 @@ pub struct PyratiteConfig {
     /// `postgres://...` or `sqlite://...`, matching the backend this addon
     /// was built for.
     pub database_url: Option<String>,
-    /// The password pepper. Required outside dev mode.
+    /// The password pepper: a long random secret. Required outside dev mode,
+    /// which is also the only place published example values are accepted.
     pub pepper: Option<String>,
     /// Session lifetime in seconds. Defaults to 72 hours.
     pub session_ttl_seconds: Option<u32>,
@@ -129,13 +130,12 @@ pub fn map_config(config: PyratiteConfig) -> Result<(EmbeddedConfig, RouterPlan)
     };
     // The secret leaves JS here and is a `SecretString` from now on.
     let pepper: SecretString = match (config.pepper, dev) {
-        (Some(pepper), _) if pepper.is_empty() => {
-            return Err(NodeError::config("pepper must not be empty"));
-        }
         (Some(pepper), _) => pepper.into(),
         (None, true) => pyratite::dev::PEPPER.to_string().into(),
         (None, false) => return Err(NodeError::config("pepper is required")),
     };
+    pyratite::check_pepper(&pepper, dev)
+        .map_err(|problem| NodeError::config(format!("pepper {problem}")))?;
 
     let bare_identifier_directory = match config.bare_identifier_directory.as_deref() {
         Some("default") => Some(pyratite_default_directory()),
@@ -186,6 +186,7 @@ pub fn map_config(config: PyratiteConfig) -> Result<(EmbeddedConfig, RouterPlan)
         pepper,
         session_ttl,
         bare_identifier_directory,
+        dev,
     };
     let plan = RouterPlan {
         cookie_domain: config.cookie_domain.unwrap_or_else(|| {
@@ -263,6 +264,7 @@ mod tests {
         );
         assert_eq!(embedded.pepper.expose_secret(), shared.pepper.expose_secret());
         assert_eq!(embedded.session_ttl, shared.session_ttl);
+        assert!(embedded.dev);
         assert_eq!(
             embedded.bare_identifier_directory,
             shared.bare_identifier_directory
@@ -301,6 +303,7 @@ mod tests {
         let (embedded, plan) = map_config(full()).unwrap();
         assert_eq!(embedded.pepper.expose_secret(), "pepper");
         assert_eq!(embedded.bare_identifier_directory, None);
+        assert!(!embedded.dev);
         assert!(!plan.allow_inline);
         assert!(plan.return_origins.is_empty());
 
@@ -310,6 +313,8 @@ mod tests {
                 "databaseUrl",
             ),
             (|c| c.pepper = None, "pepper"),
+            (|c| c.pepper = Some(" ".into()), "pepper"),
+            (|c| c.pepper = Some(pyratite::dev::PEPPER.into()), "pepper"),
             (|c| c.auth_ui_origin = None, "authUiOrigin"),
         ] {
             let mut config = full();

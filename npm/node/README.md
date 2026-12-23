@@ -76,7 +76,7 @@ documents. The main ones:
 | --- | --- |
 | `dev` | Start from the development defaults `pyratite-server dev` uses: SQLite in `./pyratite.db`, the published development pepper, host-only cookies. |
 | `databaseUrl` | `sqlite://...` or `postgres://...`. The scheme picks the native build. |
-| `pepper` | The password pepper. Required outside dev mode. |
+| `pepper` | The password pepper: a long random secret, for example from `openssl rand -hex 32`. Required outside dev mode, where published example values are refused. Changing it on an existing database breaks its passwords, TOTP seeds and stored signing keys. |
 | `origin` | The browser-facing origin that serves `/v1`. In dev mode also the auth UI and the only return origin. |
 | `authUiOrigin` | Where the sign-in UI is served. Required outside dev mode. |
 

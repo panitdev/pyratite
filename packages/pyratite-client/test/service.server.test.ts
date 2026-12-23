@@ -17,6 +17,9 @@ import { PyratiteServiceClient, type AuthProvider } from "../src/index.js";
 const binary = process.env.PYRATITE_SERVER_BINARY;
 // Password hashing is slow in a debug build.
 setDefaultTimeout(60_000);
+// Commands other than `dev` refuse the built-in development pepper, so both
+// the server and `svc create` get this one.
+const PEPPER = "service-client-test-pepper";
 const PASSWORD = "correct horse battery staple";
 const TRUSTED_GRANTS = [
   "introspect",
@@ -54,7 +57,7 @@ function createService(name: string, grants: string[]): string {
     env: {
       ...process.env,
       DATABASE_URL: "sqlite://./pyratite.db",
-      PYRATITE_PEPPER: "pyratite-dev-pepper-not-secret",
+      PYRATITE_PEPPER: PEPPER,
     },
   });
   const token = /Token:\s+(\S+)/.exec(result.stdout)?.[1];
@@ -71,7 +74,13 @@ async function startServer(): Promise<void> {
   let log = "";
   server = spawn(binary!, ["dev", "--bind", `127.0.0.1:${port}`], {
     cwd: dir,
-    env: { ...process.env, PYRATITE_MULTI_ACCOUNT: "1", DATABASE_URL: undefined, PYRATITE_BIND: undefined },
+    env: {
+      ...process.env,
+      PYRATITE_MULTI_ACCOUNT: "1",
+      PYRATITE_PEPPER: PEPPER,
+      DATABASE_URL: undefined,
+      PYRATITE_BIND: undefined,
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   server.stdout!.on("data", (chunk) => (log += chunk));

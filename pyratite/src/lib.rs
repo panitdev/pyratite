@@ -21,6 +21,9 @@ pub use traits::{AuthProvider, LinkSeed, RegisterRequest};
 
 #[cfg(feature = "embedded")]
 pub use embedded::{EmbeddedConfig, EmbeddedProvider};
+#[cfg(feature = "embedded")]
+#[doc(hidden)]
+pub use embedded::check_pepper;
 
 #[cfg(feature = "test-provider")]
 pub use test_provider::{TestConfig, TestProvider};

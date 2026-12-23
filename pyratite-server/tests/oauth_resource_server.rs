@@ -45,6 +45,7 @@ async fn listening_as() -> (
             pepper: SecretString::from(TEST_PEPPER.to_string()),
             session_ttl: Duration::from_secs(3600),
             bare_identifier_directory: None,
+            dev: false,
         })
         .await
         .unwrap(),

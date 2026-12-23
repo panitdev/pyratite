@@ -44,13 +44,32 @@ Error: DATABASE_URL names a PostgreSQL database, but this pyratite build support
 The SQLite image runs as the non-root user `pyratite` (UID and GID 10001), sets `DATABASE_URL=sqlite:///data/pyratite.db`, and declares `/data` as a volume. A named volume is created with the right owner:
 
 ```sh
+# Once per deployment. Keep this file: see "The pepper" below.
+(umask 077 && openssl rand -hex 32 > pyratite-pepper)
+
 docker run -d --name pyratite -p 3000:3000 \
   -v pyratite-data:/data \
-  -e PYRATITE_PEPPER=replace-with-a-long-random-secret \
+  -e PYRATITE_PEPPER="$(cat pyratite-pepper)" \
   ghcr.io/panitdev/pyratite:latest-sqlite
 ```
 
 For a bind mount, give the directory to that user first: `chown 10001:10001 /srv/pyratite`, then `-v /srv/pyratite:/data`. Keep `/data` on a local disk. SQLite's locking does not work reliably over network filesystems such as NFS or SMB.
+
+## The pepper
+
+`PYRATITE_PEPPER` is required on both backends. It is a secret mixed into every password hash, and TOTP seeds and stored OAuth signing keys are encrypted under it, so that a copy of the database alone does not expose them. Generate it once per deployment, for example with `openssl rand -hex 32`, and give the same value to `serve` and to the administration commands.
+
+`pyratite-server` does not start when the pepper is missing, empty, or a value published in Pyratite's code or documentation. The administration commands check it too. Applications that embed the `pyratite` crate or `@pyratite/node` get the same check on the pepper they pass.
+
+**Do not change the pepper of an existing database.** Existing passwords stop working, enrolled TOTP authenticators fail, and stored OAuth signing keys can no longer be read. Pyratite cannot convert them to a new pepper.
+
+`pyratite-server dev` is the exception: when `PYRATITE_PEPPER` is unset it uses a built-in, public pepper. The administration commands refuse that pepper, so they cannot manage a database created with it. To use them on a development database, start `dev` on a new database with a `PYRATITE_PEPPER` of your own and pass the same value to the commands.
+
+### Upgrading
+
+Earlier versions started without a pepper, or with an example value, and gave no warning. Such a deployment does not start after upgrading until it has a pepper of its own. Setting one has the effects described above: users need new passwords and must enroll TOTP again, and OAuth tokens cannot be issued until you replace the signing key with `pyratite-server oauth key rotate`. Plan for this before upgrading.
+
+Rust applications that build `EmbeddedConfig` field by field must add the new field `dev: false`. It is `true` only for development, where it allows the public pepper; `EmbeddedConfig::dev()` sets it.
 
 ## One process per database file
 
@@ -96,7 +115,7 @@ The copy is one self-contained file. To restore it, stop Pyratite, delete `pyrat
 
 For continuous backups, [Litestream](https://litestream.io) streams the WAL to object storage such as S3 and restores to any point in time. Run it beside Pyratite on the same host with access to the same directory. Litestream is built to share the file with one application process, so it does not count against the one-server rule; follow its documentation for setup and restores.
 
-Back up the pepper (`PYRATITE_PEPPER`) separately from the database. Password hashes cannot be checked without it.
+Back up the pepper (`PYRATITE_PEPPER`) separately from the database. Password hashes cannot be checked, and TOTP seeds and OAuth signing keys cannot be decrypted, without it.
 
 ## Upgrading from Surge
 

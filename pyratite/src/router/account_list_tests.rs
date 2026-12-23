@@ -82,6 +82,7 @@ async fn list_grants_apply_directly_and_through_proxy() {
             pepper: "test-pepper".to_owned().into(),
             session_ttl: Duration::from_secs(3600),
             bare_identifier_directory: None,
+            dev: false,
         })
         .await
         .unwrap(),

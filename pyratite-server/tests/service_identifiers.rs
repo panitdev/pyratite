@@ -51,6 +51,7 @@ async fn service_identifiers_are_scoped_and_legacy_username_requests_fail() {
             pepper: "test-pepper".to_string().into(),
             session_ttl: Duration::from_secs(3600),
             bare_identifier_directory: None,
+            dev: false,
         })
         .await
         .unwrap(),
@@ -327,6 +328,7 @@ async fn direct_auth_limits_clients_accounts_and_legacy_services() {
             pepper: "test-pepper".to_string().into(),
             session_ttl: Duration::from_secs(3600),
             bare_identifier_directory: None,
+            dev: false,
         })
         .await
         .unwrap(),

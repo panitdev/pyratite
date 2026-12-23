@@ -31,6 +31,7 @@ async fn fresh_database() -> (TestDb, Arc<EmbeddedProvider>) {
             pepper: "domain-test-pepper".to_string().into(),
             session_ttl: Duration::from_secs(3600),
             bare_identifier_directory: None,
+            dev: false,
         })
         .await
         .unwrap(),

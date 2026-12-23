@@ -22,8 +22,8 @@ async fn main() -> anyhow::Result<()> {
     let bind = std::env::var("DEMO_BIND").unwrap_or_else(|_| "127.0.0.1:3100".into());
     let database_url =
         std::env::var("DATABASE_URL").unwrap_or_else(|_| DEFAULT_DATABASE_URL.into());
-    let pepper =
-        std::env::var("PYRATITE_PEPPER").unwrap_or_else(|_| "local-demo-pepper-change-me".into());
+    let pepper = std::env::var("PYRATITE_PEPPER")
+        .map_err(|_| anyhow::anyhow!("PYRATITE_PEPPER is required; see demo/README.md"))?;
 
     // Bare names resolve only when a directory is named for them, as with
     // pyratite-server's setting of the same name.
@@ -39,6 +39,7 @@ async fn main() -> anyhow::Result<()> {
         pepper: SecretString::from(pepper),
         session_ttl: Duration::from_secs(72 * 60 * 60),
         bare_identifier_directory,
+        dev: false,
     })
     .await?;
 

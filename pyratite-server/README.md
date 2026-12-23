@@ -17,8 +17,10 @@ cargo install pyratite-server --no-default-features --features sqlite
 ```
 
 One binary serves one backend; a `DATABASE_URL` for the other one is refused at
-startup. Set `PYRATITE_PEPPER` to a long random secret and back it up apart
-from the database: password hashes cannot be checked without it.
+startup. `PYRATITE_PEPPER` is required: set it to a long random secret, for
+example from `openssl rand -hex 32`, and back it up apart from the database.
+Changing it on an existing database breaks its passwords, TOTP seeds and
+stored signing keys. Only `pyratite-server dev` starts without one.
 
 ## Documentation
 

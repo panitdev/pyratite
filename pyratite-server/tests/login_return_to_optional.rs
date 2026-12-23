@@ -48,6 +48,7 @@ async fn test_app_with_engine(
             pepper: SecretString::from("return-to-test-pepper".to_string()),
             session_ttl: Duration::from_secs(3600),
             bare_identifier_directory: None,
+            dev: false,
         })
         .await
         .expect("failed to stand up EmbeddedProvider against DATABASE_URL"),

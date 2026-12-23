@@ -75,13 +75,15 @@ pub fn is_loopback(bind: &str) -> bool {
 impl crate::EmbeddedConfig {
     /// The embedded provider's development configuration: [`DATABASE_URL`],
     /// [`PEPPER`], [`SESSION_TTL`], and bare names in the default directory,
-    /// whose seeded policy is open self-service sign-up.
+    /// whose seeded policy is open self-service sign-up. Marked as
+    /// development, which is what lets the provider accept [`PEPPER`].
     pub fn dev() -> Self {
         Self {
             database_url: DATABASE_URL.to_string().into(),
             pepper: PEPPER.to_string().into(),
             session_ttl: SESSION_TTL,
             bare_identifier_directory: Some(pyratite_engine::DEFAULT_DIRECTORY_ID),
+            dev: true,
         }
     }
 }
@@ -153,6 +155,7 @@ mod tests {
         let config = crate::EmbeddedConfig::dev();
         assert_eq!(config.database_url.expose_secret(), DATABASE_URL);
         assert_eq!(config.pepper.expose_secret(), PEPPER);
+        assert!(config.dev, "the published pepper needs the development marker");
         assert_eq!(config.session_ttl, SESSION_TTL);
         assert_eq!(
             config.bare_identifier_directory,

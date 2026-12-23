@@ -57,6 +57,7 @@ async fn test_app() -> (axum::Router, Tokens) {
             pepper: SecretString::from("proxy-test-pepper".to_string()),
             session_ttl: Duration::from_secs(3600),
             bare_identifier_directory: None,
+            dev: false,
         })
         .await
         .expect("failed to stand up EmbeddedProvider against DATABASE_URL"),

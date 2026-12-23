@@ -19,7 +19,9 @@ Flags and environment variables override each default: `--bind`
 (`PYRATITE_BIND`), `--database-url` (`DATABASE_URL`) and `--auth-ui-origin`
 (`PYRATITE_AUTH_UI_ORIGIN`), for a local UI such as a Vite dev server using
 `@pyratite/auth-react`. `pyratite-server --help` lists the other commands
-(`identity`, `directory`, `svc`, `oauth`).
+(`identity`, `directory`, `svc`, `oauth`). Those refuse the built-in pepper:
+to use them, start `dev` on a new database with your own `PYRATITE_PEPPER`
+and give them the same value.
 
 From `package.json`:
 

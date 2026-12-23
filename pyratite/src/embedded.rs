@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 use pyratite_engine::{Engine, EngineConfig, PepperConfig};
 
 use crate::traits::AuthProvider;
@@ -11,12 +11,53 @@ use crate::*;
 
 pub struct EmbeddedConfig {
     pub database_url: SecretString,
+    /// A long random secret, required outside development. Password hashes,
+    /// TOTP seeds and stored OAuth signing keys depend on it, so changing it
+    /// on an existing database makes them unusable.
     pub pepper: SecretString,
     pub session_ttl: Duration,
     /// The directory a bare identifier (no `@domain`) resolves in, like
     /// pyratite-server's `PYRATITE_BARE_IDENTIFIER_DIRECTORY`. `None` disables bare
     /// identifiers: only `local@domain` on a verified domain resolves.
     pub bare_identifier_directory: Option<uuid::Uuid>,
+    /// Development only; `false` in every deployment. Allows published
+    /// peppers such as [`crate::dev::PEPPER`], which
+    /// [`EmbeddedProvider::new`] otherwise refuses. Set by
+    /// [`EmbeddedConfig::dev`].
+    pub dev: bool,
+}
+
+/// Peppers printed in this repository or its documentation, now or in the
+/// past. Anyone can read them, so they protect nothing.
+const PUBLISHED_PEPPERS: &[&str] = &[
+    crate::dev::PEPPER,
+    "dev-pepper-change-me",
+    "local-demo-pepper-change-me",
+    "replace-with-a-long-random-secret",
+    "replace-this-for-real-use",
+    "change-me-to-a-long-random-secret",
+    "base64-encoded-pepper-value",
+    "aGVsbG8gd29ybGQgdGhpcyBpcyBhIHNlY3JldA==",
+];
+
+/// What is wrong with `pepper`, worded to follow the name of the setting it
+/// came from. Never includes the value.
+///
+/// Shared with `pyratite-server` and `@pyratite/node`, which name their own
+/// setting in the error; not part of the public API.
+#[doc(hidden)]
+pub fn check_pepper(pepper: &SecretString, dev: bool) -> Result<(), &'static str> {
+    let pepper = pepper.expose_secret().trim();
+    if pepper.is_empty() {
+        return Err("must not be empty; set it to a long random secret");
+    }
+    if !dev && PUBLISHED_PEPPERS.contains(&pepper) {
+        return Err(
+            "is a published example value, allowed only in development; \
+             set it to a long random secret",
+        );
+    }
+    Ok(())
 }
 
 pub struct EmbeddedProvider {
@@ -25,7 +66,13 @@ pub struct EmbeddedProvider {
 }
 
 impl EmbeddedProvider {
+    /// Opens the database and migrates it. Refuses an empty pepper, and
+    /// outside development ([`EmbeddedConfig::dev`]) a published one, before
+    /// touching the database.
     pub async fn new(config: EmbeddedConfig) -> Result<Self, anyhow::Error> {
+        check_pepper(&config.pepper, config.dev)
+            .map_err(|problem| anyhow::anyhow!("EmbeddedConfig::pepper {problem}"))?;
+
         let mut peppers = HashMap::new();
         peppers.insert(1u8, config.pepper);
 
@@ -336,5 +383,58 @@ impl AuthProvider for EmbeddedProvider {
     fn browser_router(self: Arc<Self>, config: crate::router::BrowserRouterConfig) -> axum::Router {
         let engine = self.engine();
         crate::router::embedded_browser_router(engine, self as Arc<dyn AuthProvider>, config)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(pepper: &str, dev: bool) -> EmbeddedConfig {
+        EmbeddedConfig {
+            // Never opened: the pepper is checked first, and a database error
+            // would not mention it.
+            database_url: "unsupported://nowhere".to_string().into(),
+            pepper: pepper.to_string().into(),
+            session_ttl: Duration::from_secs(60),
+            bare_identifier_directory: None,
+            dev,
+        }
+    }
+
+    async fn error(config: EmbeddedConfig) -> String {
+        EmbeddedProvider::new(config).await.err().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn an_empty_pepper_is_refused_everywhere() {
+        for pepper in ["", " ", "\t\n "] {
+            for dev in [false, true] {
+                let error = error(config(pepper, dev)).await;
+                assert!(
+                    error.contains("EmbeddedConfig::pepper must not be empty"),
+                    "{error}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_published_pepper_is_refused_outside_development() {
+        for pepper in PUBLISHED_PEPPERS {
+            for value in [pepper.to_string(), format!(" {pepper}\n")] {
+                let error = error(config(&value, false)).await;
+                assert!(error.contains("EmbeddedConfig::pepper is a published"), "{error}");
+                assert!(!error.contains(pepper), "{error}");
+                assert!(check_pepper(&value.into(), true).is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn other_peppers_are_accepted_whatever_their_strength() {
+        for pepper in ["test-pepper", "x", "a proper secret"] {
+            assert!(check_pepper(&pepper.to_string().into(), false).is_ok());
+        }
     }
 }
