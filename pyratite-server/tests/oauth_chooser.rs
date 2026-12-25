@@ -40,7 +40,7 @@ fn browser_cookie(response: &Response) -> String {
         .get_all("set-cookie")
         .iter()
         .map(|h| h.to_str().unwrap().split(';').next().unwrap())
-        .find(|s| s.starts_with("pyratite_browser="))
+        .rfind(|s| s.starts_with("pyratite_browser="))
         .unwrap()
         .to_owned()
 }
@@ -140,7 +140,9 @@ async fn picker_and_normal_hosted_login_resume_once_with_exact_account() {
         StatusCode::UNAUTHORIZED
     );
     let picker = format!("{uri}&prompt=select_account");
-    let target = location(&send(&h, &picker, &cookie, None, false).await);
+    let screen = send(&h, &picker, &cookie, None, false).await;
+    assert!(!screen.headers().contains_key("set-cookie"));
+    let target = location(&screen);
     assert!(target.starts_with(&format!("{AUTH_UI_ORIGIN}/choose-account?")));
     let path = format!(
         "/v1/oauth/authorization-requests/{}/account",

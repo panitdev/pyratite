@@ -5,10 +5,10 @@ use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware;
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::{AppendHeaders, IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use axum_extra::extract::{CookieJar, cookie::Cookie};
+use axum_extra::extract::CookieJar;
 use secrecy::SecretString;
 use serde::Deserialize;
 use serde_json::json;
@@ -16,7 +16,7 @@ use pyratite_engine::{Directory, Engine, VerifiedLogin};
 use tracing::warn;
 
 use super::cookie::{
-    browser_removal_cookie, clear_duplicate_browser_cookie, flow_cookie, removal_cookie,
+    browser_removal_cookie, clear_host_browser_cookie, flow_cookie, removal_cookie,
     session_cookie,
 };
 use super::client_ip::{Client, TrustedProxies};
@@ -717,10 +717,8 @@ async fn finish_login(
         )
         .await?;
     let issued = completed.issued;
+    let had_browser_cookie = browser_cookie_count(headers) > 0;
     let mut jar = CookieJar::new();
-    if completed.adopted_legacy {
-        jar = jar.add(removal_cookie(&state.cookie_domain));
-    }
     if let Some(browser) = completed.browser_cookie {
         let mut cookie = session_cookie(
             browser.token.expose_secret(),
@@ -736,7 +734,7 @@ async fn finish_login(
             state.session_ttl.as_secs() as i64,
         ));
         // It would take precedence over the session just issued.
-        if browser_cookie_count(headers) > 0 {
+        if had_browser_cookie {
             jar = jar.add(browser_removal_cookie(&state.cookie_domain));
         }
     }
@@ -774,8 +772,10 @@ async fn finish_login(
             body["account_id"] = json!(account);
         }
     }
-    let duplicate = clear_duplicate_browser_cookie(headers, &state.cookie_domain);
-    Ok((duplicate, jar, Json(body)).into_response())
+    let host = clear_host_browser_cookie(&state.cookie_domain, &jar, had_browser_cookie);
+    // Plain sign-in replaces the legacy cookie without adopting its account.
+    let legacy = completed.account_id.map(|_| legacy_removals(&state.cookie_domain));
+    Ok((host, jar, legacy, Json(body)).into_response())
 }
 
 /// The soft-policy compliance block surfaced to the frontend.
@@ -1238,11 +1238,7 @@ async fn change_password(
         .engine
         .change_password(&session, browser.as_ref(), &new_password)
         .await?;
-    let mut jar = CookieJar::new().add(removal_cookie(&state.cookie_domain));
-    if ended {
-        jar = jar.add(browser_removal_cookie(&state.cookie_domain));
-    }
-    Ok((jar, StatusCode::NO_CONTENT).into_response())
+    Ok(sign_out_response(&state, ended))
 }
 
 #[derive(Deserialize)]
@@ -1423,14 +1419,34 @@ async fn remove_browser_account(
     Ok(account_removed(&state, ended))
 }
 
-/// The answer to an account leaving the browser. The cookie is cleared when
-/// that ended the browser session: a revoked cookie is of no more use.
+/// A host-only session may predate a configured Domain. Expire both scopes
+/// separately because CookieJar keeps only one cookie per name.
+fn legacy_removals(domain: &str) -> AppendHeaders<Vec<(http::HeaderName, String)>> {
+    use http::header::SET_COOKIE;
+    let mut headers = vec![(SET_COOKIE, removal_cookie(domain).to_string())];
+    if !domain.is_empty() {
+        headers.push((SET_COOKIE, removal_cookie("").to_string()));
+    }
+    AppendHeaders(headers)
+}
+
 fn account_removed(state: &EmbeddedState, ended: bool) -> Response {
+    if ended {
+        // A legacy cookie left by an earlier deployment would become active again.
+        sign_out_response(state, true)
+    } else {
+        StatusCode::NO_CONTENT.into_response()
+    }
+}
+
+fn sign_out_response(state: &EmbeddedState, ended: bool) -> Response {
     let mut jar = CookieJar::new();
     if ended {
         jar = jar.add(browser_removal_cookie(&state.cookie_domain));
     }
-    (jar, StatusCode::NO_CONTENT).into_response()
+    let legacy = legacy_removals(&state.cookie_domain);
+    let host = clear_host_browser_cookie(&state.cookie_domain, &jar, ended);
+    (host, jar, legacy, StatusCode::NO_CONTENT).into_response()
 }
 
 async fn logout_all(
@@ -1442,10 +1458,7 @@ async fn logout_all(
     } else if let Some(token) = legacy_cookie(&headers) {
         state.engine.logout_legacy_browser(&token).await?;
     }
-    let jar = CookieJar::new()
-        .add(browser_removal_cookie(&state.cookie_domain))
-        .add(removal_cookie(&state.cookie_domain));
-    Ok((jar, StatusCode::NO_CONTENT).into_response())
+    Ok(sign_out_response(&state, true))
 }
 
 async fn logout(
@@ -1468,8 +1481,7 @@ async fn logout(
     if let Some(token) = legacy_cookie(&parts.headers) {
         state.engine.logout_legacy_browser(&token).await?;
     }
-    let jar = CookieJar::new().add(removal_cookie(&state.cookie_domain));
-    Ok((jar, StatusCode::NO_CONTENT).into_response())
+    Ok(sign_out_response(&state, false))
 }
 
 // Registration follows the configured bare-identifier directory's persisted

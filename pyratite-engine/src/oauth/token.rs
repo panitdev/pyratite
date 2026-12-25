@@ -21,7 +21,7 @@ use diesel_async::scoped_futures::ScopedFutureExt;
 use diesel_async::{RunQueryDsl};
 use uuid::Uuid;
 
-use super::{now, RefreshGrant};
+use super::{now, RefreshGrant, ResourceSource};
 use crate::db::{Backend, DbConn};
 use crate::models::{NewOauthRefreshToken, OauthRefreshTokenRow};
 use crate::schema::{
@@ -145,7 +145,7 @@ impl Engine {
     /// and the safe move is to end the grant and make the user re-authorize.
     ///
     /// `requested_scopes`, when given, must be a subset of what the grant
-    /// carries (RFC 6749 §6: a refresh may narrow but never widen). It is
+    /// carries (RFC 6749 §6) and retain `openid` for UserInfo. This is
     /// checked here, inside the transaction and *before* `consumed_at` is
     /// set, so a client that asks for a scope it never held is refused with
     /// its token intact — rejecting it after rotation would burn a valid
@@ -248,7 +248,9 @@ impl Engine {
 
                     // Before the token is spent, not after.
                     if let Some(requested) = &requested_scopes
-                        && !requested.iter().all(|s| row.scopes.contains(s))
+                        && (!requested.iter().all(|s| row.scopes.contains(s))
+                            || (resource.registration_source == ResourceSource::UserInfo
+                                && !super::is_sign_in(requested)))
                     {
                         return Err(AuthError::ScopeNotGranted);
                     }

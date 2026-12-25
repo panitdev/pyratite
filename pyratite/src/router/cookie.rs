@@ -1,4 +1,4 @@
-use axum::http::{HeaderMap, HeaderName, header::SET_COOKIE};
+use axum::http::{HeaderName, header::SET_COOKIE};
 use axum::response::AppendHeaders;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use pyratite_engine::{FLOW_TTL_MINUTES, FlowToken};
@@ -48,16 +48,19 @@ pub(crate) fn flow_cookie(flow_id: &str, token: &FlowToken, domain: &str) -> Coo
     cookie
 }
 
-/// Clears a host-only browser cookie when the request carries more than one.
-/// Setting the cookie for `domain` leaves it in place, for example after a
-/// deployment gained a cookie domain, and two together are refused. Not a
-/// `CookieJar`, which holds one cookie per name. Put it before the jar.
-pub(crate) fn clear_duplicate_browser_cookie(
-    headers: &HeaderMap,
+/// A request does not tell us whether even a lone browser cookie is host-only.
+/// Expire that scope before writing the domain cookie. A proxy can collapse
+/// both scopes to one, so the replacement must come last. CookieJar itself
+/// holds only one cookie per name.
+pub(crate) fn clear_host_browser_cookie(
     domain: &str,
+    jar: &axum_extra::extract::CookieJar,
+    had_browser_cookie: bool,
 ) -> AppendHeaders<Option<(HeaderName, String)>> {
-    let duplicate = !domain.is_empty() && crate::extract::browser_cookie_count(headers) > 1;
-    AppendHeaders(duplicate.then(|| (SET_COOKIE, browser_removal_cookie("").to_string())))
+    let clear = !domain.is_empty()
+        && had_browser_cookie
+        && jar.get(crate::extract::BROWSER_COOKIE).is_some();
+    AppendHeaders(clear.then(|| (SET_COOKIE, browser_removal_cookie("").to_string())))
 }
 
 #[cfg(test)]

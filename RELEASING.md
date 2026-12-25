@@ -68,6 +68,9 @@ git push origin main
 
 ### 4. Tag and trigger the release
 
+Before tagging, verify that the [Node wrapper's client dependency](#native-npm-packages)
+is available on npm.
+
 Create and push the version tag:
 
 ```sh
@@ -241,9 +244,13 @@ Add a Trusted Publisher (`panitdev/pyratite`, `publish-npm.yml`, no
 environment) to each of the five, then revoke the token. Later versions
 publish from the tag.
 
-For `@pyratite/node`, that means seven packages, after `@pyratite/client`
-0.4.1 (the version `npm/node` pins) is on npm. Take the six `npm-node-*`
-artifacts of a `workflow_dispatch` run on `main`, then:
+For `@pyratite/node`, that means seven packages. Follow the [TypeScript release
+steps](#releasing-a-package) for `@pyratite/client@0.5.0` and wait for it to
+appear on npm before pushing the native release tag. The packed wrapper
+requires `^0.5.0` for the `PendingLogin` export and the new required
+`AuthProvider.authenticateTotp` method.
+
+Take the six `npm-node-*` artifacts of a `workflow_dispatch` run on `main`, then:
 
 ```sh
 npm login
@@ -281,8 +288,8 @@ Like the crates, they publish over npm Trusted Publishing (OIDC). No npm token l
    ```
 4. Tag and push. The tag must point at a commit on `main`:
    ```sh
-   git tag @pyratite/client@0.4.1
-   git push origin @pyratite/client@0.4.1
+   git tag @pyratite/client@0.5.0
+   git push origin @pyratite/client@0.5.0
    ```
 5. In **Actions**, the workflow checks the tag against `package.json`, typechecks, builds, tests, packs with `bun pm pack` (which resolves `workspace:` ranges), and publishes the tarball with `npm publish`.
 

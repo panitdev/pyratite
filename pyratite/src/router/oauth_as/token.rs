@@ -289,7 +289,7 @@ async fn refresh_token_grant(
             // survives a request it only got wrong.
             pyratite_engine::AuthError::ScopeNotGranted => OauthError::new(
                 OauthErrorCode::InvalidScope,
-                "a refresh may narrow the granted scope but never widen it",
+                "a refresh must stay within the granted scopes and retain openid for UserInfo",
             ),
             // Likewise refused before rotation: the audience is fixed for
             // the life of the grant.

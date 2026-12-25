@@ -25,21 +25,23 @@ const NEW_PASSWORD: &str = "a different battery staple";
 const SIGN_IN: &str = "/v1/login";
 const ADD_ACCOUNT: &str = "/v1/login?intent=add_account";
 
-/// A browser that stores the `pyratite_browser` cookie it is given.
+/// A browser that stores browser and legacy session cookies.
 #[derive(Clone)]
 struct Browser {
     app: Router,
     cookie: Option<String>,
+    // A host-only cookie from before the deployment configured a domain.
+    legacy: Option<String>,
 }
 
 impl Browser {
     fn new(app: &Router) -> Self {
-        Self { app: app.clone(), cookie: None }
+        Self { app: app.clone(), cookie: None, legacy: None }
     }
 
     /// The same application, seen by a client that holds only `cookie`.
     fn holding(&self, cookie: &str) -> Self {
-        Self { app: self.app.clone(), cookie: Some(cookie.to_owned()) }
+        Self { app: self.app.clone(), cookie: Some(cookie.to_owned()), legacy: None }
     }
 
     fn cookie(&self) -> String {
@@ -58,8 +60,9 @@ impl Browser {
             .header("accept", "application/json")
             .header("content-type", "application/json")
             .header("x-pyratite-csrf", "1");
-        if let Some(cookie) = &self.cookie {
-            request = request.header("cookie", cookie);
+        let cookies: Vec<_> = self.cookie.iter().chain(&self.legacy).map(String::as_str).collect();
+        if !cookies.is_empty() {
+            request = request.header("cookie", cookies.join("; "));
         }
         if let Some(account) = account {
             request = request.header("x-pyratite-account", account);
@@ -68,9 +71,12 @@ impl Browser {
         let response = self.app.clone().oneshot(request.body(body).unwrap()).await.unwrap();
         for header in response.headers().get_all("set-cookie") {
             let header = header.to_str().unwrap();
+            let value = || (!header.contains("Max-Age=0"))
+                .then(|| header.split(';').next().unwrap().to_owned());
             if header.starts_with("pyratite_browser=") {
-                self.cookie = (!header.contains("Max-Age=0"))
-                    .then(|| header.split(';').next().unwrap().to_owned());
+                self.cookie = value();
+            } else if header.starts_with("pyratite_session=") && !header.contains("Domain=") {
+                self.legacy = value();
             }
         }
         response
@@ -338,6 +344,43 @@ async fn signing_out_is_recorded_under_each_account() {
         assert_eq!(of(&multi, identity), [session.clone()]);
     }
     assert_eq!(of(&entries(&single).await, &identity).len(), 1);
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn plain_sign_in_and_last_account_removal_clear_legacy_cookies() {
+    let old = harness().await;
+    let legacy = format!("pyratite_session={}", old.sign_in().await);
+    let h = harness_at(old.database_url.clone(), true, |s| s).await;
+    let personal = name();
+    Browser::new(&h.app).register(SIGN_IN, &personal).await;
+
+    for logout in [true, false] {
+        let mut browser = Browser::new(&h.app);
+        browser.legacy = Some(legacy.clone());
+        assert_eq!(browser.whoami(None).await, StatusCode::OK);
+        let login = browser.login(SIGN_IN, &personal, "password", json!({"password": PASSWORD})).await;
+        let account = login["account_id"].as_str().unwrap();
+        assert!(browser.legacy.is_none());
+        assert_eq!(browser.accounts().await, (sorted([&personal]), Some(account.to_owned())));
+
+        // Browsers upgraded after signing in may already hold both cookies.
+        browser.legacy = Some(legacy.clone());
+        let response = if logout {
+            browser.call("POST", "/v1/logout", None, None).await
+        } else {
+            browser.call("DELETE", &format!("/v1/accounts/{account}"), None, None).await
+        };
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert!(browser.cookie.is_none() && browser.legacy.is_none());
+        assert!(response.headers().get_all("set-cookie").iter().any(|header| {
+            let cookie = header.to_str().unwrap();
+            cookie.starts_with("pyratite_session=")
+                && cookie.contains("Domain=oauth.test")
+                && cookie.contains("Max-Age=0")
+        }));
+        assert_eq!(browser.whoami(None).await, StatusCode::UNAUTHORIZED);
+    }
 }
 
 async fn signing_out_ends_the_browser_session(app: &Router) {

@@ -118,12 +118,37 @@ async fn access_tokens_carry_the_address_only_with_the_email_scope() {
         assert!(claims["address_id"].is_string(), "{claims}");
     }
 
+    let narrowed = s.refresh(&client, &refreshed, Some("mcp:read")).await;
+    assert_eq!(access_claims_of(&narrowed)["scope"], "mcp:read");
+
     let with = s.tokens(&client, resource, "mcp:read email").await;
     assert_eq!(access_claims_of(&with)["email"], s.address);
     let refreshed = s.refresh(&client, &with, None).await;
     assert_eq!(access_claims_of(&refreshed)["email"], s.address);
     let narrowed = s.refresh(&client, &refreshed, Some("mcp:read")).await;
     assert!(access_claims_of(&narrowed).get("email").is_none());
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn userinfo_refresh_requires_openid_before_rotation() {
+    let s = setup().await;
+    let client = s.h.client(true).await;
+    let tokens = s.tokens(&client, None, "openid profile").await;
+    let form = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", tokens["refresh_token"].as_str().unwrap()),
+        ("client_id", &client),
+        ("scope", "profile"),
+    ];
+    let refused = s.h.post_form("/oauth2/token", &form).await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(body_json(refused).await["error"], "invalid_scope");
+
+    let narrowed = s.refresh(&client, &tokens, Some("openid")).await;
+    assert_eq!(narrowed["scope"], "openid");
+    let access = narrowed["access_token"].as_str().unwrap();
+    assert_eq!(s.h.bearer_get("/oauth2/userinfo", access).await.status(), StatusCode::OK);
 }
 
 #[tokio::test]

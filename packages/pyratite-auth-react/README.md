@@ -1,7 +1,7 @@
 # @pyratite/auth-react
 
 Shared sign-in for the Auth UI and embedded apps, built on `@pyratite/client`
-0.4.0 or later. A framework-independent controller owns flow transitions; React parts render
+0.5.x. A framework-independent controller owns flow transitions; React parts render
 native elements without styles, routing, animation, icons, or translation dependencies.
 
 Install with `bun add @pyratite/auth-react` (or `npm install @pyratite/auth-react`).

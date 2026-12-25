@@ -330,7 +330,20 @@ async fn browser_sign_in_add_and_reauthenticate_preserve_default() {
         .unwrap();
         let response = app.clone().oneshot(submit).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        let header = response.headers()["set-cookie"].to_str().unwrap();
+        let mut browser_headers = response
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .filter(|c| c.starts_with("pyratite_browser="));
+        if adding {
+            // A host-only proxy collapses both scopes, so removal must come first.
+            let removal = browser_headers.next().unwrap();
+            assert!(removal.contains("Max-Age=0"));
+            assert!(!removal.contains("Domain="));
+        }
+        let header = browser_headers.next().unwrap();
+        assert!(browser_headers.next().is_none());
         for attribute in [
             "pyratite_browser=",
             "HttpOnly",
@@ -606,8 +619,12 @@ async fn redirect_login_hands_membership_only_to_live_picker_origins() {
             .unwrap();
         let response = app.clone().oneshot(submit).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
-        cookie = response.headers()["set-cookie"]
-            .to_str()
+        cookie = response
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .rfind(|c| c.starts_with("pyratite_browser="))
             .unwrap()
             .split(';')
             .next()

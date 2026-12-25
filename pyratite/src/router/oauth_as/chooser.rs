@@ -91,9 +91,12 @@ pub(super) async fn start_request(
         jar = jar.add(cookie);
         url
     };
-    let duplicate =
-        super::super::cookie::clear_duplicate_browser_cookie(headers, &state.cookie_domain);
-    Ok((duplicate, jar, Redirect::to(&target)).into_response())
+    let host = super::super::cookie::clear_host_browser_cookie(
+        &state.cookie_domain,
+        &jar,
+        crate::extract::browser_cookie_count(headers) > 0,
+    );
+    Ok((host, jar, Redirect::to(&target)).into_response())
 }
 
 /// Starts the sign-in for a parked request: where to send the browser, and the

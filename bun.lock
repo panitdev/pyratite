@@ -47,7 +47,7 @@
     },
     "packages/pyratite-client": {
       "name": "@pyratite/client",
-      "version": "0.4.1",
+      "version": "0.5.0",
       "devDependencies": {
         "@types/bun": "^1",
         "typescript": "^5",

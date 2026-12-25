@@ -216,6 +216,7 @@ async fn signing_in_replaces_an_unusable_cookie() {
         clean.clone().with(BROWSER, false, &revoked),
         clean.clone().with(BROWSER, false, "malformed"),
         clean.clone().with(BROWSER, false, ""),
+        clean.clone().with(BROWSER, true, &unknown()),
         // Two cookies of the name, as after a change of cookie domain.
         clean
             .clone()
@@ -290,6 +291,7 @@ async fn signing_in_replaces_an_unusable_cookie() {
         ),
         (&plain, vec![password()]),
         (&plain, vec![password()]),
+        (&plain, vec![password()]),
     ];
 
     for (i, (mut client, (name, steps))) in cases.into_iter().zip(logins).enumerate() {
@@ -342,6 +344,7 @@ async fn signing_in_without_multi_account_drops_the_cookie() {
     let h = harness_at(multi.database_url.clone(), false, |s| s).await;
     let clean = Client::default();
     let cases = [
+        clean.clone().with(BROWSER, true, &live(&multi).await.0),
         clean.clone().with(BROWSER, false, &live(&multi).await.0),
         clean.clone().with(BROWSER, false, &expired(&multi).await.0),
         clean.clone().with(BROWSER, false, &revoked(&multi).await.0),
@@ -433,6 +436,7 @@ async fn an_oauth_sign_in_replaces_an_unusable_cookie() {
     let h = harness_mode(true, |s| s).await;
     let client_id = h.client(true).await;
     let cases = [
+        Client::default().with(BROWSER, true, &unknown()),
         Client::default().with(BROWSER, false, &unknown()),
         Client::default().with(BROWSER, false, "malformed"),
         Client::default()

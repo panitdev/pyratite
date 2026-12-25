@@ -33,7 +33,7 @@ From `package.json`:
 
 | `@pyratite/server` | `@pyratite/client` | `@pyratite/auth-react` |
 | --- | --- | --- |
-| 0.1.x | 0.4.x | 0.3.x |
+| 0.1.x | 0.5.x | 0.3.x |
 
 ## Platforms
 
