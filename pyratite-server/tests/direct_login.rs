@@ -643,3 +643,44 @@ async fn changes_to_second_factors_are_recorded() {
         ]
     );
 }
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn failed_audit_rolls_back_factor_changes() {
+    let h = harness().await;
+    let mut user = User::new(&h).await;
+    let id = user.id;
+    let engine = &h.engine;
+    let phrase = engine.begin_passphrase_enrollment(id).await.unwrap();
+    user.secret = Some(engine.begin_totp_enrollment(id).await.unwrap().secret_base32);
+
+    let mut db = h.db().await;
+    let reject = "CREATE TRIGGER reject_audit BEFORE INSERT ON audit_log
+                  BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END";
+    diesel::sql_query(reject).execute(&mut db).await.unwrap();
+    let audit_failed = |result| assert!(matches!(result, Err(AuthError::Internal(_))), "{result:?}");
+    audit_failed(engine.confirm_passphrase(id, &phrase, None).await);
+    // Use the current step so the code stays valid through the passphrase retry.
+    user.last_step = now() / 30 - 1;
+    let code = user.code().await;
+    audit_failed(engine.confirm_totp(id, &code).await);
+    assert!(!engine.has_totp(id).await.unwrap());
+    assert!(!engine.has_passphrase(id).await.unwrap());
+
+    // Both enrollments are still pending and can be retried.
+    diesel::sql_query("DROP TRIGGER reject_audit").execute(&mut db).await.unwrap();
+    engine.confirm_passphrase(id, &phrase, None).await.unwrap();
+    engine.confirm_totp(id, &code).await.unwrap();
+
+    diesel::sql_query(reject).execute(&mut db).await.unwrap();
+    audit_failed(engine.remove_totp_with_passphrase(id, &phrase).await);
+    audit_failed(engine.remove_passphrase_with_step_up(id, &phrase).await);
+    let code = user.code().await;
+    audit_failed(engine.remove_totp_with_code(id, &code).await);
+    assert!(engine.has_totp(id).await.unwrap());
+    assert!(engine.has_passphrase(id).await.unwrap());
+
+    // The failed removal did not consume the code either.
+    diesel::sql_query("DROP TRIGGER reject_audit").execute(&mut db).await.unwrap();
+    engine.remove_totp_with_code(id, &code).await.unwrap();
+}

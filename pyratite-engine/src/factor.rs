@@ -175,25 +175,30 @@ impl Engine {
         let now = Utc::now();
         let step = Self::matching_step(&totp, code, now).ok_or(AuthError::InvalidCredentials)?;
 
-        let confirmed = diesel::update(
-            credential_totp::table
-                .find(identity_id.as_uuid().db())
-                .filter(credential_totp::confirmed_at.is_null())
-                .filter(credential_totp::secret_encrypted.eq(&row.secret_encrypted)),
-        )
-        .set((
-            credential_totp::confirmed_at.eq(now),
-            credential_totp::last_used_step.eq(step as i64),
-            credential_totp::updated_at.eq(now),
-        ))
-        .execute(&mut conn)
-        .await
-        .map_err(|e| AuthError::Internal(e.into()))?;
+        crate::db::transaction(&mut *conn, |conn| {
+            async move {
+                let confirmed = diesel::update(
+                    credential_totp::table
+                        .find(identity_id.as_uuid().db())
+                        .filter(credential_totp::confirmed_at.is_null())
+                        .filter(credential_totp::secret_encrypted.eq(&row.secret_encrypted)),
+                )
+                .set((
+                    credential_totp::confirmed_at.eq(now),
+                    credential_totp::last_used_step.eq(step as i64),
+                    credential_totp::updated_at.eq(now),
+                ))
+                .execute(conn)
+                .await?;
 
-        if confirmed == 0 {
-            return Err(AuthError::NotFound);
-        }
-        Ok(())
+                if confirmed == 0 {
+                    return Err(AuthError::NotFound);
+                }
+                audit_factor_change(conn, identity_id, "totp_enrolled").await
+            }
+            .scope_boxed()
+        })
+        .await
     }
 
     /// Count one TOTP code check against the identity's budget, which every
@@ -283,6 +288,16 @@ impl Engine {
         Ok(())
     }
 
+    /// Remove a user's TOTP with their passphrase and record the change.
+    pub async fn remove_totp_with_passphrase(
+        &self,
+        identity_id: IdentityId,
+        passphrase: &str,
+    ) -> Result<(), AuthError> {
+        self.verify_passphrase(identity_id, passphrase).await?;
+        self.remove_user_totp(identity_id, None).await
+    }
+
     /// [`Engine::remove_totp`] on behalf of `actor`, with a `totp_removed`
     /// audit entry. An enrollment that was never confirmed goes as well; the
     /// entry says which it was. `NotFound` when there is neither.
@@ -312,12 +327,26 @@ impl Engine {
         code: &str,
     ) -> Result<(), AuthError> {
         self.check_totp_budget(identity_id).await?;
+        self.remove_user_totp(identity_id, Some(code)).await
+    }
+
+    async fn remove_user_totp(
+        &self,
+        identity_id: IdentityId,
+        code: Option<&str>,
+    ) -> Result<(), AuthError> {
         let mut conn = self.conn().await?;
         crate::db::transaction(&mut *conn, |conn| {
-            self.remove_totp_conn(conn, identity_id, Some(code)).scope_boxed()
+            async move {
+                let removed = self.remove_totp_conn(conn, identity_id, code).await?;
+                if removed.flatten().is_some() {
+                    audit_factor_change(conn, identity_id, "totp_removed").await?;
+                }
+                Ok(())
+            }
+            .scope_boxed()
         })
-        .await?;
-        Ok(())
+        .await
     }
 
     /// Returns when the removed TOTP was confirmed, or `None` if there was
@@ -506,7 +535,7 @@ impl Engine {
                 if confirmed == 0 {
                     return Err(AuthError::NotFound);
                 }
-                Ok(())
+                audit_factor_change(conn, identity_id, "passphrase_enrolled").await
             }
             .scope_boxed()
         })
@@ -602,6 +631,33 @@ impl Engine {
         Ok(())
     }
 
+    /// Verify the user's step-up and record removal of a confirmed passphrase.
+    pub async fn remove_passphrase_with_step_up(
+        &self,
+        identity_id: IdentityId,
+        step_up: &str,
+    ) -> Result<(), AuthError> {
+        self.verify_step_up(identity_id, step_up).await?;
+        let mut conn = self.conn().await?;
+        crate::db::transaction(&mut *conn, |conn| {
+            async move {
+                let removed = diesel::delete(
+                    credential_passphrase::table.find(identity_id.as_uuid().db()),
+                )
+                .returning(credential_passphrase::confirmed_at)
+                .get_result::<Option<DateTime<Utc>>>(conn)
+                .await
+                .optional()?;
+                if removed.flatten().is_some() {
+                    audit_factor_change(conn, identity_id, "passphrase_removed").await?;
+                }
+                Ok(())
+            }
+            .scope_boxed()
+        })
+        .await
+    }
+
     /// [`Engine::remove_passphrase`] on behalf of `actor`, with a
     /// `passphrase_removed` audit entry. An enrollment that was never
     /// confirmed goes as well; the entry says which it was. `NotFound` when
@@ -671,6 +727,21 @@ impl Engine {
         let mut conn = self.conn().await?;
         factor_status_conn(&mut conn, identity_id).await
     }
+}
+
+async fn audit_factor_change(
+    conn: &mut crate::db::DbConn,
+    id: IdentityId,
+    action: &str,
+) -> Result<(), AuthError> {
+    audit_conn(
+        conn,
+        AuditActor::Identity { id: id.to_string() },
+        action,
+        serde_json::json!({ "identity_id": id.to_string() }),
+        None,
+    )
+    .await
 }
 
 async fn audit_removal(
