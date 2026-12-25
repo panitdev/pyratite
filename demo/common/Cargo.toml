@@ -16,6 +16,6 @@ axum.workspace = true
 axum-extra.workspace = true
 secrecy.workspace = true
 serde.workspace = true
-pyratite = { path = "../../pyratite", version = "=0.1.0", default-features = false }
+pyratite = { path = "../../pyratite", version = "=0.2.0", default-features = false }
 time.workspace = true
 tracing.workspace = true

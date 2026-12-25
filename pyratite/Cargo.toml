@@ -54,7 +54,7 @@ url.workspace = true
 uuid.workspace = true
 webpki-roots.workspace = true
 
-pyratite-engine = { path = "../pyratite-engine", version = "=0.1.0", default-features = false }
+pyratite-engine = { path = "../pyratite-engine", version = "=0.2.0", default-features = false }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["full", "test-util"] }

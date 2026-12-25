@@ -2187,7 +2187,7 @@ dependencies = [
 
 [[package]]
 name = "pyratite"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2219,7 +2219,7 @@ dependencies = [
 
 [[package]]
 name = "pyratite-demo-common"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "axum-extra",
@@ -2232,7 +2232,7 @@ dependencies = [
 
 [[package]]
 name = "pyratite-demo-embedded"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2247,7 +2247,7 @@ dependencies = [
 
 [[package]]
 name = "pyratite-demo-served"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2262,7 +2262,7 @@ dependencies = [
 
 [[package]]
 name = "pyratite-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2305,7 +2305,7 @@ dependencies = [
 
 [[package]]
 name = "pyratite-node"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -2326,7 +2326,7 @@ dependencies = [
 
 [[package]]
 name = "pyratite-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",

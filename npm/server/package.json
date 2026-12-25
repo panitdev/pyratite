@@ -1,6 +1,6 @@
 {
   "name": "@pyratite/server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "pyratite-server for local development, as an npm package. Not for production.",
   "license": "MIT",
   "repository": {
@@ -21,9 +21,9 @@
     "access": "public"
   },
   "optionalDependencies": {
-    "@pyratite/server-darwin-arm64": "0.1.0",
-    "@pyratite/server-linux-arm64": "0.1.0",
-    "@pyratite/server-linux-x64": "0.1.0",
-    "@pyratite/server-win32-x64": "0.1.0"
+    "@pyratite/server-darwin-arm64": "0.2.0",
+    "@pyratite/server-linux-arm64": "0.2.0",
+    "@pyratite/server-linux-x64": "0.2.0",
+    "@pyratite/server-win32-x64": "0.2.0"
   }
 }
