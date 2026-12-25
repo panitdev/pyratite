@@ -105,6 +105,8 @@ When the account has TOTP, `POST /v1/authenticate/password` issues no session. I
 { "error": "totp_required", "login_token": "aeg_f_…", "expires_at": "2026-12-23T09:10:00Z" }
 ```
 
+Each service can start up to ten TOTP logins per account in any ten minutes. Completed logins count until their original expiry. Further password submissions with the correct password return HTTP 429 `rate_limited` with `retry_after` in seconds. You can still finish a login with a token you already have. Embedded providers have a separate limit of the same size.
+
 Ask the user for a code and send both to `POST /v1/authenticate/totp`, which also needs `direct_auth`:
 
 ```json

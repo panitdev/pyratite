@@ -390,6 +390,45 @@ async fn a_code_works_once_across_browser_and_service_logins() {
 
 #[tokio::test]
 #[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL")]
+async fn pending_login_starts_are_bounded_per_service_and_identity() {
+    let h = harness().await;
+    let mut user = User::with_totp(&h).await;
+    let oldest = user.pending(&h).await;
+    for _ in 1..9 {
+        user.pending(&h).await;
+    }
+
+    // Both requests know the password, but just one slot remains.
+    let (a, b) = tokio::join!(user.sign_in(&h), user.sign_in(&h));
+    let (last, refused) = if a.0 == StatusCode::TOO_MANY_REQUESTS { (b, a) } else { (a, b) };
+    assert_eq!(last.1["error"], "totp_required");
+    assert!(matches!(refused.1["retry_after"].as_u64(), Some(1..=600)));
+    assert_eq!(outcome(refused), error(429, "rate_limited"));
+
+    // The limit must leave completion and other callers unaffected.
+    let token = last.1["login_token"].as_str().unwrap();
+    let done = complete(&h, &h.service_token, token, &user.code().await).await;
+    assert_eq!(outcome(done), error(200, "ok"));
+    assert_eq!(outcome(user.sign_in(&h).await), error(429, "rate_limited"));
+    let other = ServiceToken::generate();
+    h.engine
+        .create_service(&unique(), other.hash(), vec!["direct_auth".into()], vec![])
+        .await
+        .unwrap();
+    assert_eq!(user.sign_in_as(&h, other.expose_secret()).await.1["error"], "totp_required");
+    User::with_totp(&h).await.pending(&h).await;
+
+    // An expired row frees its slot before maintenance deletes it.
+    diesel::update(login_flow::table.find(&oldest))
+        .set(login_flow::expires_at.eq(chrono::Utc::now() - chrono::Duration::seconds(1)))
+        .execute(&mut h.db().await)
+        .await
+        .unwrap();
+    user.pending(&h).await;
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL")]
 async fn a_pending_login_ends_with_time_and_wrong_codes() {
     let h = harness().await;
     let mut user = User::with_totp(&h).await;

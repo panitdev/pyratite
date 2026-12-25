@@ -36,6 +36,10 @@ pub enum DirectCaller {
 const FAILED_LOGIN_ENTRIES: u32 = 500;
 const FAILED_LOGIN_WINDOW: std::time::Duration = std::time::Duration::from_secs(900);
 
+/// Starts per caller and identity in one rolling flow lifetime. Completing
+/// a login or exhausting its code attempts does not refund the start.
+const DIRECT_LOGIN_STARTS: i64 = 10;
+
 const SERVICE_PREFIX: &str = "service:";
 
 impl DirectCaller {
@@ -104,6 +108,9 @@ impl Engine {
     /// [`AuthError::TotpRequired`] when the identity has a confirmed TOTP.
     /// `directory_id: None` does the verifier's dummy work and fails like a
     /// wrong password.
+    ///
+    /// Each caller can start ten pending logins per identity in ten minutes.
+    /// Further starts return [`AuthError::RateLimited`] until the oldest expires.
     ///
     /// A failure through a service is recorded in the audit log, see
     /// [`Engine::audit_failed_login`].
@@ -183,8 +190,27 @@ impl Engine {
                     .flatten();
 
                 if totp.is_some() {
-                    let token = PendingLoginToken::generate();
+                    // The identity lock serializes starts. Count the rows themselves
+                    // so the limit and the insert commit or roll back together.
+                    let caller_key = caller.key();
                     let now = Utc::now();
+                    let limit_expires = login_flow::table
+                        .filter(login_flow::identity_id.eq(id.as_uuid().db()))
+                        .filter(login_flow::direct_caller.eq(&caller_key))
+                        .filter(login_flow::expires_at.gt(now))
+                        .order(login_flow::expires_at.desc())
+                        .offset(DIRECT_LOGIN_STARTS - 1)
+                        .select(login_flow::expires_at)
+                        .first::<DateTime<Utc>>(conn)
+                        .await
+                        .optional()?;
+                    if let Some(until) = limit_expires {
+                        let millis = (until - now).num_milliseconds().max(1) as u64;
+                        return Err(AuthError::RateLimited {
+                            retry_after: std::time::Duration::from_secs(millis.div_ceil(1000)),
+                        });
+                    }
+                    let token = PendingLoginToken::generate();
                     let expires_at = now + Duration::minutes(FLOW_TTL_MINUTES);
                     diesel::insert_into(login_flow::table)
                         .values((
@@ -197,7 +223,7 @@ impl Engine {
                             login_flow::password_version.eq(proof.version),
                             login_flow::directory_id.eq(identity.directory_id.db()),
                             login_flow::username.eq(identity.username.as_str()),
-                            login_flow::direct_caller.eq(caller.key()),
+                            login_flow::direct_caller.eq(caller_key),
                             login_flow::created_at.eq(now),
                             login_flow::expires_at.eq(expires_at),
                         ))

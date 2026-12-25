@@ -425,8 +425,8 @@ pub(crate) async fn authenticate_password(
             &password,
         )
         .await;
-    // Only wrong passwords count.
-    if matches!(result, Ok(_) | Err(AuthError::TotpRequired(_))) {
+    // The pending-login limit is checked only after a correct password.
+    if matches!(result, Ok(_) | Err(AuthError::TotpRequired(_) | AuthError::RateLimited { .. })) {
         limiter.refund(charge).await;
     }
     Ok(issued_session(&result?))
