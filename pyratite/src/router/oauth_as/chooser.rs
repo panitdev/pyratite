@@ -5,7 +5,7 @@ use super::{
 };
 use crate::router::Client;
 use crate::router::browser::{ClientOf, limit_flow_start};
-use crate::router::cookie::flow_cookie;
+use crate::router::cookie::add_flow_cookie;
 use crate::router::error::ApiError;
 use axum::{
     Json,
@@ -13,7 +13,7 @@ use axum::{
     http::HeaderMap,
     response::{IntoResponse, Redirect, Response},
 };
-use axum_extra::extract::{CookieJar, cookie::Cookie};
+use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 use std::sync::Arc;
 use pyratite_engine::{AuthError, SessionToken, oauth::ChooserCredential};
@@ -87,8 +87,8 @@ pub(super) async fn start_request(
         } {
         format!("{ui}/choose-account?request_id={id}")
     } else {
-        let (url, cookie) = chooser_login(state, &token, &id).await?;
-        jar = jar.add(cookie);
+        let (url, updated) = chooser_login(state, &token, &id, jar, headers).await?;
+        jar = updated;
         url
     };
     let host = super::super::cookie::clear_host_browser_cookie(
@@ -105,7 +105,9 @@ async fn chooser_login(
     state: &AsState,
     token: &ChooserCredential,
     id: &str,
-) -> Result<(String, Cookie<'static>), ApiError> {
+    jar: CookieJar,
+    headers: &HeaderMap,
+) -> Result<(String, CookieJar), ApiError> {
     let resume = state.endpoint(&format!("/v1/oauth/authorization-requests/{id}/resume"));
     let flow = state.engine.start_chooser_login(token, id, &resume).await?;
     let token = flow
@@ -116,7 +118,7 @@ async fn chooser_login(
         state.config.auth_ui_origin.trim_end_matches('/'),
         flow.id
     );
-    Ok((url, flow_cookie(&flow.id, &token, &state.cookie_domain)))
+    Ok((url, add_flow_cookie(jar, headers, &flow.id, &token, &state.cookie_domain)))
 }
 
 #[derive(Deserialize)]
@@ -172,8 +174,8 @@ pub(crate) async fn choose_account(
         }
         (None, Some(true), None, _) => {
             limit_flow_start(state.rate_limiter.as_ref(), caller).await?;
-            let (url, cookie) = chooser_login(&state, &token, &id).await?;
-            jar = jar.add(cookie);
+            let (url, updated) = chooser_login(&state, &token, &id, jar, &headers).await?;
+            jar = updated;
             url
         }
         _ => {

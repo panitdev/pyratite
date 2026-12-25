@@ -1,6 +1,12 @@
-use axum::http::{HeaderName, header::SET_COOKIE};
+use axum::http::{
+    HeaderMap, HeaderName,
+    header::{COOKIE, SET_COOKIE},
+};
 use axum::response::AppendHeaders;
-use axum_extra::extract::cookie::{Cookie, SameSite};
+use axum_extra::extract::{
+    CookieJar,
+    cookie::{Cookie, SameSite},
+};
 use pyratite_engine::{FLOW_TTL_MINUTES, FlowToken};
 
 /// Sets `Domain` to `domain`, or leaves the cookie host-only when `domain` is
@@ -39,13 +45,42 @@ pub(crate) fn browser_removal_cookie(domain: &str) -> Cookie<'static> {
     cookie
 }
 
-/// The cookie of one login flow. Each flow has its own, so several can be open
-/// in one browser. It lapses with the flow's lifetime and is not cleared
-/// sooner: a sign-in page opened again reads that its flow is completed.
-pub(crate) fn flow_cookie(flow_id: &str, token: &FlowToken, domain: &str) -> Cookie<'static> {
+/// Leave room for other cookies: 16 flows use about 1.2 KiB. Keep completed
+/// flows readable until expiry unless we need space for another login.
+const MAX_FLOW_COOKIES: usize = 16;
+
+pub(crate) fn add_flow_cookie(
+    mut jar: CookieJar,
+    headers: &HeaderMap,
+    flow_id: &str,
+    token: &FlowToken,
+    domain: &str,
+) -> CookieJar {
+    // Browsers normally send cookies of equal path length oldest first.
+    // CookieJar loses this order. Only echo names matching our flow IDs.
+    let names = headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|header| header.to_str().ok())
+        .flat_map(|line| line.split(';'))
+        .filter_map(|pair| {
+            let (name, _) = pair.trim().split_once('=')?;
+            let suffix = name
+                .strip_prefix(crate::extract::FLOW_COOKIE_PREFIX)?
+                .strip_prefix("aeg_f_")?;
+            (suffix.len() == 22 && suffix.bytes().all(|b| b.is_ascii_alphanumeric()))
+                .then_some(name)
+        })
+        .collect::<Vec<_>>();
+    let excess = names.len().saturating_sub(MAX_FLOW_COOKIES - 1);
+    for name in names.into_iter().take(excess) {
+        let mut expired = removal_cookie(domain);
+        expired.set_name(name.to_owned());
+        jar = jar.add(expired);
+    }
     let mut cookie = session_cookie(token.expose_secret(), domain, FLOW_TTL_MINUTES * 60);
     cookie.set_name(format!("{}{flow_id}", crate::extract::FLOW_COOKIE_PREFIX));
-    cookie
+    jar.add(cookie)
 }
 
 /// A request does not tell us whether even a lone browser cookie is host-only.

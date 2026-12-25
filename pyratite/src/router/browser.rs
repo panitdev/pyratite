@@ -16,7 +16,7 @@ use pyratite_engine::{Directory, Engine, VerifiedLogin};
 use tracing::warn;
 
 use super::cookie::{
-    browser_removal_cookie, clear_host_browser_cookie, flow_cookie, removal_cookie,
+    browser_removal_cookie, clear_host_browser_cookie, add_flow_cookie, removal_cookie,
     session_cookie,
 };
 use super::client_ip::{Client, TrustedProxies};
@@ -471,7 +471,7 @@ async fn start_login(
 
     let mut jar = CookieJar::new();
     if let Some(token) = &flow.token {
-        jar = jar.add(flow_cookie(&flow.id, token, &state.cookie_domain));
+        jar = add_flow_cookie(jar, &headers, &flow.id, token, &state.cookie_domain);
     }
 
     if wants_json {

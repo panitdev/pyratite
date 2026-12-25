@@ -410,12 +410,30 @@ async fn a_flow_from_before_the_cookie_completes() {
 
 #[tokio::test]
 #[cfg_attr(feature = "postgres", ignore = "requires a PostgreSQL DATABASE_URL that can create databases")]
+async fn repeated_sign_ins_bound_the_cookie_header() {
+    let h = server(false).await;
+    let mut browser = Browser::new(&h.app, true);
+    browser.jar.insert("pyratite_flow_unrelated".into(), "keep".into());
+    for _ in 0..120 {
+        let flow = browser.start_inline().await;
+        assert!(browser.jar.contains_key(&flow.cookie()));
+        assert_eq!(browser.jar["pyratite_flow_unrelated"], "keep");
+        assert!(browser.jar.len() <= 17);
+    }
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a PostgreSQL DATABASE_URL that can create databases")]
 async fn oauth_sign_ins_carry_a_flow_cookie() {
     let h = server(true).await;
     let client = h.client(true).await;
     let pkce = Pkce::generate();
     let uri = h.authorize_uri(&client, &pkce, Some(&h.resource_uri), Some("mcp:read"));
     let mut browser = Browser::new(&h.app, true);
+
+    for _ in 0..16 {
+        browser.start_inline().await;
+    }
 
     // The first sign-in starts from the authorization request, the second from
     // the account picker.
@@ -435,6 +453,8 @@ async fn oauth_sign_ins_carry_a_flow_cookie() {
         };
         let flow = browser.open(&page).await;
         assert!(browser.jar.contains_key(&flow.cookie()));
+
+        assert_eq!(browser.jar.keys().filter(|k| k.starts_with("pyratite_flow_")).count(), 16);
 
         // The rest of the browser's cookies are not enough.
         let mut other = browser.clone();
