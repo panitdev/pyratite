@@ -154,14 +154,15 @@ fn parse_duration(
     Ok(Duration::from_secs(count * unit.as_secs()))
 }
 
-/// The flag `value` set for `key`. Unset and empty mean `default`.
+/// The flag `value` set for `key`. Only an unset flag uses `default`.
 ///
 /// `yes` and `on` are refused rather than read as true: they used to mean
 /// false, and must not turn something on in an existing deployment.
 fn parse_flag(key: &str, value: Option<String>, default: bool) -> anyhow::Result<bool> {
-    let value = value.unwrap_or_default();
+    let Some(value) = value else {
+        return Ok(default);
+    };
     match value.to_ascii_lowercase().as_str() {
-        "" => Ok(default),
         "1" | "true" => Ok(true),
         "0" | "false" | "no" | "off" => Ok(false),
         _ => anyhow::bail!("{key} must be 1 or true, or 0, false, no or off, not {value:?}"),
@@ -731,12 +732,11 @@ mod dev_tests {
                     ("False", false),
                     ("no", false),
                     ("off", false),
-                    ("", default),
                 ] {
                     let config = serve_with(&[(&name, value)]).unwrap();
                     assert_eq!(read(&config), expected, "{name}={value}");
                 }
-                for value in ["yes", "on", "ture", "2"] {
+                for value in ["", "yes", "on", "ture", "2"] {
                     let error = serve_with(&[(&name, value)]).err().unwrap().to_string();
                     assert!(error.contains(key) && error.contains(value), "{error}");
                 }

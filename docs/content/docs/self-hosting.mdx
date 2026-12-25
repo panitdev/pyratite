@@ -109,7 +109,7 @@ Rust applications that build `EmbeddedConfig` field by field must add the new fi
 
 ## Settings that do not parse
 
-`pyratite-server` does not start when a flag, a lifetime or the factor policy has a value it does not know, and the message names the setting. An empty value counts as unset. The `PYRATITE_OAUTH_*` settings are read only when `PYRATITE_OAUTH_ISSUER` is set.
+`pyratite-server` does not start when a flag, a lifetime or the factor policy has a value it does not know, and the message names the setting. Omit a flag to use its default. An empty flag is an error. For lifetimes and the factor policy, an empty value still counts as unset. The `PYRATITE_OAUTH_*` settings are read only when `PYRATITE_OAUTH_ISSUER` is set.
 
 - **Flags**, such as `PYRATITE_MULTI_ACCOUNT` and `PYRATITE_OAUTH_REQUIRE_RESOURCE`: `1` or `true` for on; `0`, `false`, `no` or `off` for off. Case does not matter. `yes` and `on` are refused, because earlier versions read them as off.
 - **Lifetimes**, such as `PYRATITE_SESSION_TTL_HOURS`: a whole number of at least 1 in the unit that ends the name.
