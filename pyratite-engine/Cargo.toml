@@ -32,6 +32,7 @@ sqlite = [
     "diesel-async/sqlite",
     "diesel_migrations/sqlite",
     "dep:libsqlite3-sys",
+    "dep:percent-encoding",
 ]
 
 [dependencies]
@@ -70,6 +71,7 @@ zeroize.workspace = true
 # Bundled so the SQLite build has a known version (RETURNING, UPDATE ... FROM
 # and ->> need 3.35 to 3.38) and no system library. Diesel 2.2 accepts < 0.36.
 libsqlite3-sys = { version = ">=0.30, <0.36", features = ["bundled"], optional = true }
+percent-encoding = { version = "2", optional = true }
 p256.workspace = true
 
 [dev-dependencies]

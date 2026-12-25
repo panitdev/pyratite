@@ -605,10 +605,11 @@ fn sqlite_file(path: &str) -> Option<std::path::PathBuf> {
         Some(rest) => &rest[rest.find('/')?..],
         None => file,
     };
-    // Percent-decoded as SQLite does it: `+` and `&` stand for themselves.
-    let pair = format!("f={}", file.replace('+', "%2B").replace('&', "%26"));
-    let (_, file) = url::form_urlencoded::parse(pair.as_bytes()).next()?;
-    let file = file.into_owned();
+    // SQLite decodes the path to Unix filename bytes. Lossy UTF-8 conversion
+    // could pre-create a different file and leave SQLite to choose the mode.
+    use std::os::unix::ffi::OsStrExt;
+    let bytes = percent_encoding::percent_decode_str(file).collect::<Vec<_>>();
+    let file = std::ffi::OsStr::from_bytes(&bytes);
     (creates && !file.is_empty() && file != ":memory:").then(|| file.into())
 }
 

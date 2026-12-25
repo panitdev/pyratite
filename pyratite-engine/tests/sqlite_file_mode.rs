@@ -45,8 +45,18 @@ async fn child_reports_modes() {
     let Some(db) = std::env::var_os(CHILD_DB).map(PathBuf::from) else {
         return;
     };
+    let database_url = match db.to_str() {
+        Some(path) => format!("sqlite://{path}"),
+        None => {
+            use std::os::unix::ffi::OsStrExt;
+            std::env::set_current_dir(db.parent().unwrap()).unwrap();
+            let name = db.file_name().unwrap().as_bytes();
+            let encoded = percent_encoding::percent_encode(name, percent_encoding::NON_ALPHANUMERIC);
+            format!("sqlite:file:{encoded}")
+        }
+    };
     let engine = Engine::new(EngineConfig {
-        database_url: format!("sqlite://{}", db.display()).into(),
+        database_url: database_url.into(),
         pepper: PepperConfig {
             current_version: 1,
             peppers: [(1, "file-mode-test-pepper".to_owned().into())].into(),
@@ -89,4 +99,17 @@ fn an_existing_database_keeps_its_mode() {
     std::fs::set_permissions(&db, PermissionsExt::from_mode(0o640)).unwrap();
     assert_eq!(modes_under("022", &db), "640 640 640");
     remove(&db);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn uri_preserves_non_utf8_filename_bytes() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = temp_db();
+    std::fs::create_dir(&dir).unwrap();
+    let db = dir.join(std::ffi::OsStr::from_bytes(b"test\xff.db"));
+    assert_eq!(modes_under("022", &db), "600 600 600");
+    remove(&db);
+    // No stray file with a Unicode replacement character.
+    std::fs::remove_dir(dir).unwrap();
 }
