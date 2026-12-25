@@ -14,7 +14,7 @@ function mockClient(body: unknown, status = 200) {
     serviceToken: "test-service-token",
     fetch: (async (url, init) => {
       requests.push({ url: String(url), init });
-      return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+      return new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
     }) as typeof fetch,
   });
   return { client, requests };
@@ -93,6 +93,16 @@ describe("service API", () => {
     expect(requests[0]!.url).toBe("https://auth.example.com/v1/authenticate/totp");
     expect(requests[0]!.init?.method).toBe("POST");
     expect(JSON.parse(requests[0]!.init?.body as string)).toEqual({ login_token: "aeg_f_login", code: "123456" });
+  });
+
+  test("preserves the HTTP status when a sign-in response lacks a token", async () => {
+    for (const status of [200, 201, 204]) {
+      const { client } = mockClient({}, status);
+      const request = { identifier: "alice", password: "test-password", display_name: "Alice" };
+      await expect(client.registerAndAuthenticate(request)).rejects.toMatchObject({
+        code: "unexpected_response", status,
+      });
+    }
   });
 
   test("takes no sign-in response without a session token", async () => {

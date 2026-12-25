@@ -229,14 +229,23 @@ export class PyratiteServiceClient implements AuthProvider {
     body: unknown,
     clientIp?: string,
   ): Promise<T> {
-    const issued = await this.request<T | null>(path, "POST", body, clientIp);
+    const { data: issued, status } = await this.requestWithStatus<T | null>(path, "POST", body, clientIp);
     if (typeof issued?.token !== "string" || issued.token === "") {
-      throw new PyratiteError("unexpected_response", 200, "sign-in response carries no session token");
+      throw new PyratiteError("unexpected_response", status, "sign-in response carries no session token");
     }
     return issued;
   }
 
   private async request<T>(path: string, method: string, body?: unknown, clientIp?: string): Promise<T> {
+    return (await this.requestWithStatus<T>(path, method, body, clientIp)).data;
+  }
+
+  private async requestWithStatus<T>(
+    path: string,
+    method: string,
+    body?: unknown,
+    clientIp?: string,
+  ): Promise<{ data: T; status: number }> {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.serviceToken}`,
       Accept: "application/json",
@@ -251,8 +260,8 @@ export class PyratiteServiceClient implements AuthProvider {
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
     if (!response.ok) throw await errorFromResponse(response);
-    if (response.status === 204) return undefined as T;
-    return (await response.json()) as T;
+    const data = response.status === 204 ? undefined : await response.json();
+    return { data: data as T, status: response.status };
   }
 }
 
