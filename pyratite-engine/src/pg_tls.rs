@@ -15,7 +15,7 @@ use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use rustls::{ClientConfig, RootCertStore};
 use tokio_postgres::Config;
-use tokio_postgres::config::{Host, SslMode};
+use tokio_postgres::config::{Host, SslMode, SslNegotiation};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
 use crate::db::DbConn;
@@ -35,7 +35,8 @@ impl Connector {
         let config = Config::from_str(&url).ok();
         let tls = match config {
             Some(config) if config.get_ssl_mode() == SslMode::Require => {
-                Some((config, tls_connector(root_cert.as_deref())?))
+                let tls = tls_connector(root_cert.as_deref(), config.get_ssl_negotiation())?;
+                Some((config, tls))
             }
             _ if root_cert.is_some() => {
                 anyhow::bail!("sslrootcert in DATABASE_URL needs sslmode=require")
@@ -98,7 +99,10 @@ impl Connector {
     }
 }
 
-fn tls_connector(root_cert: Option<&str>) -> Result<MakeRustlsConnect, anyhow::Error> {
+fn tls_connector(
+    root_cert: Option<&str>,
+    negotiation: SslNegotiation,
+) -> Result<MakeRustlsConnect, anyhow::Error> {
     let mut roots = RootCertStore::empty();
     match root_cert {
         Some(path) => {
@@ -114,12 +118,15 @@ fn tls_connector(root_cert: Option<&str>) -> Result<MakeRustlsConnect, anyhow::E
     }
     // The provider is named here so that this does not depend on, or set, the
     // process-wide default of an embedding application.
-    let config = ClientConfig::builder_with_provider(Arc::new(
+    let mut config = ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))
     .with_safe_default_protocol_versions()?
     .with_root_certificates(roots)
     .with_no_client_auth();
+    if negotiation == SslNegotiation::Direct {
+        config.alpn_protocols.push(b"postgresql".to_vec());
+    }
     Ok(MakeRustlsConnect::new(config))
 }
 
@@ -232,6 +239,27 @@ mod tests {
             Ok(_) => panic!("the test server never completes a session"),
             Err(error) => error.to_string(),
         }
+    }
+
+    #[tokio::test]
+    async fn direct_tls_negotiates_postgresql() {
+        let (mut config, ca) = certificates("localhost");
+        config.alpn_protocols.push(b"postgresql".to_vec());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let task = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+            let stream = acceptor.accept(stream).await.unwrap();
+            assert_eq!(stream.get_ref().1.alpn_protocol(), Some(&b"postgresql"[..]));
+        });
+        connect(&format!(
+            "postgres://alice@localhost:{port}/db?hostaddr=127.0.0.1&sslmode=require&sslnegotiation=direct&sslrootcert={}",
+            ca.display()
+        ))
+        .await;
+        let _ = std::fs::remove_file(ca);
+        task.await.unwrap();
     }
 
     #[tokio::test]
