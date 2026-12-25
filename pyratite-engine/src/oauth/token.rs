@@ -405,13 +405,25 @@ impl Engine {
         .await
     }
 
-    pub async fn gc_expired_refresh_tokens(&self) -> Result<u64, AuthError> {
+    /// Keep each grant record through both the refresh replay grace period
+    /// and the lifetime of the access token issued alongside it. Pass the
+    /// longest access TTL still in circulation, as for OAuth maintenance.
+    pub async fn gc_expired_refresh_tokens(
+        &self,
+        access_ttl: std::time::Duration,
+    ) -> Result<u64, AuthError> {
+        let now = Utc::now();
+        let Some(access_cutoff) = Duration::from_std(access_ttl)
+            .ok()
+            .and_then(|ttl| now.checked_sub_signed(ttl))
+        else {
+            return Err(AuthError::Internal(anyhow::anyhow!("access ttl out of range")));
+        };
         let mut conn = self.conn().await?;
-        // Kept a grace period past expiry so a replay of a consumed token
-        // still finds its family to revoke.
-        let cutoff = Utc::now() - Duration::days(7);
         let deleted = diesel::delete(
-            oauth_refresh_token::table.filter(oauth_refresh_token::expires_at.lt(cutoff)),
+            oauth_refresh_token::table
+                .filter(oauth_refresh_token::expires_at.lt(now - Duration::days(7)))
+                .filter(oauth_refresh_token::issued_at.lt(access_cutoff)),
         )
         .execute(&mut conn)
         .await

@@ -403,6 +403,10 @@ impl crate::Engine {
     /// configured separately — a retired key must outlive every token it
     /// signed, and "two access-token lifetimes" is that statement with a
     /// margin, not a tunable preference.
+    ///
+    /// Pass the longest access TTL still in circulation. When lowering it,
+    /// keep the old maintenance TTL until the last such token has expired,
+    /// so both signing keys and grant records survive the transition.
     pub async fn run_oauth_maintenance(
         &self,
         key_rotation: std::time::Duration,
@@ -413,7 +417,7 @@ impl crate::Engine {
         self.gc_expired_resource_reservations().await?;
         self.gc_expired_consent_flows().await?;
         self.gc_expired_chooser_requests().await?;
-        self.gc_expired_refresh_tokens().await?;
+        self.gc_expired_refresh_tokens(access_ttl).await?;
         self.gc_unused_dynamic_clients(dcr_ttl).await?;
         // The same idle window governs unreferenced CIMD rows.
         self.gc_unused_cimd_clients(dcr_ttl).await?;

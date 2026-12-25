@@ -597,6 +597,49 @@ async fn introspection_does_not_report_the_grant_id() {
     assert!(body.get("grant_id").is_none());
 }
 
+// Run the database-wide sweep only in an isolated test database.
+#[tokio::test]
+#[cfg_attr(
+    feature = "postgres",
+    ignore = "requires a live Postgres via DATABASE_URL"
+)]
+async fn maintenance_keeps_grants_until_both_access_and_replay_windows_end() {
+    let db = test_db::TestDb::new();
+    let day = HOUR * 24;
+    let mut h = harness_at(db.url().into(), false, |mut settings| {
+        settings.access_ttl = day * 10;
+        settings.refresh_ttl = day;
+        settings
+    })
+    .await;
+    h.temp_db = Some(db);
+    let user = User::on(h, true).await;
+    let tokens = user.tokens(Endpoint::Introspection).await;
+    let engine = &user.h.engine;
+
+    // Age the grant independently of the JWT so we can still introspect it.
+    for (age, access_days, remaining) in [(9, 10, 1), (7, 1, 1), (11, 10, 0)] {
+        let issued = chrono::Utc::now() - chrono::Duration::days(age);
+        diesel::update(oauth_refresh_token::table)
+            .set((
+                oauth_refresh_token::issued_at.eq(issued),
+                oauth_refresh_token::expires_at.eq(issued + chrono::Duration::days(1)),
+            ))
+            .execute(&mut user.h.db().await)
+            .await
+            .unwrap();
+        engine
+            .run_oauth_maintenance(day * 90, day * access_days, day * 30)
+            .await
+            .unwrap();
+        assert_eq!(user.unrevoked_tokens().await, remaining);
+        assert_eq!(
+            user.accepted(Endpoint::Introspection, access(&tokens)).await,
+            remaining == 1
+        );
+    }
+}
+
 /// Revocation overlapping issuance on PostgreSQL. SQLite runs one writing
 /// transaction at a time.
 #[cfg(feature = "postgres")]
