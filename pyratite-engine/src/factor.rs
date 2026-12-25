@@ -23,6 +23,24 @@ use crate::schema::{credential_passphrase, credential_totp, login_flow};
 use crate::types::*;
 use crate::Engine;
 
+/// Serialize entry into the TOTP step with removal, before taking any row
+/// locks. Locking existing flows alone cannot protect against an insert.
+/// Login completion still locks its flow first and never needs this lock.
+/// SQLite already serializes writers through BEGIN IMMEDIATE.
+pub(crate) async fn lock_totp_flows(
+    conn: &mut crate::db::DbConn,
+    id: IdentityId,
+) -> Result<(), AuthError> {
+    #[cfg(feature = "postgres")]
+    diesel::sql_query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind::<diesel::sql_types::Text, _>(format!("totp-flows:{id}"))
+        .execute(conn)
+        .await?;
+    #[cfg(feature = "sqlite")]
+    let _ = (conn, id);
+    Ok(())
+}
+
 const TOTP_DIGITS: usize = 6;
 const TOTP_SKEW: u8 = 1;
 const TOTP_STEP_SECS: u64 = 30;
@@ -357,6 +375,7 @@ impl Engine {
         identity_id: IdentityId,
         code: Option<&str>,
     ) -> Result<Option<Option<DateTime<Utc>>>, AuthError> {
+        lock_totp_flows(conn, identity_id).await?;
         // Flows before the TOTP row: the order a completing login locks them.
         let waiting = crate::db::lock!(for_update, login_flow::table
             .filter(login_flow::identity_id.eq(identity_id.as_uuid().db()))

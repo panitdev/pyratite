@@ -1,3 +1,5 @@
+use crate::DirectCaller;
+use serde_json::json;
 use chrono::Utc;
 use crate::db::ToDb;
 use diesel::prelude::*;
@@ -69,18 +71,7 @@ impl Engine {
     pub async fn get_identity(&self, id: IdentityId) -> Result<Identity, AuthError> {
         let mut conn = self.conn().await?;
 
-        let row: IdentityRow = identity::table
-            .inner_join(crate::schema::address::table)
-            .filter(identity::id.eq(id.as_uuid().db()))
-            .select(IdentityRow::as_select())
-            .first(&mut conn)
-            .await
-            .map_err(|e| match e {
-                diesel::result::Error::NotFound => AuthError::NotFound,
-                other => AuthError::Internal(other.into()),
-            })?;
-
-        row_to_identity(row)
+        get_identity_conn(&mut conn, id).await
     }
 
     pub async fn get_identity_by_username(
@@ -125,39 +116,54 @@ impl Engine {
         id: IdentityId,
         patch: &ProfilePatch,
     ) -> Result<Identity, AuthError> {
+        self.update_profile_as(None, id, patch).await
+    }
+
+    /// Like [`Self::update_profile`], recording the caller in the same transaction when supplied.
+    pub async fn update_profile_as(
+        &self,
+        caller: Option<DirectCaller>,
+        id: IdentityId,
+        patch: &ProfilePatch,
+    ) -> Result<Identity, AuthError> {
         if let Some(name) = &patch.display_name {
             validate_display_name(name)?;
         }
         if let Some(Some(url)) = &patch.avatar_url {
             validate_avatar_url(url)?;
         }
-        let mut conn = self.conn().await?;
-        let now = Utc::now();
-
-        if let Some(ref name) = patch.display_name {
-            diesel::update(identity::table.find(id.as_uuid().db()))
-                .set((
-                    identity::display_name.eq(name),
-                    identity::updated_at.eq(now),
-                ))
-                .execute(&mut conn)
-                .await
-                .map_err(|e| AuthError::Internal(e.into()))?;
-        }
-
-        if let Some(ref avatar) = patch.avatar_url {
-            let url_str = avatar.as_ref().map(|u| u.to_string());
-            diesel::update(identity::table.find(id.as_uuid().db()))
-                .set((
-                    identity::avatar_url.eq(url_str),
-                    identity::updated_at.eq(now),
-                ))
-                .execute(&mut conn)
-                .await
-                .map_err(|e| AuthError::Internal(e.into()))?;
-        }
-
-        self.get_identity(id).await
+        crate::db::transaction(&mut *self.conn().await?, |conn| {
+            async move {
+                if patch.display_name.is_some() || patch.avatar_url.is_some() {
+                    diesel::update(identity::table.find(id.as_uuid().db()))
+                        .set((
+                            patch
+                                .display_name
+                                .as_ref()
+                                .map(|name| identity::display_name.eq(name)),
+                            patch.avatar_url.as_ref().map(|avatar| {
+                                identity::avatar_url.eq(avatar.as_ref().map(Url::as_str))
+                            }),
+                            identity::updated_at.eq(Utc::now()),
+                        ))
+                        .execute(conn)
+                        .await?;
+                }
+                let identity = get_identity_conn(conn, id).await?;
+                DirectCaller::record(
+                    caller,
+                    conn,
+                    id,
+                    "update_profile",
+                    json!({"identity_id": id}),
+                    Some(json!({"fields": patch.fields()})),
+                )
+                .await?;
+                Ok(identity)
+            }
+            .scope_boxed()
+        })
+        .await
     }
 
     /// Disabling an identity also removes its authorization codes and consent
@@ -169,6 +175,26 @@ impl Engine {
         id: IdentityId,
         state: IdentityState,
     ) -> Result<(), AuthError> {
+        self.change_state(id, state, None).await
+    }
+
+    /// Operator changes are audited and disabling also permanently ends access.
+    pub async fn set_identity_state_as(
+        &self,
+        actor: crate::audit::AuditActor,
+        identity: &Identity,
+        state: IdentityState,
+    ) -> Result<(), AuthError> {
+        self.change_state(identity.id, state, Some((actor, &identity.username)))
+            .await
+    }
+
+    async fn change_state(
+        &self,
+        id: IdentityId,
+        state: IdentityState,
+        operator: Option<(crate::audit::AuditActor, &Username)>,
+    ) -> Result<(), AuthError> {
         crate::db::transaction(&mut *self.conn().await?, |conn| {
             async move {
                 lock_identity(conn, *id.as_uuid()).await?;
@@ -179,7 +205,22 @@ impl Engine {
                     ))
                     .execute(conn)
                     .await?;
-                if state == IdentityState::Disabled {
+                if let Some((actor, username)) = operator {
+                    let action = if state == IdentityState::Disabled {
+                        crate::session::revoke_all_conn(conn, *id.as_uuid()).await?;
+                        "disable_identity"
+                    } else {
+                        "enable_identity"
+                    };
+                    crate::audit::audit_conn(
+                        conn,
+                        actor,
+                        action,
+                        json!({"identity_id": id, "username": username.as_str()}),
+                        None,
+                    )
+                    .await?;
+                } else if state == IdentityState::Disabled {
                     crate::oauth::remove_pending_grants(conn, *id.as_uuid(), None).await?;
                 }
                 Ok(())
@@ -188,6 +229,24 @@ impl Engine {
         })
         .await
     }
+}
+
+pub(crate) async fn get_identity_conn(
+    conn: &mut DbConn,
+    id: IdentityId,
+) -> Result<Identity, AuthError> {
+    let row: IdentityRow = identity::table
+        .inner_join(crate::schema::address::table)
+        .filter(identity::id.eq(id.as_uuid().db()))
+        .select(IdentityRow::as_select())
+        .first(conn)
+        .await
+        .map_err(|e| match e {
+            diesel::result::Error::NotFound => AuthError::NotFound,
+            other => AuthError::Internal(other.into()),
+        })?;
+
+    row_to_identity(row)
 }
 
 /// Locks an identity so that nothing can be issued to it until the caller's

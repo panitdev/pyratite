@@ -131,20 +131,11 @@ pub async fn identity(cmd: IdentityCommand, engine: Arc<Engine>) -> anyhow::Resu
             let ident = engine
                 .get_identity_by_username(directory_id, &username)
                 .await?;
+            let actor = pyratite_engine::audit::AuditActor::Operator {
+                name: std::env::var("USER").unwrap_or_else(|_| "unknown".into()),
+            };
             engine
-                .set_identity_state(ident.id, IdentityState::Disabled)
-                .await?;
-            engine.revoke_all_sessions(ident.id).await?;
-
-            engine
-                .audit(
-                    pyratite_engine::audit::AuditActor::Operator {
-                        name: std::env::var("USER").unwrap_or_else(|_| "unknown".into()),
-                    },
-                    "disable_identity",
-                    serde_json::json!({"identity_id": ident.id.to_string(), "username": username.as_str()}),
-                    None,
-                )
+                .set_identity_state_as(actor, &ident, IdentityState::Disabled)
                 .await?;
 
             println!("Identity {} disabled, all sessions revoked.", username);
@@ -161,19 +152,11 @@ pub async fn identity(cmd: IdentityCommand, engine: Arc<Engine>) -> anyhow::Resu
             let ident = engine
                 .get_identity_by_username(directory_id, &username)
                 .await?;
+            let actor = pyratite_engine::audit::AuditActor::Operator {
+                name: std::env::var("USER").unwrap_or_else(|_| "unknown".into()),
+            };
             engine
-                .set_identity_state(ident.id, IdentityState::Active)
-                .await?;
-
-            engine
-                .audit(
-                    pyratite_engine::audit::AuditActor::Operator {
-                        name: std::env::var("USER").unwrap_or_else(|_| "unknown".into()),
-                    },
-                    "enable_identity",
-                    serde_json::json!({"identity_id": ident.id.to_string(), "username": username.as_str()}),
-                    None,
-                )
+                .set_identity_state_as(actor, &ident, IdentityState::Active)
                 .await?;
 
             println!("Identity {} enabled.", username);

@@ -246,26 +246,42 @@ impl Engine {
         id: &str,
         proof: crate::PasswordProof,
     ) -> Result<(), AuthError> {
-        let mut conn = self.conn().await?;
+        use crate::schema::credential_totp;
+        use diesel_async::scoped_futures::ScopedFutureExt;
 
-        let changed = diesel::update(
-            login_flow::table
-                .find(id)
-                .filter(login_flow::state.eq("created")),
-        )
-        .set((
-            login_flow::state.eq("awaiting_totp"),
-            login_flow::identity_id.eq(proof.id.as_uuid().db()),
-            login_flow::password_version.eq(proof.version),
-        ))
-        .execute(&mut conn)
+        crate::db::transaction(&mut *self.conn().await?, |conn| {
+            async move {
+                crate::factor::lock_totp_flows(conn, proof.id).await?;
+                // Removal may have committed since the browser checked has_totp.
+                let confirmed = credential_totp::table
+                    .find(proof.id.as_uuid().db())
+                    .filter(credential_totp::confirmed_at.is_not_null());
+                if !diesel::select(diesel::dsl::exists(confirmed))
+                    .get_result::<bool>(conn)
+                    .await?
+                {
+                    return Err(AuthError::InvalidToken);
+                }
+                let changed = diesel::update(
+                    login_flow::table
+                        .find(id)
+                        .filter(login_flow::state.eq("created")),
+                )
+                .set((
+                    login_flow::state.eq("awaiting_totp"),
+                    login_flow::identity_id.eq(proof.id.as_uuid().db()),
+                    login_flow::password_version.eq(proof.version),
+                ))
+                .execute(conn)
+                .await?;
+                if changed == 0 {
+                    return Err(AuthError::InvalidToken);
+                }
+                Ok(())
+            }
+            .scope_boxed()
+        })
         .await
-        .map_err(|e| AuthError::Internal(e.into()))?;
-
-        if changed == 0 {
-            return Err(AuthError::InvalidToken);
-        }
-        Ok(())
     }
 
     pub async fn record_flow_error(&self, id: &str, error: &str) -> Result<(), AuthError> {

@@ -522,10 +522,6 @@ mod tests {
             .await
             .unwrap();
         engine
-            .set_flow_awaiting_totp(&multi.id, second)
-            .await
-            .unwrap();
-        engine
             .set_password(
                 identity.id,
                 &Password::new("replacement test password".to_owned().into()).unwrap(),
@@ -580,6 +576,11 @@ mod tests {
         let now = Utc::now().timestamp() as u64;
         engine
             .confirm_totp(identity.id, &totp.generate(now))
+            .await
+            .unwrap();
+        // Even a late transition with an old password proof must fail at completion.
+        engine
+            .set_flow_awaiting_totp(&multi.id, second)
             .await
             .unwrap();
         let code = totp.generate(now + 30);

@@ -296,7 +296,7 @@ impl Service {
 
     /// Turns on TOTP; returns the authenticator and the time step of the code
     /// it used.
-    async fn turn_on_totp(&self, id: &str) -> (totp_rs::TOTP, u64) {
+    async fn turn_on_totp(&self, id: &str, seen: &mut usize) -> (totp_rs::TOTP, u64) {
         let id = IdentityId::from_uuid(id.parse().unwrap());
         let engine = self.provider.engine();
         let secret = engine.begin_totp_enrollment(id).await.unwrap().secret_base32;
@@ -305,6 +305,11 @@ impl Service {
             totp_rs::TOTP::new_unchecked(totp_rs::Algorithm::SHA1, 6, 1, 30, secret, None, "".into());
         let step = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() / 30;
         engine.confirm_totp(id, &totp.generate(step * 30)).await.unwrap();
+        let entries = self.new_entries(*seen).await;
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, "totp_enrolled");
+        assert_eq!(entries[0].1, json!({"type": "identity", "id": id}));
+        *seen += 1;
         (totp, step)
     }
 }
@@ -366,7 +371,7 @@ async fn actions_through_the_service_api_are_recorded_under_the_service() {
     s.assert_entry(&mut seen, "unlink_identity", Some(&ada)).await;
 
     // The code step completes the same login.
-    let (totp, step) = s.turn_on_totp(&ada).await;
+    let (totp, step) = s.turn_on_totp(&ada, &mut seen).await;
     let (_, pending) = s.sign_in("ada", PASSWORD).await;
     assert_eq!(pending["error"], "totp_required");
     let body = json!({"login_token": pending["login_token"], "code": totp.generate((step + 1) * 30)});
@@ -397,7 +402,7 @@ async fn failed_logins_through_a_service_are_recorded_up_to_a_limit() {
     assert_eq!(entry.3, failed("password", "invalid_credentials"));
 
     // A correct password still waiting for its code has not failed.
-    s.turn_on_totp(&ada).await;
+    s.turn_on_totp(&ada, &mut seen).await;
     let (_, pending) = s.sign_in("ada", PASSWORD).await;
     let body = json!({"login_token": pending["login_token"], "code": "wrong"});
     assert_eq!(s.send("POST", "/authenticate/totp", body).await.0, StatusCode::UNAUTHORIZED);
@@ -468,4 +473,70 @@ async fn the_embedded_provider_records_revocations_and_profile_updates() {
         assert_eq!(entry.2["identity_id"], ada);
         assert_eq!(entry.3, Some(detail));
     }
+}
+
+#[tokio::test]
+#[cfg_attr(
+    feature = "postgres",
+    ignore = "requires PostgreSQL with CREATE DATABASE"
+)]
+async fn failed_audit_rolls_back_account_changes() {
+    let s = Service::new().await;
+    let ada = s.identity("ada").await;
+    let id = IdentityId::from_uuid(ada.parse().unwrap());
+    let (_, login) = s.sign_in("ada", PASSWORD).await;
+    let token = pyratite_engine::SessionToken::from_raw(login["token"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        s.link(&ada, "existing", Some(true)).await.0,
+        StatusCode::CREATED
+    );
+
+    // Only the final write fails. Neither API should expose partial changes.
+    s.sql("ALTER TABLE pyratite.audit_log RENAME TO audit_log_away");
+    let failed = StatusCode::INTERNAL_SERVER_ERROR;
+    assert_eq!(s.register("new-user").await.0, failed);
+    let signup = json!({"identifier": "bob", "password": PASSWORD, "display_name": "Bob"});
+    assert_eq!(
+        s.send("POST", "/register-and-authenticate", signup).await.0,
+        failed
+    );
+    assert_eq!(s.link_login("new-link", "carol").await.0, failed);
+    assert_eq!(s.link_login("existing", "ignored").await.0, failed);
+    assert_eq!(s.count("SELECT count(*) FROM pyratite.identity"), 1);
+    assert_eq!(s.count("SELECT count(*) FROM pyratite.session"), 1);
+
+    let links = format!("/identities/{ada}/links");
+    let body = json!({"provider": "email", "subject": "existing"});
+    assert_eq!(s.send("DELETE", &links, body).await.0, failed);
+    assert_eq!(s.link(&ada, "other", Some(true)).await.0, failed);
+    let remaining = s.provider.identity_links(id).await.unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].subject, "existing");
+
+    let profile = format!("/identities/{ada}/profile");
+    let patch = json!({"display_name": "New", "avatar_url": "https://example.org/avatar"});
+    assert_eq!(s.send("PATCH", &profile, patch).await.0, failed);
+    let original = s.provider.identity(id).await.unwrap();
+    assert_eq!(original.display_name, "ada");
+    assert!(original.avatar_url.is_none());
+
+    let body = json!({"token": login["token"]});
+    assert_eq!(
+        s.send("POST", "/sessions/revoke", body.clone()).await.0,
+        failed
+    );
+    let all = format!("/identities/{ada}/revoke-sessions");
+    assert_eq!(s.send("POST", &all, json!({})).await.0, failed);
+    assert!(s.provider.revoke_session(&token).await.is_err());
+    assert!(s.provider.revoke_all_sessions(id).await.is_err());
+    s.provider.engine().verify_session(&token).await.unwrap();
+
+    s.sql("ALTER TABLE pyratite.audit_log_away RENAME TO audit_log");
+    let mut seen = s.new_entries(0).await.len();
+    assert_eq!(
+        s.send("POST", "/sessions/revoke", body).await.0,
+        StatusCode::NO_CONTENT
+    );
+    s.assert_entry(&mut seen, "revoke_session", Some(&ada))
+        .await;
 }

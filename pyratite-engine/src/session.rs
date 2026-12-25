@@ -1,3 +1,5 @@
+use crate::DirectCaller;
+use serde_json::json;
 use std::time::Duration;
 use crate::db::ToDb;
 
@@ -35,12 +37,32 @@ impl Engine {
         directory_id: uuid::Uuid,
         req: RegisterRequest,
     ) -> Result<Identity, AuthError> {
+        self.create_identity_with_password_as(None, directory_id, req)
+            .await
+    }
+
+    /// Like [`Self::create_identity_with_password`], recording the caller in the same transaction when supplied.
+    pub async fn create_identity_with_password_as(
+        &self,
+        caller: Option<DirectCaller>,
+        directory_id: uuid::Uuid,
+        req: RegisterRequest,
+    ) -> Result<Identity, AuthError> {
         let hash = self.hash_password(&req.password)?;
         crate::db::transaction::<_, AuthError, _>(&mut *self.conn().await?, |conn| {
             async move {
                 let identity =
                     insert_identity(conn, directory_id, &req.username, &req.display_name).await?;
                 insert_password(conn, identity.id, &hash).await?;
+                DirectCaller::record(
+                    caller,
+                    conn,
+                    identity.id,
+                    "register",
+                    json!({"identity_id": identity.id}),
+                    None,
+                )
+                .await?;
                 Ok(identity)
             }
             .scope_boxed()
@@ -57,6 +79,17 @@ impl Engine {
         directory_id: uuid::Uuid,
         req: RegisterRequest,
     ) -> Result<IssuedSession, AuthError> {
+        self.create_identity_and_session_in_directory_as(None, directory_id, req)
+            .await
+    }
+
+    /// Like [`Self::create_identity_and_session_in_directory`], recording the caller in the same transaction when supplied.
+    pub async fn create_identity_and_session_in_directory_as(
+        &self,
+        caller: Option<DirectCaller>,
+        directory_id: uuid::Uuid,
+        req: RegisterRequest,
+    ) -> Result<IssuedSession, AuthError> {
         let hash = self.hash_password(&req.password)?;
         let ttl = self.session_ttl;
         let mut conn = self.conn().await?;
@@ -65,7 +98,17 @@ impl Engine {
             async move {
                 let identity = insert_identity(conn, directory_id, &req.username, &req.display_name).await?;
                 insert_password(conn, identity.id, &hash).await?;
-                mint_session_conn(conn, identity, AuthMethod::Password, ttl).await
+                let issued = mint_session_conn(conn, identity, AuthMethod::Password, ttl).await?;
+                DirectCaller::record(
+                    caller,
+                    conn,
+                    issued.session.identity.id,
+                    "register_and_authenticate",
+                    json!({"session_id": issued.session.id}),
+                    None,
+                )
+                .await?;
+                Ok(issued)
             }
             .scope_boxed()
         })
@@ -92,6 +135,32 @@ impl Engine {
         revoke_session_conn(&mut *self.conn().await?, token).await
     }
 
+    /// Record a revocation exactly once, in the transaction that ends the session.
+    pub async fn revoke_session_as(
+        &self,
+        caller: DirectCaller,
+        token: &SessionToken,
+    ) -> Result<(), AuthError> {
+        crate::db::transaction(&mut *self.conn().await?, |conn| {
+            async move {
+                if let Some((session, identity)) = revoke_session_conn(conn, token).await? {
+                    DirectCaller::record(
+                        Some(caller),
+                        conn,
+                        identity,
+                        "revoke_session",
+                        json!({"session_id": session, "identity_id": identity}),
+                        None,
+                    )
+                    .await?;
+                }
+                Ok(())
+            }
+            .scope_boxed()
+        })
+        .await
+    }
+
     /// "Log this person out everywhere" — which includes their OAuth grants.
     ///
     /// The cascade to refresh tokens is not incidental: an OAuth grant is
@@ -102,18 +171,34 @@ impl Engine {
     /// one transaction; the returned count is sessions, which is what every
     /// existing caller reports, and 0 for an identity that does not exist.
     pub async fn revoke_all_sessions(&self, identity_id: IdentityId) -> Result<u64, AuthError> {
+        self.revoke_all_sessions_as(None, identity_id).await
+    }
+
+    /// Like [`Self::revoke_all_sessions`], recording the caller in the same transaction when supplied.
+    pub async fn revoke_all_sessions_as(
+        &self,
+        caller: Option<DirectCaller>,
+        identity_id: IdentityId,
+    ) -> Result<u64, AuthError> {
         let mut conn = self.conn().await?;
         let identity_uuid = *identity_id.as_uuid();
 
         crate::db::transaction::<_, AuthError, _>(&mut *conn, |conn| {
             async move {
-                match crate::identity::lock_identity(conn, identity_uuid).await {
-                    Err(AuthError::NotFound) => return Ok(0),
-                    other => other?,
-                }
-                let affected = revoke_identity_sessions(conn, identity_uuid).await?;
-                crate::oauth::revoke_identity_tokens(conn, identity_uuid).await?;
-                crate::oauth::remove_pending_grants(conn, identity_uuid, None).await?;
+                let affected = match crate::identity::lock_identity(conn, identity_uuid).await {
+                    Err(AuthError::NotFound) => 0,
+                    Err(e) => return Err(e),
+                    Ok(()) => revoke_all_conn(conn, identity_uuid).await?,
+                };
+                DirectCaller::record(
+                    caller,
+                    conn,
+                    identity_id,
+                    "revoke_all_sessions",
+                    json!({"identity_id": identity_id}),
+                    Some(json!({"sessions_revoked": affected})),
+                )
+                .await?;
                 Ok(affected)
             }
             .scope_boxed()
@@ -205,6 +290,14 @@ impl Engine {
         })
         .await
     }
+}
+
+/// The identity must already be locked for update.
+pub(crate) async fn revoke_all_conn(conn: &mut DbConn, id: uuid::Uuid) -> Result<u64, AuthError> {
+    let affected = revoke_identity_sessions(conn, id).await?;
+    crate::oauth::revoke_identity_tokens(conn, id).await?;
+    crate::oauth::remove_pending_grants(conn, id, None).await?;
+    Ok(affected)
 }
 
 pub(crate) async fn revoke_session_conn(

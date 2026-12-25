@@ -40,11 +40,10 @@ pub struct RotatedRefresh {
 
 /// How a rotation transaction ended. Anything but an `Err` commits: an
 /// ineligible client's grant revocation must survive, so it is not reported
-/// as an error from inside the transaction. A replay has written nothing; its
-/// family is ended next, under a lock this transaction cannot take.
+/// as an error from inside the transaction. The same applies to replay revocation.
 enum Rotation {
     Rotated(RotatedRefresh),
-    Replayed { family_id: Uuid, identity_id: Uuid },
+    Replayed(Uuid),
     Ineligible,
 }
 
@@ -204,7 +203,12 @@ impl Engine {
 
                     // Whoever revokes the identity's tokens under its lock
                     // either sees the successor written below or is seen here.
-                    lock_grant_owner(conn, owner_id).await?;
+                    // Take the exclusive lock up front. A replay must end its family
+                    // in this transaction, without upgrading a shared lock.
+                    crate::identity::lock_identity(conn, owner_id).await.map_err(|e| match e {
+                        AuthError::NotFound => AuthError::InvalidToken,
+                        other => other,
+                    })?;
 
                     let row: OauthRefreshTokenRow = crate::db::lock!(for_update, oauth_refresh_token::table
                         .find(&token_hash)
@@ -218,13 +222,8 @@ impl Engine {
                         })?;
 
                     if row.consumed_at.is_some() {
-                        // Reuse. The caller ends the family: that takes the
-                        // owner's lock exclusively, and two replays upgrading
-                        // the shared one held here would deadlock.
-                        return Ok(Rotation::Replayed {
-                            family_id: row.family_id,
-                            identity_id: row.identity_id,
-                        });
+                        revoke_family(conn, row.family_id).await?;
+                        return Ok(Rotation::Replayed(row.family_id));
                     }
 
                     if row.client_id != client_id
@@ -291,11 +290,7 @@ impl Engine {
         match outcome {
             Rotation::Rotated(rotated) => Ok(rotated),
             Rotation::Ineligible => Err(AuthError::Forbidden),
-            Rotation::Replayed {
-                family_id,
-                identity_id,
-            } => {
-                end_family(&mut conn, identity_id, family_id).await?;
+            Rotation::Replayed(family_id) => {
                 tracing::warn!(
                     %family_id,
                     client_id = %owner,

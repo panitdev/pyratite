@@ -104,24 +104,6 @@ impl EmbeddedProvider {
         Arc::clone(&self.engine)
     }
 
-    /// An audit entry for a call by the application that embeds this provider.
-    /// It cannot say who asked, so the entry names the identity concerned, as
-    /// this provider's other entries do, and marks the call.
-    async fn audit_call(
-        &self,
-        id: IdentityId,
-        action: &str,
-        subject: serde_json::Value,
-        detail: Option<(&str, serde_json::Value)>,
-    ) -> Result<(), AuthError> {
-        let mut details = serde_json::json!({ "caller": "provider" });
-        if let Some((key, value)) = detail {
-            details[key] = value;
-        }
-        let actor = pyratite_engine::audit::AuditActor::Identity { id: id.to_string() };
-        self.engine.audit(actor, action, subject, Some(details)).await
-    }
-
     /// Resolve a registration identifier to its directory and username. An
     /// unknown or unverified domain, or a bare name with bare identifiers
     /// disabled, is `NotFound`, as in the service API.
@@ -161,26 +143,15 @@ impl AuthProvider for EmbeddedProvider {
     }
 
     async fn revoke_session(&self, token: &SessionToken) -> Result<(), AuthError> {
-        if let Some((session, identity)) = self.engine.end_session(token).await? {
-            let subject = serde_json::json!({
-                "session_id": session.to_string(),
-                "identity_id": identity.to_string(),
-            });
-            self.audit_call(identity, "revoke_session", subject, None).await?;
-        }
-        Ok(())
+        self.engine
+            .revoke_session_as(DirectCaller::Provider, token)
+            .await
     }
 
     async fn revoke_all_sessions(&self, id: IdentityId) -> Result<u64, AuthError> {
-        let revoked = self.engine.revoke_all_sessions(id).await?;
-        self.audit_call(
-            id,
-            "revoke_all_sessions",
-            serde_json::json!({ "identity_id": id.to_string() }),
-            Some(("sessions_revoked", revoked.into())),
-        )
-        .await?;
-        Ok(revoked)
+        self.engine
+            .revoke_all_sessions_as(Some(DirectCaller::Provider), id)
+            .await
     }
 
     async fn identity(&self, id: IdentityId) -> Result<Identity, AuthError> {
@@ -201,36 +172,16 @@ impl AuthProvider for EmbeddedProvider {
         id: IdentityId,
         patch: ProfilePatch,
     ) -> Result<Identity, AuthError> {
-        let identity = self.engine.update_profile(id, &patch).await?;
-        self.audit_call(
-            id,
-            "update_profile",
-            serde_json::json!({ "identity_id": id.to_string() }),
-            Some(("fields", patch.fields().into())),
-        )
-        .await?;
-        Ok(identity)
+        self.engine
+            .update_profile_as(Some(DirectCaller::Provider), id, &patch)
+            .await
     }
 
     async fn register(&self, req: RegisterRequest) -> Result<Identity, AuthError> {
         let (directory_id, req) = self.resolve_registration(req).await?;
-        let identity = self
-            .engine
-            .create_identity_with_password(directory_id, req)
-            .await?;
-
         self.engine
-            .audit(
-                pyratite_engine::audit::AuditActor::Identity {
-                    id: identity.id.to_string(),
-                },
-                "register",
-                serde_json::json!({ "identity_id": identity.id.to_string() }),
-                None,
-            )
-            .await?;
-
-        Ok(identity)
+            .create_identity_with_password_as(Some(DirectCaller::Provider), directory_id, req)
+            .await
     }
 
     async fn register_and_authenticate(
@@ -238,23 +189,13 @@ impl AuthProvider for EmbeddedProvider {
         req: RegisterRequest,
     ) -> Result<IssuedSession, AuthError> {
         let (directory_id, req) = self.resolve_registration(req).await?;
-        let issued = self
-            .engine
-            .create_identity_and_session_in_directory(directory_id, req)
-            .await?;
-
         self.engine
-            .audit(
-                pyratite_engine::audit::AuditActor::Identity {
-                    id: issued.session.identity.id.to_string(),
-                },
-                "register_and_authenticate",
-                serde_json::json!({ "session_id": issued.session.id.to_string() }),
-                None,
+            .create_identity_and_session_in_directory_as(
+                Some(DirectCaller::Provider),
+                directory_id,
+                req,
             )
-            .await?;
-
-        Ok(issued)
+            .await
     }
 
     async fn authenticate_password(
@@ -293,36 +234,16 @@ impl AuthProvider for EmbeddedProvider {
         subject: &str,
         seed: &LinkSeed,
     ) -> Result<LinkAuth, AuthError> {
-        let auth = self
-            .engine
-            .authenticate_by_link_identifier(
+        self.engine
+            .authenticate_by_link_identifier_as(
+                Some(DirectCaller::Provider),
                 provider,
                 subject,
                 &seed.identifier,
                 &seed.display_name,
                 self.bare_identifier_directory,
             )
-            .await?;
-
-        self.engine
-            .audit(
-                pyratite_engine::audit::AuditActor::Identity {
-                    id: auth.issued.session.identity.id.to_string(),
-                },
-                if auth.created {
-                    "register_by_link"
-                } else {
-                    "authenticate_by_link"
-                },
-                serde_json::json!({
-                    "session_id": auth.issued.session.id.to_string(),
-                    "provider": provider,
-                }),
-                None,
-            )
-            .await?;
-
-        Ok(auth)
+            .await
     }
 
     async fn link_identity(
@@ -332,27 +253,15 @@ impl AuthProvider for EmbeddedProvider {
         subject: &str,
         verified: bool,
     ) -> Result<IdentityLink, AuthError> {
-        let link = self
-            .engine
-            .link_identity(identity_id, provider, subject, verified)
-            .await?;
-
         self.engine
-            .audit(
-                pyratite_engine::audit::AuditActor::Identity {
-                    id: identity_id.to_string(),
-                },
-                "link_identity",
-                serde_json::json!({
-                    "provider": provider,
-                    "subject": subject,
-                    "verified": link.is_verified(),
-                }),
-                None,
+            .link_identity_as(
+                Some(DirectCaller::Provider),
+                identity_id,
+                provider,
+                subject,
+                verified,
             )
-            .await?;
-
-        Ok(link)
+            .await
     }
 
     async fn identity_links(
@@ -369,24 +278,8 @@ impl AuthProvider for EmbeddedProvider {
         subject: &str,
     ) -> Result<(), AuthError> {
         self.engine
-            .unlink_identity(identity_id, provider, subject)
-            .await?;
-
-        self.engine
-            .audit(
-                pyratite_engine::audit::AuditActor::Identity {
-                    id: identity_id.to_string(),
-                },
-                "unlink_identity",
-                serde_json::json!({
-                    "provider": provider,
-                    "subject": subject,
-                }),
-                None,
-            )
-            .await?;
-
-        Ok(())
+            .unlink_identity_as(Some(DirectCaller::Provider), identity_id, provider, subject)
+            .await
     }
 
     async fn run_maintenance(&self) -> Result<(), AuthError> {

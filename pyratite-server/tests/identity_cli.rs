@@ -340,6 +340,71 @@ async fn a_disabled_account_can_be_cleared_and_handed_back() {
         .unwrap();
 }
 
+#[cfg(feature = "postgres")]
+async fn wait_for_blocked(conn: &mut test_db::Conn, wanted: i64) {
+    let blocked = "SELECT count(*) FROM pg_stat_activity \
+                       WHERE datname = current_database() AND wait_event_type = 'Lock'";
+    for _ in 0..200 {
+        if test_db::count(conn, blocked) == wanted {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("expected {wanted} blocked transactions");
+}
+
+/// Freeze removal while it locks the original waiting flow. Neither a new
+/// direct login nor a browser transition can enter the old challenge then.
+#[cfg(feature = "postgres")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires PostgreSQL with CREATE DATABASE"]
+async fn removal_serializes_new_totp_challenges() {
+    let s = Arc::new(Setup::new().await);
+    s.totp().await;
+    s.flow_awaiting_code().await;
+    let (flow, _) = s.flow().await;
+    let (_, proof) = s
+        .engine
+        .verify_login_password_in_directory(
+            Some(s.alice.directory_id),
+            &s.alice.username,
+            &password(PASSWORD),
+        )
+        .await
+        .unwrap();
+
+    let (mut holder, mut watcher) = (s.db.conn(), s.db.conn());
+    test_db::exec(
+        &mut holder,
+        "BEGIN; SELECT id FROM pyratite.login_flow WHERE state = 'awaiting_totp' FOR UPDATE",
+    );
+    let removal = s.command(&["remove-totp", "alice"]).spawn().unwrap();
+    wait_for_blocked(&mut watcher, 1).await;
+    let browser = tokio::spawn({
+        let engine = s.engine.clone();
+        async move { engine.set_flow_awaiting_totp(&flow, proof).await }
+    });
+    let direct = tokio::spawn({
+        let s = s.clone();
+        async move { s.sign_in().await }
+    });
+    wait_for_blocked(&mut watcher, 3).await;
+    test_db::exec(&mut holder, "COMMIT");
+    assert!(removal.wait_with_output().unwrap().status.success());
+    assert!(matches!(
+        browser.await.unwrap(),
+        Err(AuthError::InvalidToken)
+    ));
+    direct.await.unwrap().unwrap();
+    assert_eq!(
+        test_db::count(
+            &mut watcher,
+            "SELECT count(*) FROM pyratite.login_flow WHERE state = 'awaiting_totp'"
+        ),
+        0
+    );
+}
+
 /// A removal and a login that overlap, in both orders. Writing the audit entry
 /// is the last step of each, so holding that table stops the first one with
 /// all its locks taken, and the second one behind it.
@@ -352,18 +417,6 @@ async fn a_removal_and_a_login_in_progress_wait_for_each_other() {
         Passphrase,
         Recover,
         Totp,
-    }
-
-    async fn wait_for_blocked(conn: &mut test_db::Conn, wanted: i64) {
-        let blocked = "SELECT count(*) FROM pg_stat_activity \
-                       WHERE datname = current_database() AND wait_event_type = 'Lock'";
-        for _ in 0..200 {
-            if test_db::count(conn, blocked) == wanted {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        }
-        panic!("expected {wanted} blocked transactions");
     }
 
     for kind in [Kind::Passphrase, Kind::Recover, Kind::Totp] {
@@ -426,4 +479,37 @@ async fn a_removal_and_a_login_in_progress_wait_for_each_other() {
             assert_eq!(s.removals().await.len(), 1, "{case}");
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    feature = "postgres",
+    ignore = "requires PostgreSQL with CREATE DATABASE"
+)]
+async fn failed_operator_audit_preserves_account_state_and_sessions() {
+    let s = Setup::new().await;
+    let fail = || {
+        test_db::exec(
+            &mut s.db.conn(),
+            "ALTER TABLE pyratite.audit_log RENAME TO audit_log_away",
+        )
+    };
+    let restore = || {
+        test_db::exec(
+            &mut s.db.conn(),
+            "ALTER TABLE pyratite.audit_log_away RENAME TO audit_log",
+        )
+    };
+    fail();
+    s.refused(&["disable", "alice"]);
+    s.engine.verify_session(&s.session.token).await.unwrap();
+    restore();
+    s.ok(&["disable", "alice"]);
+    fail();
+    s.refused(&["enable", "alice"]);
+    let identity = s.engine.get_identity(s.alice.id).await.unwrap();
+    assert_eq!(identity.state, pyratite_engine::IdentityState::Disabled);
+    restore();
+    s.ok(&["enable", "alice"]);
+    assert!(s.engine.verify_session(&s.session.token).await.is_err());
 }

@@ -39,6 +39,36 @@ const FAILED_LOGIN_WINDOW: std::time::Duration = std::time::Duration::from_secs(
 const SERVICE_PREFIX: &str = "service:";
 
 impl DirectCaller {
+    /// Record a trusted API operation using the connection that made the change.
+    pub(crate) async fn record(
+        caller: Option<Self>,
+        conn: &mut crate::db::DbConn,
+        identity: IdentityId,
+        action: &str,
+        mut subject: serde_json::Value,
+        mut detail: Option<serde_json::Value>,
+    ) -> Result<(), AuthError> {
+        let Some(caller) = caller else { return Ok(()) };
+        let actor = match caller {
+            Self::Provider => {
+                if matches!(
+                    action,
+                    "revoke_session" | "revoke_all_sessions" | "update_profile"
+                ) {
+                    detail.get_or_insert_with(|| json!({}))["caller"] = json!("provider");
+                }
+                AuditActor::Identity {
+                    id: identity.to_string(),
+                }
+            }
+            Self::Service(id) => {
+                subject["identity_id"] = json!(identity);
+                service_actor(conn, id).await?
+            }
+        };
+        audit_conn(conn, actor, action, subject, detail).await
+    }
+
     fn key(&self) -> String {
         match self {
             Self::Provider => "provider".into(),
@@ -120,6 +150,7 @@ impl Engine {
         // password change or a TOTP confirmation since the check above counts.
         let outcome = crate::db::transaction(&mut *self.conn().await?, |conn| {
             async move {
+                crate::factor::lock_totp_flows(conn, id).await?;
                 let row = crate::db::lock!(for_update, identity::table
                     .inner_join(address::table)
                     .filter(identity::id.eq(id.as_uuid().db()))

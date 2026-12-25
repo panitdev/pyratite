@@ -8,6 +8,8 @@
 //! looking at a signup or a returning user.
 
 use chrono::Utc;
+use crate::DirectCaller;
+use serde_json::json;
 use crate::db::ToDb;
 use diesel::prelude::*;
 use diesel_async::scoped_futures::ScopedFutureExt;
@@ -42,11 +44,28 @@ impl Engine {
         subject: &str,
         seed: &LinkSeed,
     ) -> Result<LinkAuth, AuthError> {
-        if let Some(issued) = self.authenticate_existing_link(provider, subject).await? {
+        self.authenticate_by_link_as(None, provider, subject, seed)
+            .await
+    }
+
+    async fn authenticate_by_link_as(
+        &self,
+        caller: Option<DirectCaller>,
+        provider: &str,
+        subject: &str,
+        seed: &LinkSeed,
+    ) -> Result<LinkAuth, AuthError> {
+        if let Some(issued) = self
+            .authenticate_existing_link_as(caller, provider, subject)
+            .await?
+        {
             return Ok(LinkAuth::new(issued, false));
         }
 
-        match self.create_identity_with_link(provider, subject, seed).await {
+        match self
+            .create_identity_with_link(caller, provider, subject, seed)
+            .await
+        {
             Ok(issued) => Ok(LinkAuth::new(issued, true)),
             // Lost the race for this subject. Note the arm is keyed on the
             // link's own field: `insert_identity` reports a username clash as
@@ -56,11 +75,14 @@ impl Engine {
             Err(AuthError::Validation(ValidationError::Field {
                 field: LINK_CONFLICT_FIELD,
                 ..
-            })) => match self.authenticate_existing_link(provider, subject).await? {
+            })) => match self
+                .authenticate_existing_link_as(caller, provider, subject)
+                .await?
+            {
                 Some(issued) => Ok(LinkAuth::new(issued, false)),
                 // It went to an unverified link, which this one replaces.
                 None => self
-                    .create_identity_with_link(provider, subject, seed)
+                    .create_identity_with_link(caller, provider, subject, seed)
                     .await
                     .map(|issued| LinkAuth::new(issued, true)),
             },
@@ -77,10 +99,45 @@ impl Engine {
         provider: &str,
         subject: &str,
     ) -> Result<Option<IssuedSession>, AuthError> {
-        match self.resolve_verified_link(provider, subject).await? {
-            Some(identity) => self.mint_for(identity).await.map(Some),
-            None => Ok(None),
-        }
+        self.authenticate_existing_link_as(None, provider, subject)
+            .await
+    }
+
+    async fn authenticate_existing_link_as(
+        &self,
+        caller: Option<DirectCaller>,
+        provider: &str,
+        subject: &str,
+    ) -> Result<Option<IssuedSession>, AuthError> {
+        let ttl = self.session_ttl;
+        crate::db::transaction(&mut *self.conn().await?, |conn| {
+            async move {
+                let Some(id) = crate::db::lock!(
+                    for_share,
+                    identity_link::table
+                        .find((provider, subject))
+                        .filter(identity_link::verified_at.is_not_null())
+                        .select(identity_link::identity_id)
+                )
+                .first::<uuid::Uuid>(conn)
+                .await
+                .optional()?
+                else {
+                    return Ok(None);
+                };
+                crate::identity::lock_identity_shared(conn, id).await?;
+                let identity =
+                    crate::identity::get_identity_conn(conn, IdentityId::from_uuid(id)).await?;
+                if identity.state == IdentityState::Disabled {
+                    return Err(AuthError::IdentityDisabled);
+                }
+                issue_link_session(conn, caller, identity, provider, false, ttl)
+                    .await
+                    .map(Some)
+            }
+            .scope_boxed()
+        })
+        .await
     }
 
     /// [`Engine::authenticate_by_link`] for a seed that names the new identity
@@ -93,7 +150,31 @@ impl Engine {
         display_name: &str,
         bare_identifier_directory: Option<uuid::Uuid>,
     ) -> Result<LinkAuth, AuthError> {
-        if let Some(issued) = self.authenticate_existing_link(provider, subject).await? {
+        self.authenticate_by_link_identifier_as(
+            None,
+            provider,
+            subject,
+            identifier,
+            display_name,
+            bare_identifier_directory,
+        )
+        .await
+    }
+
+    /// Like [`Self::authenticate_by_link_identifier`], recording the caller in the same transaction when supplied.
+    pub async fn authenticate_by_link_identifier_as(
+        &self,
+        caller: Option<DirectCaller>,
+        provider: &str,
+        subject: &str,
+        identifier: &str,
+        display_name: &str,
+        bare_identifier_directory: Option<uuid::Uuid>,
+    ) -> Result<LinkAuth, AuthError> {
+        if let Some(issued) = self
+            .authenticate_existing_link_as(caller, provider, subject)
+            .await?
+        {
             return Ok(LinkAuth::new(issued, false));
         }
         let (directory_id, username) = self
@@ -105,7 +186,8 @@ impl Engine {
             username,
             display_name: display_name.to_string(),
         };
-        self.authenticate_by_link(provider, subject, &seed).await
+        self.authenticate_by_link_as(caller, provider, subject, &seed)
+            .await
     }
 
     /// Attach a link to an existing identity, or confirm one already attached
@@ -128,18 +210,48 @@ impl Engine {
         subject: &str,
         verified: bool,
     ) -> Result<IdentityLink, AuthError> {
+        self.link_identity_as(None, identity_id, provider, subject, verified)
+            .await
+    }
+
+    /// Like [`Self::link_identity`], recording the caller in the same transaction when supplied.
+    pub async fn link_identity_as(
+        &self,
+        caller: Option<DirectCaller>,
+        identity_id: IdentityId,
+        provider: &str,
+        subject: &str,
+        verified: bool,
+    ) -> Result<IdentityLink, AuthError> {
         let mut conn = self.conn().await?;
 
-        match insert_link(&mut conn, identity_id, provider, subject, verified).await {
-            // Someone inserted this subject between our read and our insert.
-            // Nothing here runs in a transaction, so the failed statement
-            // poisoned nothing: re-running lets the read branch decide whether
-            // this is an idempotent confirm or a genuine conflict.
-            Err(AuthError::Validation(ValidationError::Field {
-                field: LINK_CONFLICT_FIELD,
-                ..
-            })) => insert_link(&mut conn, identity_id, provider, subject, verified).await,
-            other => other,
+        // A unique conflict aborts the PostgreSQL transaction. Retry once
+        // in a fresh transaction to distinguish a concurrent insert from
+        // a link that really belongs to another identity.
+        let mut retry = true;
+        loop {
+            let result = crate::db::transaction(&mut *conn, |conn| {
+                async move {
+                    let link = insert_link(conn, identity_id, provider, subject, verified).await?;
+                    let subject = json!({
+                        "provider": provider,
+                        "subject": subject,
+                        "verified": link.is_verified(),
+                    });
+                    DirectCaller::record(caller, conn, identity_id, "link_identity", subject, None)
+                        .await?;
+                    Ok(link)
+                }
+                .scope_boxed()
+            })
+            .await;
+            match result {
+                Err(AuthError::Validation(ValidationError::Field {
+                    field: LINK_CONFLICT_FIELD,
+                    ..
+                })) if retry => retry = false,
+                other => return other,
+            }
         }
     }
 
@@ -171,21 +283,45 @@ impl Engine {
         provider: &str,
         subject: &str,
     ) -> Result<(), AuthError> {
+        self.unlink_identity_as(None, identity_id, provider, subject)
+            .await
+    }
+
+    /// Like [`Self::unlink_identity`], recording the caller in the same transaction when supplied.
+    pub async fn unlink_identity_as(
+        &self,
+        caller: Option<DirectCaller>,
+        identity_id: IdentityId,
+        provider: &str,
+        subject: &str,
+    ) -> Result<(), AuthError> {
         let mut conn = self.conn().await?;
 
-        let affected = diesel::delete(
-            identity_link::table
-                .find((provider, subject))
-                .filter(identity_link::identity_id.eq(identity_id.as_uuid().db())),
-        )
-        .execute(&mut conn)
+        crate::db::transaction(&mut *conn, |conn| {
+            async move {
+                let affected = diesel::delete(
+                    identity_link::table
+                        .find((provider, subject))
+                        .filter(identity_link::identity_id.eq(identity_id.as_uuid().db())),
+                )
+                .execute(conn)
+                .await?;
+                if affected == 0 {
+                    return Err(AuthError::NotFound);
+                }
+                DirectCaller::record(
+                    caller,
+                    conn,
+                    identity_id,
+                    "unlink_identity",
+                    json!({"provider": provider, "subject": subject}),
+                    None,
+                )
+                .await
+            }
+            .scope_boxed()
+        })
         .await
-        .map_err(|e| AuthError::Internal(e.into()))?;
-
-        if affected == 0 {
-            return Err(AuthError::NotFound);
-        }
-        Ok(())
     }
 
     /// The identity behind a *verified* link, or `None`. Unverified links are
@@ -222,6 +358,7 @@ impl Engine {
     /// Identity + link + session, or none of them.
     async fn create_identity_with_link(
         &self,
+        caller: Option<DirectCaller>,
         provider: &str,
         subject: &str,
         seed: &LinkSeed,
@@ -234,19 +371,38 @@ impl Engine {
             async move {
                 let identity = insert_identity(conn, directory_id, &seed.username, &seed.display_name).await?;
                 insert_link(conn, identity.id, provider, subject, true).await?;
-                mint_session_conn(conn, identity, AuthMethod::External, ttl).await
+                issue_link_session(conn, caller, identity, provider, true, ttl).await
             }
             .scope_boxed()
         })
         .await
     }
+}
 
-    async fn mint_for(&self, identity: Identity) -> Result<IssuedSession, AuthError> {
-        if identity.state == IdentityState::Disabled {
-            return Err(AuthError::IdentityDisabled);
-        }
-        self.mint_session(identity.id, AuthMethod::External).await
-    }
+async fn issue_link_session(
+    conn: &mut DbConn,
+    caller: Option<DirectCaller>,
+    identity: Identity,
+    provider: &str,
+    created: bool,
+    ttl: std::time::Duration,
+) -> Result<IssuedSession, AuthError> {
+    let issued = mint_session_conn(conn, identity, AuthMethod::External, ttl).await?;
+    let action = if created {
+        "register_by_link"
+    } else {
+        "authenticate_by_link"
+    };
+    DirectCaller::record(
+        caller,
+        conn,
+        issued.session.identity.id,
+        action,
+        json!({"session_id": issued.session.id, "provider": provider}),
+        None,
+    )
+    .await?;
+    Ok(issued)
 }
 
 /// The `field` an already-linked-elsewhere conflict reports under. Matched on
