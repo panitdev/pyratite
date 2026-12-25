@@ -74,10 +74,10 @@ pub struct ResourceServerConfig {
     pub resource_uri: String,
     /// Scopes every request to the guarded routes must carry.
     pub required_scopes: Vec<String>,
-    /// How long fetched signing keys are used before they must be fetched
-    /// again. This is also how long tokens keep verifying while the
-    /// authorization server cannot be reached, and how long a key it has
-    /// removed can still be accepted.
+    /// Signing key lifetime measured from the start of the JWKS request,
+    /// after metadata discovery. A response that arrives too late yields
+    /// HTTP 503. Zero disables caching while concurrent requests can still
+    /// share a single fetch.
     pub jwks_cache_ttl: Duration,
 }
 

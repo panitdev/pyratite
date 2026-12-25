@@ -41,7 +41,7 @@ pub(super) enum KeyError {
 }
 
 /// How a fetch ended. `None` while it runs.
-type Outcome = Option<Result<Keys, ()>>;
+type Outcome = Option<Result<(Keys, Instant), ()>>;
 
 pub(super) struct KeyCache {
     shared: Arc<Shared>,
@@ -115,7 +115,11 @@ impl KeyCache {
                 Err(_) => None,
             };
             match outcome {
-                Some(Ok(keys)) if contains(&keys, kid) => return Ok(keys),
+                // A waiter may resume long after the fetch completed.
+                Some(Ok((_, started))) if self.shared.expired(started) => {
+                    return Err(KeyError::Unavailable);
+                }
+                Some(Ok((keys, _))) if contains(&keys, kid) => return Ok(keys),
                 // A fetch that was already running may have read the keys
                 // before this one was published.
                 Some(Ok(_)) if joined => continue,
@@ -134,12 +138,11 @@ impl KeyCache {
         state.in_flight = Some(receiver.clone());
         let shared = Arc::clone(&self.shared);
         tokio::spawn(async move {
-            let started = Instant::now();
             let result = shared.fetch().await;
             let mut state = shared.lock();
             state.in_flight = None;
             let outcome = match result {
-                Ok(keys) => {
+                Ok((keys, started)) => {
                     let keys = Arc::new(keys);
                     state.cached = Some((Arc::clone(&keys), started));
                     state.failures = 0;
@@ -147,7 +150,7 @@ impl KeyCache {
                     if for_unknown_kid {
                         state.unknown_kid_fetch = Some(started);
                     }
-                    Ok(keys)
+                    Ok((keys, started))
                 }
                 Err(e) => {
                     let backoff = backoff(state.failures);
@@ -214,7 +217,12 @@ impl Shared {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    async fn fetch(&self) -> Result<Vec<Value>, anyhow::Error> {
+    // Zero disables reuse but still allows callers to share a live fetch.
+    fn expired(&self, started: Instant) -> bool {
+        !self.ttl.is_zero() && started.elapsed() >= self.ttl
+    }
+
+    async fn fetch(&self) -> Result<(Vec<Value>, Instant), anyhow::Error> {
         // The metadata document is the indirection: the JWKS URI is read from
         // it rather than assumed, so the AS can move the path.
         let metadata = self
@@ -228,8 +236,12 @@ impl Shared {
             .and_then(Value::as_str)
             .ok_or_else(|| anyhow::anyhow!("authorization server metadata has no jwks_uri"))?;
 
-        match self.get(jwks_uri).await?.get_mut("keys").map(Value::take) {
-            Some(Value::Array(keys)) => Ok(keys),
+        let started = Instant::now();
+        let mut document = self.get(jwks_uri).await?;
+        // Apply the same backoff as for other failed fetches.
+        anyhow::ensure!(!self.expired(started), "JWKS expired during retrieval");
+        match document.get_mut("keys").map(Value::take) {
+            Some(Value::Array(keys)) => Ok((keys, started)),
             _ => anyhow::bail!("the JWKS document has no keys array"),
         }
     }
@@ -266,6 +278,7 @@ mod tests {
         document: Mutex<Value>,
         up: AtomicBool,
         fetches: AtomicUsize,
+        metadata_delay: Mutex<Duration>,
         /// Each answer takes a permit.
         gate: Semaphore,
     }
@@ -278,6 +291,7 @@ mod tests {
                 document: Mutex::default(),
                 up: AtomicBool::new(true),
                 fetches: AtomicUsize::new(0),
+                metadata_delay: Mutex::default(),
                 gate: Semaphore::new(1_000),
             });
             upstream.publish(&["old"]);
@@ -285,6 +299,10 @@ mod tests {
                 .route(
                     "/.well-known/oauth-authorization-server",
                     get(|AppState(s): AppState<Arc<Self>>| async move {
+                        let delay = *s.metadata_delay.lock().unwrap();
+                        if !delay.is_zero() {
+                            advance(delay).await;
+                        }
                         Json(json!({ "jwks_uri": format!("{}/jwks", s.issuer) }))
                     }),
                 )
@@ -334,7 +352,7 @@ mod tests {
         }
     }
 
-    /// Moves the clock without waiting. Not for use while a fetch is running.
+    /// Moves the clock without waiting. Keep simulated HTTP delays below the client timeout.
     async fn advance(by: Duration) {
         tokio::time::pause();
         tokio::time::advance(by).await;
@@ -521,6 +539,54 @@ mod tests {
         upstream.arrived(2).await;
         upstream.release();
         assert_eq!(waiting.await.unwrap(), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn a_delayed_jwks_response_expires_for_every_waiter() {
+        let upstream = Upstream::start().await;
+        let ttl = Duration::from_secs(3);
+        let cache = upstream.cache(ttl);
+        upstream.hold();
+        let first = spawn_lookup(&cache, "old");
+        upstream.arrived(1).await;
+        let second = spawn_lookup(&cache, "old");
+        tokio::task::yield_now().await;
+        upstream.publish(&["new"]);
+        advance(ttl).await;
+        upstream.release();
+
+        assert_eq!(first.await.unwrap(), Err(KeyError::Unavailable));
+        assert_eq!(second.await.unwrap(), Err(KeyError::Unavailable));
+        assert_eq!(upstream.fetches.load(SeqCst), 1);
+        advance(MIN_BACKOFF).await;
+        assert_eq!(lookup(&cache, "new").await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn a_waiter_that_resumes_after_expiry_refuses_the_keys() {
+        let upstream = Upstream::start().await;
+        let cache = upstream.cache(TTL);
+        upstream.hold();
+        let mut waiting = std::pin::pin!(lookup(&cache, "old"));
+        tokio::select! {
+            result = &mut waiting => panic!("unexpected result: {result:?}"),
+            _ = upstream.arrived(1) => {}
+        }
+        upstream.release();
+        assert_eq!(lookup(&cache, "old").await, Ok(()));
+        advance(TTL).await;
+        assert_eq!(waiting.await, Err(KeyError::Unavailable));
+    }
+
+    #[tokio::test]
+    async fn metadata_latency_does_not_age_the_keys() {
+        let upstream = Upstream::start().await;
+        let ttl = Duration::from_secs(3);
+        let cache = upstream.cache(ttl);
+        *upstream.metadata_delay.lock().unwrap() = ttl;
+        assert_eq!(lookup(&cache, "old").await, Ok(()));
+        assert_eq!(lookup(&cache, "old").await, Ok(()));
+        assert_eq!(upstream.fetches.load(SeqCst), 1);
     }
 
     #[tokio::test]
