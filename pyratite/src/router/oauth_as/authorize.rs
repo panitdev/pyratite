@@ -538,11 +538,8 @@ pub(crate) fn resolve_scopes(
         return Ok(grantable);
     }
 
-    // `openid` is not a resource scope — it is a request for an ID token, and
-    // it never appears in `oauth_resource.scopes`. `email` is the resource's
-    // where the resource defines one.
     for scope in &requested {
-        if is_identity_scope(scope, resource) {
+        if is_identity_scope(scope) {
             continue;
         }
         if !grantable.contains(scope) {

@@ -15,8 +15,7 @@ use axum::{Form, Json};
 use serde::Deserialize;
 use serde_json::json;
 use pyratite_engine::oauth::{
-    EMAIL_SCOPE, OauthClient, OauthResource, RefreshGrant, client_may_use_resource,
-    is_identity_scope, verify_pkce,
+    EMAIL_SCOPE, OauthClient, RefreshGrant, client_may_use_resource, verify_pkce,
 };
 use pyratite_engine::{AuthError, AuthorizationCode, ClientSecret, RefreshToken};
 
@@ -217,7 +216,7 @@ async fn authorization_code_grant(
         }
     }
 
-    let registration = ensure_eligible(state, &client, grant.registration_id).await?;
+    ensure_eligible(state, &client, grant.registration_id).await?;
 
     let refresh_grant = RefreshGrant {
         client_id: grant.client_id.clone(),
@@ -233,7 +232,6 @@ async fn authorization_code_grant(
         state,
         &client,
         &refresh_grant,
-        is_identity_scope(EMAIL_SCOPE, &registration),
         &code,
         grant.nonce.as_deref(),
         issued_at,
@@ -343,12 +341,10 @@ async fn refresh_token_grant(
 
     // The rotation has committed a live successor; if no token can be handed
     // over, it must not outlive the failure.
-    let email_is_identity_scope = rotated.email_is_identity_scope;
     let response = match build_token_body(
         state,
         &client,
         &grant,
-        email_is_identity_scope,
         None,
         false,
         issued_at,
@@ -385,7 +381,7 @@ async fn ensure_eligible(
     state: &AsState,
     client: &OauthClient,
     registration_id: uuid::Uuid,
-) -> Result<OauthResource, OauthError> {
+) -> Result<(), OauthError> {
     let registration = state
         .engine
         .get_oauth_registration(registration_id)
@@ -398,7 +394,7 @@ async fn ensure_eligible(
             other => OauthError::from(other),
         })?;
     if client_may_use_resource(client, &registration, state.engine.eligibility_policy()) {
-        Ok(registration)
+        Ok(())
     } else {
         Err(OauthError::new(
             OauthErrorCode::InvalidTarget,
@@ -417,7 +413,6 @@ async fn issue_token_response(
     state: &AsState,
     client: &OauthClient,
     grant: &RefreshGrant,
-    email_is_identity_scope: bool,
     code: &AuthorizationCode,
     nonce: Option<&str>,
     issued_at: i64,
@@ -426,7 +421,6 @@ async fn issue_token_response(
         state,
         client,
         grant,
-        email_is_identity_scope,
         nonce,
         true,
         issued_at,
@@ -466,7 +460,6 @@ async fn build_token_body(
     state: &AsState,
     client: &OauthClient,
     grant: &RefreshGrant,
-    email_is_identity_scope: bool,
     nonce: Option<&str>,
     include_id_token: bool,
     issued_at: i64,
@@ -494,7 +487,7 @@ async fn build_token_body(
         &key,
         AccessTokenSpec {
             identity_claims: &identity_claims,
-            release_email: email_is_identity_scope && granted(EMAIL_SCOPE),
+            release_email: granted(EMAIL_SCOPE),
             issuer: state.issuer(),
             subject: &subject,
             audience: &grant.resource_uri,

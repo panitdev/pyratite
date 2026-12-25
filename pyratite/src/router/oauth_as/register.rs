@@ -31,7 +31,7 @@ use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use serde_json::json;
 use pyratite_engine::oauth::{
-    EMAIL_SCOPE, NewOauthClient, RegistrationSource, offers_scopes_to_dcr,
+    NewOauthClient, RegistrationSource, is_identity_scope, offers_scopes_to_dcr,
 };
 
 use super::AsState;
@@ -115,6 +115,7 @@ async fn run(
         .into_iter()
         .filter(offers_scopes_to_dcr)
         .flat_map(|r| r.scopes)
+        .filter(|scope| !is_identity_scope(scope))
         .collect();
 
     let requested: Vec<String> = body
@@ -126,14 +127,8 @@ async fn run(
     // Asking for scopes is asking for a ceiling; the registration records
     // which it was. Omitting them stores today's defaults as a snapshot only:
     // the client's effective scopes follow the target resource.
-    // A request that names only identity scopes (`openid`, `offline_access`)
-    // names no resource scope, so it is an omission too; so is an empty or
-    // whitespace-only `scope`. `email` is one unless a resource defines it.
-    let scope_ceiling_explicit = requested.iter().any(|s| match s.as_str() {
-        "openid" | "profile" | "offline_access" => false,
-        EMAIL_SCOPE => declared.contains(EMAIL_SCOPE),
-        _ => true,
-    });
+    // Identity scopes alone set no ceiling on resource scopes.
+    let scope_ceiling_explicit = requested.iter().any(|s| !is_identity_scope(s));
     let requested = if scope_ceiling_explicit {
         requested
     } else {

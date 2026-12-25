@@ -150,6 +150,7 @@ pub fn permitted_scopes(client: &OauthClient, resource: &OauthResource) -> Vec<S
     resource
         .scopes
         .iter()
+        .filter(|s| !is_identity_scope(s))
         .filter(|s| !client.scope_ceiling_explicit || client.scopes.iter().any(|c| c == *s))
         .cloned()
         .collect()
@@ -158,20 +159,9 @@ pub fn permitted_scopes(client: &OauthClient, resource: &OauthResource) -> Vec<S
 /// The scope that releases the identity's address to a client.
 pub const EMAIL_SCOPE: &str = "email";
 
-/// Whether `scope` at `resource` asks about the identity rather than for one
-/// of the resource's own scopes.
-///
-/// `openid`, `profile` and `offline_access` always do. A registration may
-/// have a scope of its own named `email`, and there the name keeps the
-/// resource's meaning and releases no address. An existing registration
-/// cannot add one, only drop it, which ends the grants that carry it. So a
-/// grant's `email` never changes meaning.
-pub fn is_identity_scope(scope: &str, resource: &OauthResource) -> bool {
-    match scope {
-        "openid" | "profile" | "offline_access" => true,
-        EMAIL_SCOPE => !resource.scopes.iter().any(|s| s == EMAIL_SCOPE),
-        _ => false,
-    }
+/// Scopes reserved by the authorization server across all resources.
+pub fn is_identity_scope(scope: &str) -> bool {
+    matches!(scope, "openid" | "profile" | "offline_access" | EMAIL_SCOPE)
 }
 
 /// Whether `scopes` are those of a sign-in: `openid`, with or without
@@ -394,6 +384,15 @@ mod tests {
             permitted_scopes(&c, &r),
             vec!["read".to_string(), "write".to_string()]
         );
+    }
+
+    #[test]
+    fn legacy_email_permissions_never_become_default_identity_scopes() {
+        let mut r = resource(ResourceSource::Service, false, vec![]);
+        r.scopes = vec!["read".into(), "email".into()];
+        let mut c = client(RegistrationSource::Dynamic, None);
+        c.scope_ceiling_explicit = false;
+        assert_eq!(permitted_scopes(&c, &r), ["read"]);
     }
 
     #[test]

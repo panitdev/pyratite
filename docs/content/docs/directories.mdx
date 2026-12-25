@@ -75,7 +75,7 @@ OAuth access tokens add `directory_id` and `address_id`, and with the `email` sc
 
 They are listed on the consent screen, and in the server metadata. A sign-in without a `resource` may ask for `openid`, `openid profile`, `openid email` or all three.
 
-A resource server that was registered with a scope of its own called `email` keeps it. For that resource, `email` has the resource's meaning and never releases the address; an app gets the address there with a separate `openid email` sign-in. A registered resource cannot add an `email` scope later.
+Pyratite reserves `openid`, `profile`, `email` and `offline_access` across all resources. Use a distinct name such as `mail:send` for a resource permission. Before upgrading, replace any resource-defined `email` scope and update clients to request the new name. Removing the old scope revokes grants that carry it.
 
 **Upgrading.** Earlier versions put the address in every access token and userinfo answer, and the profile claims in every ID token. An app that reads them must now ask for `email` or `profile`, and its users approve the new scope once. Tokens refreshed from an earlier grant no longer carry the address.
 

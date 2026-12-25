@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::json;
 use pyratite_engine::AuthError;
 use pyratite_engine::oauth::{
-    AuthorizationGrant, EMAIL_SCOPE, client_may_use_resource, is_identity_scope, redirect_destination,
+    AuthorizationGrant, EMAIL_SCOPE, client_may_use_resource, redirect_destination,
 };
 
 use super::AsState;
@@ -48,13 +48,10 @@ pub(crate) async fn get_consent_flow(
         .scopes
         .iter()
         .map(|scope| {
-            // A resource describes its own scopes, not the identity's
-            // `email`; the consent screen has the words for that.
-            let described = scope != EMAIL_SCOPE || !is_identity_scope(scope, &resource);
             let description = resource
                 .scope_descriptions
                 .get(scope)
-                .filter(|_| described)
+                .filter(|_| scope != EMAIL_SCOPE)
                 .and_then(|v| v.as_str())
                 .map(str::to_string);
             json!({ "scope": scope, "description": description })

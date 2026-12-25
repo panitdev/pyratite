@@ -1,5 +1,4 @@
-//! What the identity scopes `email` and `profile` release, and what happens
-//! where a resource has a scope of its own called `email`.
+//! Identity claims and reserved OAuth scopes.
 
 mod oauth_support;
 
@@ -223,75 +222,38 @@ async fn the_email_scope_is_shown_at_consent_and_in_discovery() {
 
 #[tokio::test]
 #[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
-async fn a_resource_keeps_its_own_email_scope() {
+async fn resources_cannot_register_or_add_email() {
     let s = setup().await;
     let service = s.h.engine.list_services().await.unwrap()[0].id;
     let own = format!("https://rs.oauth.test/own-{}", s.h.suffix);
-    s.h.engine
+    let result = s.h.engine
         .create_oauth_resource(
             &own,
             service,
             vec!["email".into(), "mcp:read".into()],
-            json!({ "email": "Send mail for you" }),
+            json!({}),
         )
-        .await
-        .unwrap();
-    let register = json!({ "redirect_uris": [CLIENT_REDIRECT], "scope": "email mcp:read" });
-    let registered = body_json(s.h.post_json("/oauth2/register", register, None).await).await;
-    let client = registered["client_id"].as_str().unwrap();
-    assert_eq!(registered["scope"], "email mcp:read");
+        .await;
+    assert!(matches!(
+        result,
+        Err(pyratite_engine::AuthError::Validation(
+            pyratite_engine::ValidationError::Field { field: "scopes", .. }
+        ))
+    ));
     assert_eq!(
-        s.consent_scopes(client, Some(&own), "email").await,
-        json!([{ "scope": "email", "description": "Send mail for you" }])
+        s.patch_scopes(&s.h.resource_uri, &["mcp:read", "email"]).await,
+        StatusCode::UNPROCESSABLE_ENTITY
     );
+}
 
-    // It is the resource's scope, so the client's own list limits it.
-    let limited = s.h.client(true).await;
-    let uri = s.h.authorize_uri(&limited, &Pkce::generate(), Some(&own), Some("email"));
-    let refused = location(&s.h.get(&uri, Some(&s.session)).await);
-    assert_eq!(query_param(&refused, "error").as_deref(), Some("invalid_scope"));
-
-    // Granted, it releases no address, now or after a refresh.
-    let trusted = {
-        use pyratite_engine::oauth::{NewOauthClient, RegistrationSource};
-        let spec = NewOauthClient {
-            client_name: "Mailer".into(),
-            client_uri: None,
-            logo_uri: None,
-            redirect_uris: vec![CLIENT_REDIRECT.into()],
-            grant_types: vec!["authorization_code".into(), "refresh_token".into()],
-            scopes: vec!["email".into()],
-            confidential: false,
-            first_party: true,
-            registration_source: RegistrationSource::Admin,
-            audiences: None,
-        };
-        s.h.engine.create_oauth_client(spec).await.unwrap().0.client_id
-    };
-    let tokens = s.tokens(&trusted, Some(&own), "email").await;
-    let refreshed = s.refresh(&trusted, &tokens, None).await;
-    for tokens in [&tokens, &refreshed] {
-        let claims = access_claims_of(tokens);
-        assert_eq!(claims["scope"], "email");
-        assert!(claims.get("email").is_none(), "{claims}");
-    }
-
-    // Changing its other scopes keeps it and the grant.
-    let changed = s.patch_scopes(&own, &["email", "mcp:write"]).await;
-    assert_eq!(changed, StatusCode::OK);
-    let refreshed = s.refresh(&trusted, &refreshed, None).await;
-
-    // Dropping it ends the grant, and it cannot come back.
-    assert_eq!(s.patch_scopes(&own, &["mcp:write"]).await, StatusCode::OK);
-    let form = [
-        ("grant_type", "refresh_token"),
-        ("refresh_token", refreshed["refresh_token"].as_str().unwrap()),
-        ("client_id", &trusted),
-    ];
-    let ended = s.h.post_form("/oauth2/token", &form).await;
-    assert_eq!(body_json(ended).await["error"], "invalid_grant");
-    let again = s.patch_scopes(&own, &["email", "mcp:write"]).await;
-    assert_eq!(again, StatusCode::UNPROCESSABLE_ENTITY);
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn registration_counts_only_resource_scopes_towards_the_ceiling() {
+    let s = setup().await;
+    let body = json!({ "redirect_uris": [CLIENT_REDIRECT], "scope": "email mcp:read" });
+    let response = s.h.post_json("/oauth2/register", body, None).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(body_json(response).await["scope"], "mcp:read");
 }
 
 /// As with `openid`: naming only identity scopes sets no scope limit.
@@ -303,4 +265,32 @@ async fn registering_for_identity_scopes_only_sets_no_limit() {
     let response = s.h.post_json("/oauth2/register", body, None).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     assert_eq!(body_json(response).await["scope"], "mcp:read mcp:write");
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn refreshing_a_legacy_resource_email_grant_is_refused() {
+    use diesel::prelude::*;
+    use diesel_async::RunQueryDsl;
+    use pyratite_engine::db::ToDb;
+    use pyratite_engine::schema::oauth_resource;
+
+    let s = setup().await;
+    let client = s.h.client(true).await;
+    let tokens = s.tokens(&client, Some(&s.h.resource_uri), "mcp:read email").await;
+
+    // Reproduce the stored scope lists of a pre-upgrade resource and grant.
+    diesel::update(oauth_resource::table.filter(oauth_resource::resource_uri.eq(&s.h.resource_uri)))
+        .set(oauth_resource::scopes.eq(vec!["mcp:read".to_string(), "email".to_string()].db()))
+        .execute(&mut s.h.db().await)
+        .await
+        .unwrap();
+
+    let form = [
+        ("grant_type", "refresh_token"),
+        ("refresh_token", tokens["refresh_token"].as_str().unwrap()),
+        ("client_id", &client),
+    ];
+    let response = s.h.post_form("/oauth2/token", &form).await;
+    assert_eq!(body_json(response).await["error"], "invalid_scope");
 }

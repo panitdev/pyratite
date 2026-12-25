@@ -101,11 +101,6 @@ pub fn reuse_window(max_access_ttl: Duration) -> Duration {
 const MAX_LIST_LEN: usize = 100;
 const MAX_ENTRY_LEN: usize = 2000;
 
-/// Scopes that ask for identity claims rather than naming a resource scope.
-/// They never appear in a registration's scope list. `email` is one too, but
-/// a registration may have its own; see [`super::is_identity_scope`].
-pub(crate) const PSEUDO_SCOPES: [&str; 3] = ["openid", "profile", "offline_access"];
-
 /// Who is managing a registration. Mirrors the service API's authority:
 /// administration reaches every registration, a registrar only the delegated
 /// ones it created.
@@ -243,10 +238,9 @@ pub(crate) async fn admit(
     if resource.registration_source == ResourceSource::UserInfo && !super::is_sign_in(scopes) {
         return Err(AuthError::ScopeNotGranted);
     }
-    let offered = |s: &String| {
-        super::is_identity_scope(s, &resource) || resource.scopes.iter().any(|r| r == s)
-    };
-    if !scopes.iter().all(offered) {
+    // Never reinterpret an older resource's own scope as permission to
+    // release identity claims, including when refreshing an existing grant.
+    if scopes.iter().any(|s| super::is_identity_scope(s) && resource.scopes.contains(s)) {
         return Err(AuthError::ScopeNotGranted);
     }
     // The client's own ceiling, judged against the resource as it is now, so
@@ -254,7 +248,7 @@ pub(crate) async fn admit(
     let permitted = super::permitted_scopes(&client, &resource);
     if !scopes
         .iter()
-        .all(|s| super::is_identity_scope(s, &resource) || permitted.contains(s))
+        .all(|s| super::is_identity_scope(s) || permitted.contains(s))
     {
         return Err(AuthError::ScopeNotGranted);
     }
@@ -306,14 +300,13 @@ pub(super) fn validate_scope_list(scopes: Vec<String>) -> Result<Vec<String>, Au
     Ok(out)
 }
 
-/// The scopes a resource is created with or updated to. `email` is allowed
-/// here: a new resource may define its own, and the update refuses to add it.
+/// The scopes a resource is created with or updated to.
 pub(super) fn validate_scopes(scopes: Vec<String>) -> Result<Vec<String>, AuthError> {
     if scopes.is_empty() {
         return Err(field("scopes", "a resource must offer at least one scope"));
     }
     let scopes = validate_scope_list(scopes)?;
-    if let Some(scope) = scopes.iter().find(|s| PSEUDO_SCOPES.contains(&s.as_str())) {
+    if let Some(scope) = scopes.iter().find(|s| super::is_identity_scope(s)) {
         return Err(field(
             "scopes",
             format!("`{scope}` is an identity scope, not a resource scope"),
@@ -515,14 +508,6 @@ impl Engine {
                 }
 
                 let new_scopes = scopes.unwrap_or_else(|| old.scopes.clone());
-                // Grants may already carry it as the identity scope.
-                let has_email = |scopes: &[String]| scopes.iter().any(|s| s == super::EMAIL_SCOPE);
-                if has_email(&new_scopes) && !has_email(&old.scopes) {
-                    return Err(field(
-                        "scopes",
-                        "`email` is an identity scope and cannot be added to a resource",
-                    ));
-                }
                 let new_cimd = cimd.unwrap_or_else(|| old.allowed_cimd_client_ids.clone());
                 let new_cimd_open = patch.cimd_open.unwrap_or(old.cimd_open);
                 let new_dcr = dcr.unwrap_or(old.dcr_enabled);

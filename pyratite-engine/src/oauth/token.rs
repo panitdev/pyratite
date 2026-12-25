@@ -36,9 +36,6 @@ use crate::Engine;
 pub struct RotatedRefresh {
     pub token: RefreshToken,
     pub grant: RefreshGrant,
-    /// Whether `email` in the grant is the identity scope
-    /// ([`super::is_identity_scope`]), read under the registration's lock.
-    pub email_is_identity_scope: bool,
 }
 
 /// How a rotation transaction ended. Anything but an `Err` commits: an
@@ -285,10 +282,6 @@ impl Engine {
                     Ok(Rotation::Rotated(RotatedRefresh {
                         token: successor,
                         grant,
-                        email_is_identity_scope: super::is_identity_scope(
-                            super::EMAIL_SCOPE,
-                            &resource,
-                        ),
                     }))
                 }
                 .scope_boxed()
