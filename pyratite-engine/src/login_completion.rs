@@ -59,6 +59,53 @@ pub struct CompletedLogin {
     pub browser_cookie: Option<IssuedBrowserSession>,
 }
 
+/// A failed TOTP check must count before another request can lock this flow.
+/// Roll back any browser changes to a savepoint, keeping the flow lock until
+/// the outer transaction commits the failure.
+async fn login_attempt<'a>(
+    conn: &mut crate::db::DbConn,
+    id: &'a str,
+    csrf: &'a str,
+    totp: bool,
+    complete: impl for<'r> FnOnce(
+        &'r mut crate::db::DbConn,
+        LoginFlowRow,
+    ) -> diesel_async::scoped_futures::ScopedBoxFuture<'a, 'r, Result<CompletedLogin, AuthError>>
+    + Send + 'a,
+) -> Result<CompletedLogin, AuthError> {
+    crate::db::transaction(conn, |conn| {
+        async move {
+            let flow = crate::db::lock!(for_update, login_flow::table
+                .find(id)
+                .select(LoginFlowRow::as_select())
+                )
+                .first(conn)
+                .await
+                .optional()?
+                .ok_or(AuthError::InvalidToken)?;
+            if flow.csrf_token != csrf {
+                return Err(AuthError::Forbidden);
+            }
+            if flow.expires_at <= Utc::now() || flow.attempts >= crate::flow::FLOW_MAX_ATTEMPTS
+            {
+                return Err(AuthError::SessionExpired);
+            }
+            if !totp {
+                return complete(conn, flow).await.map(Ok);
+            }
+            match crate::db::transaction(conn, |conn| complete(conn, flow)).await {
+                Err(AuthError::InvalidCredentials) => {
+                    Engine::record_flow_error_conn(conn, id, "invalid_totp").await?;
+                    Ok(Err(AuthError::InvalidCredentials))
+                }
+                result => result.map(Ok),
+            }
+        }
+        .scope_boxed()
+    })
+    .await?
+}
+
 impl Engine {
     /// Verifies and completes a login flow in one transaction.
     ///
@@ -84,24 +131,9 @@ impl Engine {
             _ => None,
         };
         let ttl = self.session_ttl;
-        let mut conn = self.conn().await?;
-        crate::db::transaction(&mut *conn, |conn| {
+        let totp = matches!(verified, VerifiedLogin::Totp(..));
+        login_attempt(&mut *self.conn().await?, id, csrf, totp, |conn, flow| {
             async move {
-                let flow = crate::db::lock!(for_update, login_flow::table
-                    .find(id)
-                    .select(LoginFlowRow::as_select())
-                    )
-                    .first(conn)
-                    .await
-                    .optional()?
-                    .ok_or(AuthError::InvalidToken)?;
-                if flow.csrf_token != csrf {
-                    return Err(AuthError::Forbidden);
-                }
-                if flow.expires_at <= Utc::now() || flow.attempts >= crate::flow::FLOW_MAX_ATTEMPTS
-                {
-                    return Err(AuthError::SessionExpired);
-                }
                 let correct_step = match &verified {
                     VerifiedLogin::Totp(identity, _) => {
                         flow.state == "awaiting_totp"

@@ -854,12 +854,8 @@ async fn submit_totp(
         Some(json!({ "factors": ["password", "totp"] })),
     )
     .await;
-    match &result {
-        Ok(_) => state.rate_limiter.refund(charge).await,
-        Err(ApiError(AuthError::InvalidCredentials)) => {
-            state.engine.record_flow_error(&id, "invalid_totp").await?;
-        }
-        Err(_) => {}
+    if result.is_ok() {
+        state.rate_limiter.refund(charge).await;
     }
     result
 }

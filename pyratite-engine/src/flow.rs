@@ -269,14 +269,20 @@ impl Engine {
     }
 
     pub async fn record_flow_error(&self, id: &str, error: &str) -> Result<(), AuthError> {
-        let mut conn = self.conn().await?;
+        Self::record_flow_error_conn(&mut *self.conn().await?, id, error).await
+    }
 
+    pub(crate) async fn record_flow_error_conn(
+        conn: &mut crate::db::DbConn,
+        id: &str,
+        error: &str,
+    ) -> Result<(), AuthError> {
         diesel::update(login_flow::table.find(id))
             .set((
                 login_flow::attempts.eq(login_flow::attempts + 1),
                 login_flow::error.eq(error),
             ))
-            .execute(&mut conn)
+            .execute(conn)
             .await
             .map_err(|e| AuthError::Internal(e.into()))?;
 

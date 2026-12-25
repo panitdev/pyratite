@@ -297,7 +297,7 @@ impl Engine {
             .ok_or(AuthError::InvalidToken)?;
 
         self.check_totp_budget(identity_id).await?;
-        let result = self
+        let completed = self
             .finish_login_flow(
                 id,
                 &flow.csrf_token,
@@ -308,10 +308,7 @@ impl Engine {
                 "authenticate",
                 Some(json!({ "factors": ["password", "totp"] })),
             )
-            .await;
-        if matches!(result, Err(AuthError::InvalidCredentials)) {
-            self.record_flow_error(id, "invalid_totp").await?;
-        }
-        Ok(result?.issued)
+            .await?;
+        Ok(completed.issued)
     }
 }

@@ -420,6 +420,30 @@ async fn a_pending_login_ends_with_time_and_wrong_codes() {
 
 #[tokio::test]
 #[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL")]
+async fn concurrent_totp_submissions_share_the_last_attempt() {
+    let h = harness().await;
+    let user = User::with_totp(&h).await;
+    let login = user.pending(&h).await;
+    let flow = user.browser_pending(&h).await;
+    for id in [&login, &flow.0] {
+        diesel::update(login_flow::table.find(id))
+            .set(login_flow::attempts.eq(4))
+            .execute(&mut h.db().await)
+            .await
+            .unwrap();
+    }
+
+    let direct = || complete(&h, &h.service_token, &login, WRONG_CODE);
+    let browser = || browser_totp(&h, &flow, WRONG_CODE);
+    for pair in [tokio::join!(direct(), direct()), tokio::join!(browser(), browser())] {
+        let mut results = [outcome(pair.0), outcome(pair.1)];
+        results.sort();
+        assert_eq!(results, [error(401, "invalid_credentials"), error(401, "session_expired")]);
+    }
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL")]
 async fn a_pending_login_ends_when_the_account_changes() {
     let h = harness().await;
 
