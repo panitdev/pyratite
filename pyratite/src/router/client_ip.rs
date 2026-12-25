@@ -52,6 +52,14 @@ impl Network {
         let address: IpAddr = address.parse().ok()?;
         let bits = if address.is_ipv4() { 32 } else { 128 };
         let prefix = prefix.unwrap_or(bits);
+        // Peers and forwarded hops are canonicalized too. The first 96
+        // bits of a mapped address are the IPv6 mapping prefix.
+        let canonical = address.to_canonical();
+        let (address, prefix, bits) = if canonical != address {
+            (canonical, prefix.checked_sub(96)?, 32)
+        } else {
+            (address, prefix, bits)
+        };
         // A range of everything would let every client state its address.
         (1..=bits).contains(&prefix).then_some(Self { address, prefix })
     }
@@ -219,6 +227,19 @@ mod tests {
         assert_eq!(via(&repeated).as_deref(), Some("203.0.113.9"));
         let other = [("forwarded", "for=192.0.2.1"), ("x-real-ip", "192.0.2.1")];
         assert_eq!(via(&other).as_deref(), Some("10.0.0.5"));
+    }
+
+    #[test]
+    fn mapped_proxy_addresses_match_canonical_peers_and_hops() {
+        let trusted = "::ffff:10.0.0.5, ::ffff:172.18.0.0/112";
+        let sent = [("x-forwarded-for", "203.0.113.9, ::ffff:172.18.3.4")];
+        for peer in ["10.0.0.5", "::ffff:10.0.0.5"] {
+            assert_eq!(client(trusted, Some(peer), &sent).as_deref(), Some("203.0.113.9"));
+        }
+        assert_eq!(client(trusted, Some("172.19.0.1"), &sent).as_deref(), Some("172.19.0.1"));
+        for bad in ["::ffff:0.0.0.0/96", "::ffff:10.0.0.0/95", "::ffff:10.0.0.0/129"] {
+            assert!(bad.parse::<TrustedProxies>().is_err(), "{bad}");
+        }
     }
 
     #[test]
