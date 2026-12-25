@@ -33,6 +33,8 @@ The SQLite build bundles its own SQLite (3.50) and never uses the system library
 
 `sqlite:///data/pyratite.db` is the absolute path `/data/pyratite.db`; `sqlite://./pyratite.db` is relative to the working directory. Pyratite creates the database file and runs migrations on first start, but it does not create the file's directory: a missing directory stops startup, so a mistyped path or an unmounted volume is not silently replaced by an empty database.
 
+For SQLite URI options, use a local `file:` URI after the `sqlite:` prefix, for example `sqlite:file:/data/pyratite.db?mode=rwc&cache=private`. Pyratite accepts each of these options once, spelled literally: `mode` (`ro`, `rw`, `rwc`, or `memory`), `cache` (`private` or `shared`), and `vfs=memdb`. Duplicate and unsupported options stop startup. Use a writable disk database for persistent deployments and migrations.
+
 On Unix, a new database file and its `-wal` and `-shm` companions are readable and writable by their owner only (mode 0600), whatever the umask. An existing database keeps its mode, and its companions take the same one.
 
 A URL for the other backend stops startup too, with a message naming the backend the binary was built for:

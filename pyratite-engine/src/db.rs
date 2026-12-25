@@ -562,10 +562,10 @@ pub fn check_database_url(database_url: &str) -> Result<(), anyhow::Error> {
         if path.is_empty() {
             anyhow::bail!("DATABASE_URL names no SQLite file");
         }
-        if path == ":memory:" {
+        let Some(file) = sqlite_file(path)? else {
             return Ok(());
-        }
-        let path = std::path::Path::new(path);
+        };
+        let path = file.path;
         if path.is_dir() {
             anyhow::bail!(
                 "DATABASE_URL names the directory {}, not a SQLite database file",
@@ -585,32 +585,81 @@ pub fn check_database_url(database_url: &str) -> Result<(), anyhow::Error> {
     }
 }
 
-/// The file SQLite would create on opening `path`, or `None` when it would
-/// create none: an in-memory or temporary database, or a `file:` URI opened
-/// in a mode that never creates.
-#[cfg(all(feature = "sqlite", unix))]
-fn sqlite_file(path: &str) -> Option<std::path::PathBuf> {
-    let Some(uri) = path.strip_prefix("file:") else {
-        return (!path.is_empty() && path != ":memory:").then(|| path.into());
+#[cfg(feature = "sqlite")]
+struct SqliteFile {
+    path: std::path::PathBuf,
+    #[cfg(unix)]
+    create: bool,
+    #[cfg(unix)]
+    shared_cache: Option<bool>,
+}
+
+/// Parse only the SQLite URI options we support. None means no disk file.
+/// In particular, never infer the effective mode from repeated options.
+#[cfg(feature = "sqlite")]
+fn sqlite_file(path: &str) -> anyhow::Result<Option<SqliteFile>> {
+    anyhow::ensure!(!path.contains('\0'), "NUL in SQLite path");
+    anyhow::ensure!(
+        !path.starts_with("sqlite://"),
+        "nested sqlite:// in DATABASE_URL"
+    );
+    let mut mode = None;
+    let mut cache = None;
+    let mut vfs = None;
+    let path: std::path::PathBuf = if let Some(uri) = path.strip_prefix("file:") {
+        let uri = uri.split('#').next().unwrap_or_default();
+        let (file, query) = uri.split_once('?').unwrap_or((uri, ""));
+        if !query.is_empty() {
+            for pair in query.split('&') {
+                let (option, value) = pair.split_once('=').unwrap_or((pair, ""));
+                let slot = match (option, value) {
+                    ("mode", "ro" | "rw" | "rwc" | "memory") => &mut mode,
+                    ("cache", "shared" | "private") => &mut cache,
+                    ("vfs", "memdb") => &mut vfs,
+                    _ => anyhow::bail!("unsupported SQLite URI option or value in DATABASE_URL"),
+                };
+                anyhow::ensure!(
+                    slot.replace(value).is_none(),
+                    "duplicate SQLite URI option {option}"
+                );
+            }
+        }
+        let file = match file.strip_prefix("//") {
+            Some(rest) => rest.strip_prefix("localhost").unwrap_or(rest),
+            None => file,
+        };
+        anyhow::ensure!(
+            !uri.starts_with("//") || file.starts_with('/'),
+            "unsupported SQLite URI authority"
+        );
+        let bytes = percent_encoding::percent_decode_str(file).collect::<Vec<_>>();
+        anyhow::ensure!(!bytes.contains(&0), "NUL in SQLite filename");
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            std::ffi::OsString::from_vec(bytes).into()
+        }
+        #[cfg(not(unix))]
+        {
+            String::from_utf8(bytes)?.into()
+        }
+    } else {
+        path.into()
     };
-    let uri = uri.split('#').next().unwrap_or_default();
-    let (file, query) = uri.split_once('?').unwrap_or((uri, ""));
-    let creates = url::form_urlencoded::parse(query.as_bytes()).all(|(key, value)| match &*key {
-        "mode" => value == "rwc",
-        "vfs" => value != "memdb",
-        _ => true,
-    });
-    // An authority (`file://localhost/path`) is not part of the path.
-    let file = match file.strip_prefix("//") {
-        Some(rest) => &rest[rest.find('/')?..],
-        None => file,
-    };
-    // SQLite decodes the path to Unix filename bytes. Lossy UTF-8 conversion
-    // could pre-create a different file and leave SQLite to choose the mode.
-    use std::os::unix::ffi::OsStrExt;
-    let bytes = percent_encoding::percent_decode_str(file).collect::<Vec<_>>();
-    let file = std::ffi::OsStr::from_bytes(&bytes);
-    (creates && !file.is_empty() && file != ":memory:").then(|| file.into())
+    if path.as_os_str().is_empty()
+        || path.as_os_str() == ":memory:"
+        || mode == Some("memory")
+        || vfs.is_some()
+    {
+        return Ok(None);
+    }
+    Ok(Some(SqliteFile {
+        path,
+        #[cfg(unix)]
+        create: mode.is_none() || mode == Some("rwc"),
+        #[cfg(unix)]
+        shared_cache: cache.map(|value| value == "shared"),
+    }))
 }
 
 /// Creates a missing database file readable and writable by its owner only,
@@ -618,7 +667,7 @@ fn sqlite_file(path: &str) -> Option<std::path::PathBuf> {
 /// umask; it gives the `-wal` and `-shm` files the mode of the database. An
 /// existing file is left as it is.
 #[cfg(all(feature = "sqlite", unix))]
-fn create_sqlite_file(path: &str) -> std::io::Result<()> {
+fn create_sqlite_file(file: &std::path::Path) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
 
     // Closing any descriptor of a file drops the process's POSIX locks on it,
@@ -626,9 +675,6 @@ fn create_sqlite_file(path: &str) -> std::io::Result<()> {
     // this mutex none can have the file open while it is being created.
     static CREATING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    let Some(file) = sqlite_file(path) else {
-        return Ok(());
-    };
     let _creating = CREATING.lock().unwrap_or_else(|e| e.into_inner());
     if !file.try_exists()? {
         std::fs::OpenOptions::new()
@@ -641,16 +687,49 @@ fn create_sqlite_file(path: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg(all(feature = "sqlite", unix))]
+impl SqliteFile {
+    /// SQLite must never create a second file with its default permissions,
+    /// even if the pre-created file disappeared before the open.
+    fn open_existing_uri(&self) -> String {
+        use std::os::unix::ffi::OsStrExt;
+        let name = percent_encoding::percent_encode(
+            self.path.as_os_str().as_bytes(),
+            percent_encoding::NON_ALPHANUMERIC,
+        );
+        let mut uri = format!("file:{name}?mode=rw");
+        if let Some(shared) = self.shared_cache {
+            uri.push_str(if shared {
+                "&cache=shared"
+            } else {
+                "&cache=private"
+            });
+        }
+        uri
+    }
+}
+
 /// Opens the SQLite database at `path`, creating its file if it is missing.
 /// Blocks on file access.
 #[cfg(feature = "sqlite")]
 fn establish_sqlite(path: &str) -> diesel::ConnectionResult<diesel::SqliteConnection> {
     #[cfg(unix)]
-    create_sqlite_file(path).map_err(|error| {
-        diesel::ConnectionError::BadConnection(format!(
-            "cannot create the SQLite database {path}: {error}"
-        ))
-    })?;
+    let uri;
+    #[cfg(unix)]
+    let path = match sqlite_file(path)
+        .map_err(|e| diesel::ConnectionError::BadConnection(e.to_string()))?
+    {
+        Some(file) if file.create => {
+            create_sqlite_file(&file.path).map_err(|error| {
+                diesel::ConnectionError::BadConnection(format!(
+                    "cannot create the SQLite database {path}: {error}"
+                ))
+            })?;
+            uri = file.open_existing_uri();
+            &uri
+        }
+        _ => path,
+    };
     <diesel::SqliteConnection as diesel::Connection>::establish(path)
 }
 
@@ -848,10 +927,20 @@ mod sqlite_tests {
     fn only_a_database_sqlite_would_create_names_a_file() {
         for (path, file) in [
             ("data/pyratite.db", Some("data/pyratite.db")),
+            ("name?mode=memory", Some("name?mode=memory")),
             ("/data/a b+c&d.db", Some("/data/a b+c&d.db")),
-            ("file:data/a%20b+c&d.db?cache=shared", Some("data/a b+c&d.db")),
-            ("file:///data/pyratite.db?mode=rwc#x", Some("/data/pyratite.db")),
-            ("file://localhost/data/pyratite.db", Some("/data/pyratite.db")),
+            (
+                "file:data/a%20b+c&d.db?cache=shared",
+                Some("data/a b+c&d.db"),
+            ),
+            (
+                "file:///data/pyratite.db?mode=rwc#x",
+                Some("/data/pyratite.db"),
+            ),
+            (
+                "file://localhost/data/pyratite.db",
+                Some("/data/pyratite.db"),
+            ),
             ("file:pyratite.db?mode=rw", None),
             ("file:shared?mode=memory&cache=shared", None),
             ("file:/shared?vfs=memdb", None),
@@ -859,8 +948,83 @@ mod sqlite_tests {
             (":memory:", None),
             ("", None),
         ] {
-            assert_eq!(sqlite_file(path).as_deref(), file.map(std::path::Path::new), "{path}");
+            assert_eq!(
+                sqlite_file(path)
+                    .unwrap()
+                    .filter(|f| f.create)
+                    .map(|f| f.path)
+                    .as_deref(),
+                file.map(std::path::Path::new),
+                "{path}"
+            );
         }
+    }
+
+    #[test]
+    fn reject_ambiguous_or_unsupported_sqlite_uris() {
+        for uri in [
+            "file:test.db?mode=memory&mode=rwc",
+            "file:test.db?mode=rwc&mode=rwc",
+            "file:test.db?vfs=memdb&vfs=unix",
+            "file:test.db?cache=shared&cache=private",
+            "file:test.db?%6dode=memory",
+            "file:test.db?mode=unknown",
+            "file:test.db?immutable=1",
+            "file:test.db?cache",
+            "file://other/test.db",
+            "file:test%00.db",
+            "sqlite://test.db",
+        ] {
+            assert!(
+                check_database_url(&format!("sqlite:{uri}")).is_err(),
+                "{uri}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sqlite_agrees_on_which_files_to_create() {
+        use diesel::{Connection, SqliteConnection};
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        for (suffix, creates) in [
+            ("", true),
+            ("?mode=rwc&cache=private#fragment", true),
+            ("?cache=shared", true),
+            ("?mode=rw", false),
+            ("?mode=ro", false),
+            ("?mode=memory&cache=shared", false),
+            ("?vfs=memdb", false),
+        ] {
+            let path = dir.join("a b+#?%.db");
+            let uri = format!("file:{}/a%20b+%23%3F%25.db{suffix}", dir.display());
+            let file = sqlite_file(&uri).unwrap().filter(|file| file.create);
+            assert_eq!(file.is_some(), creates, "{uri}");
+            if let Some(file) = file {
+                assert_eq!(file.path, path);
+                // The file disappeared between preparation and SQLite's open.
+                assert!(SqliteConnection::establish(&file.open_existing_uri()).is_err());
+                assert!(!path.exists());
+            }
+            // Ask the bundled SQLite directly, without our pre-creation step.
+            let conn = SqliteConnection::establish(&uri);
+            assert_eq!(
+                conn.is_ok(),
+                !matches!(suffix, "?mode=ro" | "?mode=rw"),
+                "{uri}"
+            );
+            drop(conn);
+            assert_eq!(path.exists(), creates, "{uri}");
+            if creates {
+                std::fs::remove_file(&path).unwrap();
+                drop(establish_sqlite(&uri).unwrap());
+                assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+        std::fs::remove_dir(dir).unwrap();
     }
 
     /// A transaction future dropped between statements leaves its
