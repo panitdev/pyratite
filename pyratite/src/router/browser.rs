@@ -387,6 +387,7 @@ enum LoginIntent {
 async fn start_login(
     State(state): State<Arc<EmbeddedState>>,
     ClientOf(client): ClientOf,
+    legacy_proxy: Option<axum::Extension<super::trusted_proxy::LegacyProxy>>,
     Query(query): Query<LoginQuery>,
     headers: axum::http::HeaderMap,
 ) -> Result<Response, ApiError> {
@@ -470,7 +471,7 @@ async fn start_login(
     };
 
     let mut jar = CookieJar::new();
-    if let Some(token) = &flow.token {
+    if legacy_proxy.is_none() && let Some(token) = &flow.token {
         jar = add_flow_cookie(jar, &headers, &flow.id, token, &state.cookie_domain);
     }
 

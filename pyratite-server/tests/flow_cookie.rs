@@ -521,6 +521,7 @@ async fn a_proxy_that_drops_the_cookie_completes_sign_ins() {
     let h = server(false).await;
     let upstream = h.app.clone().layer(axum::middleware::map_request(
         |mut request: axum::extract::Request| async move {
+            request.headers_mut().remove("x-pyratite-flow-cookies");
             let kept: Vec<_> = request
                 .headers()
                 .get_all("cookie")
@@ -537,5 +538,10 @@ async fn a_proxy_that_drops_the_cookie_completes_sign_ins() {
         },
     ));
     let proxy = proxy(&h, upstream).await;
-    every_sign_in(&h, &proxy, true, false).await;
+    let mut browser = Browser::new(&proxy, true);
+    for _ in 0..32 {
+        browser.start_inline().await;
+        assert!(browser.jar.is_empty());
+    }
+    every_sign_in(&h, &proxy, false, false).await;
 }

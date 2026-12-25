@@ -191,6 +191,8 @@ async fn proxy_handler(
     // the incoming request — a browser cannot smuggle either one through.
     upstream_req = upstream_req.header(SERVICE_TOKEN_HEADER, config.service_token.expose_secret());
 
+    upstream_req = upstream_req.header(super::trusted_proxy::FLOW_COOKIES_HEADER, "1");
+
     match config.trusted_proxies.client_ip(&extensions, &headers) {
         Some(ip) => {
             upstream_req = upstream_req.header(CLIENT_IP_HEADER, ip.to_string());

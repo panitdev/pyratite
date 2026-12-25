@@ -37,6 +37,13 @@ pub(crate) use crate::CLIENT_IP_HEADER;
 /// Proves the sender may make that statement.
 pub(crate) const SERVICE_TOKEN_HEADER: &str = "x-pyratite-service-token";
 
+/// Only newer proxies forward flow cookies back to us. Older ones would
+/// accumulate a new cookie on every login without ever allowing eviction.
+pub(crate) const FLOW_COOKIES_HEADER: &str = "x-pyratite-flow-cookies";
+
+#[derive(Clone, Copy)]
+pub(crate) struct LegacyProxy;
+
 /// Grant a service token needs to front the browser perimeter.
 pub(crate) const BROWSER_PROXY_GRANT: &str = "browser_proxy";
 
@@ -151,6 +158,9 @@ pub(crate) async fn trusted_proxy(
             service: Some(service),
         },
     };
+    if take_header(&mut req, FLOW_COOKIES_HEADER).as_deref() != Some("1") {
+        req.extensions_mut().insert(LegacyProxy);
+    }
     req.extensions_mut().insert(client);
 
     next.run(req).await
