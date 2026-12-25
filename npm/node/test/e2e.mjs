@@ -150,6 +150,8 @@ async function signInWithTotp(auth) {
     () => assert.fail("a session without a code"),
     (error) => {
       assert.equal(error.code, "totp_required", error.message);
+      assert.ok(!Object.keys(error).includes("pendingLogin"));
+      assert.ok(!JSON.stringify(error).includes(error.pendingLogin.login_token));
       return error.pendingLogin;
     },
   );

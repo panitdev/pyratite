@@ -1,4 +1,4 @@
-import { PyratiteError, errorFromResponse } from "./errors.js";
+import { PyratiteError, errorFromResponse, isTimestamp } from "./errors.js";
 import type {
   AuthProvider,
   BrowserSession,
@@ -230,8 +230,11 @@ export class PyratiteServiceClient implements AuthProvider {
     clientIp?: string,
   ): Promise<T> {
     const { data: issued, status } = await this.requestWithStatus<T | null>(path, "POST", body, clientIp);
-    if (typeof issued?.token !== "string" || issued.token === "") {
+    if (typeof issued?.token !== "string" || !/^\S+$/.test(issued.token)) {
       throw new PyratiteError("unexpected_response", status, "sign-in response carries no session token");
+    }
+    if (!validSession(issued.session)) {
+      throw new PyratiteError("unexpected_response", status, "Invalid session in sign-in response");
     }
     return issued;
   }
@@ -260,11 +263,45 @@ export class PyratiteServiceClient implements AuthProvider {
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
     if (!response.ok) throw await errorFromResponse(response);
-    const data = response.status === 204 ? undefined : await response.json();
+    let data: unknown;
+    if (response.status !== 204) {
+      try {
+        data = await response.json();
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        throw new PyratiteError("unexpected_response", response.status, "Invalid JSON response");
+      }
+    }
     return { data: data as T, status: response.status };
   }
 }
 
 function segment(value: string): string {
   return encodeURIComponent(value);
+}
+
+function nonBlank(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+function validSession(session: Session): boolean {
+  if (!session || !session.identity) return false;
+  const { identity } = session;
+  return nonBlank(session.id) &&
+    nonBlank(session.directory_id) &&
+    (session.directory_kind === "open" || session.directory_kind === "managed") &&
+    nonBlank(session.username) &&
+    nonBlank(session.address_id) &&
+    (session.address === null || nonBlank(session.address)) &&
+    nonBlank(session.authenticated_via) &&
+    isTimestamp(session.issued_at) &&
+    isTimestamp(session.expires_at) &&
+    nonBlank(identity.id) &&
+    nonBlank(identity.directory_id) &&
+    nonBlank(identity.username) &&
+    typeof identity.display_name === "string" &&
+    (identity.avatar_url === null || typeof identity.avatar_url === "string") &&
+    (identity.state === "active" || identity.state === "disabled") &&
+    isTimestamp(identity.created_at) &&
+    isTimestamp(identity.updated_at);
 }

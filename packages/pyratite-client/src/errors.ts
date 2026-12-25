@@ -40,7 +40,7 @@ export class PyratiteError extends Error {
    * Present only on `totp_required` from a password sign-in: pass its
    * `login_token` to `authenticateTotp`.
    */
-  readonly pendingLogin?: PendingLogin;
+  declare readonly pendingLogin?: PendingLogin;
 
   constructor(
     code: PyratiteErrorCode,
@@ -54,7 +54,10 @@ export class PyratiteError extends Error {
     this.code = code;
     this.status = status;
     this.retryAfter = retryAfter;
-    this.pendingLogin = pendingLogin;
+    if (pendingLogin) {
+      // Keep the login token out of serialized errors.
+      Object.defineProperty(this, "pendingLogin", { value: pendingLogin, enumerable: false });
+    }
   }
 
   /** `rate_limited`, `unavailable`, and `timeout` are safe to retry with backoff. */
@@ -91,14 +94,23 @@ export async function errorFromResponse(response: Response): Promise<PyratiteErr
       login_token?: string;
       expires_at?: string;
     };
+    let pendingLogin: PendingLogin | undefined;
+    if (error === "totp_required") {
+      if (
+        typeof login_token !== "string" ||
+        !/^aeg_f_[a-zA-Z0-9]{22}$/.test(login_token) ||
+        !isTimestamp(expires_at)
+      ) {
+        return new PyratiteError("unexpected_response", response.status, "Invalid pending login response");
+      }
+      pendingLogin = { login_token, expires_at };
+    }
     return new PyratiteError(
       error as PyratiteErrorCode,
       response.status,
       message,
       retry_after,
-      login_token !== undefined && expires_at !== undefined
-        ? { login_token, expires_at }
-        : undefined,
+      pendingLogin,
     );
   }
 
@@ -107,4 +119,14 @@ export async function errorFromResponse(response: Response): Promise<PyratiteErr
     response.status,
     `Pyratite returned ${response.status} with an unrecognized error body`,
   );
+}
+
+/** Check the calendar date before applying the timestamp's UTC offset.
+ * Date.parse alone normalizes dates such as February 31 into March. */
+export function isTimestamp(value: unknown): value is string {
+  if (typeof value !== "string" ||
+      !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) ||
+      !Number.isFinite(Date.parse(value))) return false;
+  const date = value.slice(0, 10);
+  return new Date(date).toISOString().slice(0, 10) === date;
 }

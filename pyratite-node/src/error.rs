@@ -6,7 +6,7 @@
 //! in-process instance can fail at.
 
 use napi::bindgen_prelude::{JsObjectValue, JsValue, Object};
-use napi::{Env, Status};
+use napi::{Env, Property, PropertyAttributes, Status};
 use pyratite::AuthError;
 
 use crate::types::PendingLogin;
@@ -59,7 +59,13 @@ impl NodeError {
             error.set_named_property("retryAfter", seconds as f64)?;
         }
         if let Some(login) = &self.pending_login {
-            error.set_named_property("pendingLogin", login.clone())?;
+            // Keep the login token out of serialized errors.
+            error.define_properties(&[Property::new()
+                .with_utf8_name("pendingLogin")?
+                .with_property_attributes(
+                    PropertyAttributes::Writable | PropertyAttributes::Configurable,
+                )
+                .with_napi_value(env, login.clone())?])?;
         }
         Ok(error)
     }
