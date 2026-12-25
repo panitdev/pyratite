@@ -537,6 +537,44 @@ async fn every_use_of_a_code_shares_one_budget() {
 
 #[tokio::test]
 #[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL")]
+async fn refused_totp_checks_leave_the_address_budget_untouched() {
+    use axum::extract::ConnectInfo;
+    use pyratite::router::{Client, EngineRateLimiter, RateLimitConfig, RateLimiter};
+    use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+
+    let mut h = harness().await;
+    let user = User::with_totp(&h).await;
+    let login = user.pending(&h).await;
+    let flow = user.browser_pending(&h).await;
+    while now() % 900 > 890 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    for _ in 0..10 {
+        h.engine.check_totp_budget(user.id).await.unwrap();
+    }
+
+    // Both routes see the same fresh address.
+    let ip = IpAddr::V6(Ipv6Addr::from(Uuid::new_v4().as_u128()));
+    h.app = h.app.layer(axum::Extension(ConnectInfo(SocketAddr::new(ip, 4000))));
+    let bearer = format!("Bearer {}", h.service_token);
+    let address = ip.to_string();
+    let headers = [("authorization", bearer.as_str()), ("x-pyratite-client-ip", address.as_str())];
+    let body = json!({"login_token": login, "code": WRONG_CODE});
+    let direct = send(&h.app, "POST", "/v1/authenticate/totp", &headers, body).await;
+    assert_eq!(outcome(direct), error(429, "rate_limited"));
+    assert_eq!(outcome(browser_totp(&h, &flow, WRONG_CODE).await), error(429, "rate_limited"));
+
+    // Probe the shared counters with a one-attempt limit.
+    let mut config = RateLimitConfig::default();
+    config.authenticate_address.max_attempts = 1;
+    EngineRateLimiter::new(h.engine.clone(), config)
+        .check("login", "authenticate", Client::Ip(ip), None)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires DATABASE_URL")]
 async fn removing_totp_takes_a_code_or_the_passphrase() {
     let h = harness().await;
     let mut user = User::with_totp(&h).await;

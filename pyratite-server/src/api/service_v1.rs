@@ -469,12 +469,15 @@ pub(crate) async fn authenticate_totp(
     let charge = limiter.check("login", "authenticate", client, None).await?;
 
     let token = PendingLoginToken::from_raw(&body.login_token).ok_or(AuthError::InvalidToken)?;
-    let issued = state
+    let result = state
         .engine
         .authenticate_totp_direct(DirectCaller::Service(auth.service_id), &token, &body.code)
-        .await?;
-    limiter.refund(charge).await;
-    Ok(issued_session(&issued))
+        .await;
+    // A refusal by the account budget is not a failed code check.
+    if matches!(result, Ok(_) | Err(AuthError::RateLimited { .. })) {
+        limiter.refund(charge).await;
+    }
+    Ok(issued_session(&result?))
 }
 
 /// An audit entry with the authenticated service as the actor.

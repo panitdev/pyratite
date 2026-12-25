@@ -841,7 +841,11 @@ async fn submit_totp(
         .rate_limiter
         .check("login", "authenticate", client, None)
         .await?;
-    state.engine.check_totp_budget(identity_id).await?;
+    if let Err(error) = state.engine.check_totp_budget(identity_id).await {
+        // The account budget refused the check before any code was tried.
+        state.rate_limiter.refund(charge).await;
+        return Err(error.into());
+    }
 
     let result = finish_login(
         &state,
