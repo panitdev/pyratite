@@ -18,8 +18,13 @@ struct Setup {
 /// A signed-in identity whose directory has a primary domain, so it has an
 /// address. In its own database: other tests expect no domain.
 async fn setup() -> Setup {
+    setup_with_oidc(true).await
+}
+
+async fn setup_with_oidc(enable_oidc: bool) -> Setup {
     let database = test_db::TestDb::new();
     let h = harness_at(database.url(), false, |mut settings| {
+        settings.enable_oidc = enable_oidc;
         settings.allow_dynamic_registration = true;
         settings
     })
@@ -218,6 +223,25 @@ async fn the_email_scope_is_shown_at_consent_and_in_discovery() {
     let metadata = body_json(s.h.get("/.well-known/openid-configuration", None).await).await;
     let listed = |field: &str| metadata[field].as_array().unwrap().contains(&json!("email"));
     assert!(listed("scopes_supported") && listed("claims_supported"), "{metadata}");
+}
+
+#[tokio::test]
+#[cfg_attr(feature = "postgres", ignore = "requires a live Postgres via DATABASE_URL")]
+async fn oauth_advertises_and_honors_email_without_oidc() {
+    let s = setup_with_oidc(false).await;
+    let metadata = body_json(s.h.get("/.well-known/oauth-authorization-server", None).await).await;
+    let scopes = metadata["scopes_supported"].as_array().unwrap();
+    assert!(scopes.contains(&json!("email")));
+    assert!(!scopes.contains(&json!("openid")));
+    assert!(!scopes.contains(&json!("profile")));
+
+    let client = s.h.client(true).await;
+    let resource = Some(s.h.resource_uri.as_str());
+    let tokens = s.tokens(&client, resource, "mcp:read email").await;
+    assert_eq!(access_claims_of(&tokens)["email"], s.address);
+    assert!(tokens.get("id_token").is_none());
+    let narrowed = s.refresh(&client, &tokens, Some("mcp:read")).await;
+    assert!(access_claims_of(&narrowed).get("email").is_none());
 }
 
 #[tokio::test]

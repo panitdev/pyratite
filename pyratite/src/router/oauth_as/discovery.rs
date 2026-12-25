@@ -36,8 +36,9 @@ pub(crate) async fn metadata(State(state): State<Arc<AsState>>) -> Response {
             if state.config.enable_oidc {
                 scopes.push("openid".to_string());
                 scopes.push("profile".to_string());
-                scopes.push(EMAIL_SCOPE.to_string());
             }
+            // Resource access tokens support email independently of OpenID Connect.
+            scopes.push(EMAIL_SCOPE.to_string());
             scopes
         }
         Err(e) => return OauthError::from(e).into_response(),

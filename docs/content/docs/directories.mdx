@@ -73,7 +73,9 @@ OAuth access tokens add `directory_id` and `address_id`, and with the `email` sc
 | `profile` | `preferred_username`, `name` and `picture` in the ID token |
 | `email` | `email` in access tokens; `address` and `email` from `/oauth2/userinfo` |
 
-They are listed on the consent screen, and in the server metadata. A sign-in without a `resource` may ask for `openid`, `openid profile`, `openid email` or all three.
+The OAuth server advertises `email` even when OpenID Connect is disabled. A client can request it alongside resource scopes such as `mcp:read`. The access token includes the address only when the grant includes `email` and the account has an address.
+
+With OpenID Connect enabled, the server also advertises `openid` and `profile`. A sign-in without a `resource` may ask for `openid`, `openid profile`, `openid email` or all three. The consent screen lists the requested scopes.
 
 Pyratite reserves `openid`, `profile`, `email` and `offline_access` across all resources. Use a distinct name such as `mail:send` for a resource permission. Before upgrading, replace any resource-defined `email` scope and update clients to request the new name. Removing the old scope revokes grants that carry it.
 
