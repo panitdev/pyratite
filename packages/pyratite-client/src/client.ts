@@ -9,6 +9,7 @@ import type {
   FlowInit,
   FlowResult,
   LoginOptions,
+  OAuthClientRegistration,
   IdentifySubmit,
   IdentifyResult,
   WhoamiResult,
@@ -24,6 +25,12 @@ import type {
   TotpEnrollment,
   TotpSubmit,
 } from "./types.js";
+
+// Older servers only supplied the trust flag, which cannot identify DCR.
+function fillRegistrationDefaults(client: OAuthClientRegistration): void {
+  client.registration_source ??= "unknown";
+  client.metadata_untrusted ??= client.dynamically_registered ?? true;
+}
 
 export interface PyratiteClientOptions {
   /**
@@ -118,7 +125,9 @@ export class PyratiteClient {
       { credentials: "include" },
     );
     if (!response.ok) throw await errorFromResponse(response);
-    return (await response.json()) as Flow;
+    const flow = (await response.json()) as Flow;
+    if (flow.oauth?.client) fillRegistrationDefaults(flow.oauth?.client);
+    return flow;
   }
 
   /**
@@ -142,7 +151,9 @@ export class PyratiteClient {
       `/v1/oauth/consent/${encodeURIComponent(flowId)}`,
       "GET",
     );
-    return (await response.json()) as ConsentFlow;
+    const flow = (await response.json()) as ConsentFlow;
+    if (flow.client) fillRegistrationDefaults(flow.client);
+    return flow;
   }
 
   /**

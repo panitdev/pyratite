@@ -69,8 +69,10 @@ pub(crate) async fn get_consent_flow(
             // The bit the screen must not bury: a dynamically registered
             // client's name and logo are attacker-supplied text and an
             // attacker-supplied image.
-            "dynamically_registered":
-                client.registration_source.metadata_is_untrusted(),
+            "registration_source": client.registration_source.as_str(),
+            "metadata_untrusted": client.registration_source.metadata_is_untrusted(),
+            // Deprecated alias for metadata_untrusted.
+            "dynamically_registered": client.registration_source.metadata_is_untrusted(),
             "first_party": client.first_party,
             "publisher_host": client.cimd_publisher_host(),
         },

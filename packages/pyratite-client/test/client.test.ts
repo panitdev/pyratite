@@ -62,6 +62,19 @@ describe("loginUrl", () => {
   });
 });
 
+describe("legacy OAuth client metadata", () => {
+  test("preserves the trust flag without guessing the registration source", async () => {
+    for (const untrusted of [true, false]) {
+      const legacy = { dynamically_registered: untrusted };
+      const expected = { ...legacy, registration_source: "unknown" as const, metadata_untrusted: untrusted };
+      const login = mockClient(json({ oauth: { client: legacy } }));
+      expect((await login.client.getFlow("id")).oauth?.client).toMatchObject(expected);
+      const consent = mockClient(json({ client: legacy }));
+      expect((await consent.client.getConsentFlow("id")).client).toMatchObject(expected);
+    }
+  });
+});
+
 describe("OAuth consent", () => {
   test("loads the flow using the browser session and encodes the flow ID", async () => {
     const flow: ConsentFlow = {
@@ -72,6 +85,8 @@ describe("OAuth consent", () => {
         client_name: "Example client",
         client_uri: null,
         logo_uri: null,
+        registration_source: "cimd",
+        metadata_untrusted: true,
         dynamically_registered: true,
         first_party: false,
         publisher_host: "app.example.com",
@@ -184,6 +199,8 @@ describe("getFlow", () => {
         client_id: "aeg_cid_x",
         client_name: "Example",
         first_party: false,
+        registration_source: "registrar",
+        metadata_untrusted: true,
         dynamically_registered: true,
         publisher_host: null,
       },

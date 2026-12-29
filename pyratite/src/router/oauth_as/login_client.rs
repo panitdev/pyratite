@@ -12,7 +12,7 @@
 
 use axum::extract::Query;
 use pyratite_engine::AuthError;
-use pyratite_engine::oauth::{RedirectDestination, redirect_destination};
+use pyratite_engine::oauth::{RedirectDestination, RegistrationSource, redirect_destination};
 use serde::Serialize;
 
 use super::AsState;
@@ -36,7 +36,10 @@ struct LoginClient {
     client_id: String,
     client_name: String,
     first_party: bool,
-    /// The name is self-declared. The UI must not present it as verified.
+    registration_source: &'static str,
+    /// The UI must not present a self-declared name as verified.
+    metadata_untrusted: bool,
+    /// Deprecated alias for metadata_untrusted.
     dynamically_registered: bool,
     publisher_host: Option<String>,
 }
@@ -122,7 +125,9 @@ async fn find_client(
             client_id: metadata.client_id,
             client_name: metadata.client_name,
             first_party: false,
-            dynamically_registered: true,
+            registration_source: RegistrationSource::Cimd.as_str(),
+            metadata_untrusted: RegistrationSource::Cimd.metadata_is_untrusted(),
+            dynamically_registered: RegistrationSource::Cimd.metadata_is_untrusted(),
         };
         return Ok(Some((client, metadata.redirect_uris)));
     }
@@ -137,6 +142,8 @@ async fn find_client(
             client_id: client.client_id,
             client_name: client.client_name,
             first_party: client.first_party,
+            registration_source: client.registration_source.as_str(),
+            metadata_untrusted: client.registration_source.metadata_is_untrusted(),
             dynamically_registered: client.registration_source.metadata_is_untrusted(),
         },
         client.redirect_uris,

@@ -242,6 +242,8 @@ async fn an_unlisted_open_client_gets_consent_with_its_publisher_hostname() {
     )
     .await;
     assert_eq!(view["client"]["client_id"], id);
+    assert_eq!(view["client"]["registration_source"], "cimd");
+    assert_eq!(view["client"]["metadata_untrusted"], true);
     assert_eq!(view["client"]["dynamically_registered"], true);
     assert_eq!(view["client"]["first_party"], false);
     assert_eq!(

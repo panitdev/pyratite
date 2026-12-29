@@ -8,6 +8,7 @@ export type {
   ConsentFlow,
   ConsentResult,
   LoginOptions,
+  OAuthClientRegistration,
   WhoamiResult,
   FactorPolicyName,
   FactorsResult,

@@ -39,6 +39,8 @@ async fn the_consent_screen_is_told_the_client_registered_itself() {
     // Admin-registered here, but the field must be present either way: a UI
     // that cannot tell a self-declared name from a verified one trains people
     // to approve anything.
+    assert_eq!(body["client"]["registration_source"], "admin");
+    assert_eq!(body["client"]["metadata_untrusted"], false);
     assert_eq!(body["client"]["dynamically_registered"], false);
     assert!(body["client"]["publisher_host"].is_null());
     assert_eq!(body["resource"]["resource_uri"], h.resource_uri);
@@ -252,6 +254,9 @@ async fn disconnecting_an_app_kills_its_refresh_tokens() {
     // The app is listed where the user can see it.
     let listed = body_json(h.get("/v1/account/connections", Some(&session)).await).await;
     assert_eq!(listed["connections"][0]["client_id"], client_id);
+    assert_eq!(listed["connections"][0]["registration_source"], "admin");
+    assert_eq!(listed["connections"][0]["metadata_untrusted"], false);
+    assert_eq!(listed["connections"][0]["dynamically_registered"], false);
 
     let resp = h
         .delete(&format!("/v1/account/connections/{client_id}"), &session)

@@ -461,6 +461,8 @@ async fn registrar_client_registration_is_bounded_to_its_own_resources() {
             .await,
     )
     .await;
+    assert_eq!(flow["client"]["registration_source"], "registrar");
+    assert_eq!(flow["client"]["metadata_untrusted"], true);
     assert_eq!(flow["client"]["dynamically_registered"], true);
     assert_eq!(flow["client"]["first_party"], false);
 }

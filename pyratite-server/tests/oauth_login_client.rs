@@ -62,6 +62,8 @@ async fn the_flow_names_the_client_that_asked_for_the_sign_in() {
                     "client_id": id,
                     "client_name": format!("Test client {}", h.suffix),
                     "first_party": first_party,
+                    "registration_source": "admin",
+                    "metadata_untrusted": false,
                     "dynamically_registered": false,
                     "publisher_host": null,
                 },
@@ -153,6 +155,8 @@ async fn a_metadata_document_client_is_marked_and_never_fetched_for() {
             "client_id": id,
             "client_name": "CIMD app",
             "first_party": false,
+            "registration_source": "cimd",
+            "metadata_untrusted": true,
             "dynamically_registered": true,
             "publisher_host": "app.cimd.test",
         })

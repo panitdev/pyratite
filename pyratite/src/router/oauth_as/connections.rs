@@ -36,8 +36,10 @@ pub(crate) async fn list_connections(
                 "client_name": c.client_name,
                 "client_uri": c.client_uri,
                 "logo_uri": c.logo_uri,
-                "dynamically_registered":
-                    c.registration_source.metadata_is_untrusted(),
+                "registration_source": c.registration_source.as_str(),
+                "metadata_untrusted": c.registration_source.metadata_is_untrusted(),
+                // Deprecated alias for metadata_untrusted.
+                "dynamically_registered": c.registration_source.metadata_is_untrusted(),
                 "resource_uri": c.resource_uri,
                 "scopes": c.scopes,
                 "granted_at": c.granted_at,

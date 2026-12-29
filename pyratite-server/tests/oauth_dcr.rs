@@ -230,6 +230,8 @@ async fn a_dynamically_registered_client_still_faces_a_consent_screen() {
             .await,
     )
     .await;
+    assert_eq!(flow["client"]["registration_source"], "dynamic");
+    assert_eq!(flow["client"]["metadata_untrusted"], true);
     assert_eq!(flow["client"]["dynamically_registered"], true);
 }
 

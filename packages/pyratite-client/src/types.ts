@@ -116,6 +116,15 @@ export interface Flow {
   oauth?: FlowOAuth;
 }
 
+export interface OAuthClientRegistration {
+  /** How the client was registered. Older servers report no source. */
+  registration_source: "admin" | "registrar" | "dynamic" | "cimd" | "unknown";
+  /** Show users when the client's name and logo are untrusted. */
+  metadata_untrusted: boolean;
+  /** @deprecated Alias for metadata_untrusted. Use registration_source to identify DCR. */
+  dynamically_registered: boolean;
+}
+
 /**
  * The OAuth client behind a login flow. Both fields are `null` when the flow
  * continues an authorization request whose client Pyratite could not confirm:
@@ -123,12 +132,10 @@ export interface Flow {
  */
 export type FlowOAuth =
   | {
-      client: {
+      client: OAuthClientRegistration & {
         client_id: string;
         client_name: string;
         first_party: boolean;
-        /** Show users when the client's name is untrusted. */
-        dynamically_registered: boolean;
         /** Who publishes the client's metadata document, if it has one. */
         publisher_host: string | null;
       };
@@ -271,13 +278,11 @@ export interface WhoamiResult {
 export interface ConsentFlow {
   flow_id: string;
   csrf_token: string;
-  client: {
+  client: OAuthClientRegistration & {
     client_id: string;
     client_name: string;
     client_uri: string | null;
     logo_uri: string | null;
-    /** Show users when the client's name and logo are untrusted. */
-    dynamically_registered: boolean;
     first_party: boolean;
     publisher_host: string | null;
   };

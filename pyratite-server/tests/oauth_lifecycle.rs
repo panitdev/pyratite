@@ -1243,6 +1243,8 @@ async fn an_owner_admits_and_then_drops_a_registrars_clients() {
             .await,
     )
     .await;
+    assert_eq!(view["client"]["registration_source"], "registrar");
+    assert_eq!(view["client"]["metadata_untrusted"], true);
     assert_eq!(view["client"]["dynamically_registered"], true);
     assert_eq!(view["client"]["first_party"], false);
 

@@ -96,11 +96,20 @@ const result = await pyratite.register(signup.flow_id, {
 
 ```
 
+### OAuth client metadata
+
+Login (`flow.oauth?.client`) and consent (`flow.client`) expose the client's
+`registration_source` (`admin`, `registrar`, `dynamic`, `cimd`, or `unknown`).
+Only `dynamic` indicates dynamic client registration (DCR). Use
+`metadata_untrusted` to decide whether to flag self-declared metadata.
+`dynamically_registered` is a deprecated alias for `metadata_untrusted`.
+For older servers, the SDK uses `unknown` and reads the legacy trust flag.
+
 ### OAuth consent
 
 The Pyratite auth UI receives the flow ID in its `consent_flow` query parameter.
 Call `getConsentFlow(flowId)` to load the client, resource, and requested
-scopes before prompting the user. Use `client.dynamically_registered` to
+scopes before prompting the user. Use `client.metadata_untrusted` to
 indicate when the client's name and logo are untrusted, and show
 `redirect.origin`, the site that receives the approval. `redirect.loopback` is
 true when that is an app on the user's own device.
