@@ -38,8 +38,9 @@ function published(name, at = version) {
 }
 
 function publish(name, tarball) {
-  if (dryRun) return npm("publish", tarball, "--dry-run", "--access", "public");
+  // First, because npm also refuses a dry run of a version it already has.
   if (published(name)) return console.log(`${name}@${version} is already on npm; skipped`);
+  if (dryRun) return npm("publish", tarball, "--dry-run", "--access", "public");
   npm("publish", tarball, "--access", "public", "--provenance");
 }
 
