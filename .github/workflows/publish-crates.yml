@@ -43,7 +43,11 @@ jobs:
           toolchain: stable
 
       - uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
-        with: { package: 'pyratite,pyratite-engine' }
+        with:
+          package: 'pyratite,pyratite-engine'
+          # The default is every feature, but postgres and sqlite can't be
+          # enabled together.
+          feature-group: default-features
 
       - name: Validate tag version
         run: |
