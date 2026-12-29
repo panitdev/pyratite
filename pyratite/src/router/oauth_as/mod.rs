@@ -32,6 +32,7 @@ mod discovery;
 mod error;
 mod introspect;
 mod jwt;
+mod login_client;
 mod register;
 mod revoke;
 mod token;
@@ -47,6 +48,7 @@ use tower_http::cors::{Any, CorsLayer};
 
 use super::rate_limit::RateLimiter;
 use crate::AuthProvider;
+pub(crate) use login_client::login_oauth;
 pub use cimd::{
     CimdDocumentFetcher, CimdError, CimdLimits, CimdResolver, FetchError, FetchedDocument,
     HttpDocumentFetcher, is_public_ip,

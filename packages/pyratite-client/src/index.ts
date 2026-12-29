@@ -13,6 +13,7 @@ export type {
   FactorsResult,
   Flow,
   FlowInit,
+  FlowOAuth,
   FlowResult,
   IdentifySubmit,
   IdentifyResult,

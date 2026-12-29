@@ -205,6 +205,21 @@ impl Engine {
         .await
     }
 
+    /// The parked request that login flow `login_id` was started for. It is
+    /// left in place. The caller must have been let into the flow already.
+    pub async fn chooser_request_for_login(
+        &self,
+        login_id: &str,
+    ) -> Result<Option<serde_json::Value>, AuthError> {
+        Ok(request::table
+            .filter(request::login_id.eq(login_id))
+            .filter(request::expires_at.gt(Utc::now()))
+            .select(request::request)
+            .first(&mut self.conn().await?)
+            .await
+            .optional()?)
+    }
+
     /// Selecting an existing member and resuming a completed login are mutually
     /// exclusive. DELETE RETURNING makes each successful continuation one-use.
     pub async fn take_chooser_request(

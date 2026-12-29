@@ -432,15 +432,20 @@ impl CimdResolver {
         self.resolve_in(&self.known, client_id).await
     }
 
+    /// The outcome of an earlier lookup that is still fresh. Never fetches.
+    pub(crate) fn cached(&self, client_id: &str) -> Option<Result<CimdMetadata, CimdError>> {
+        // Both caches: a client can have become known since it was fetched.
+        [&self.known, &self.other]
+            .into_iter()
+            .find_map(|pool| pool.cached(client_id))
+    }
+
     async fn resolve_in(&self, pool: &Pool, client_id: &str) -> Result<CimdMetadata, CimdError> {
         let url =
             validate_cimd_client_id(client_id).map_err(|m| CimdError::Invalid(m.to_string()))?;
         let host = url.host_str().unwrap_or_default().to_string();
-        // Both caches: a client can have become known since it was fetched.
-        for pool in [&self.known, &self.other] {
-            if let Some(cached) = pool.cached(client_id) {
-                return cached;
-            }
+        if let Some(cached) = self.cached(client_id) {
+            return cached;
         }
         let _permit = {
             let mut state = pool.state.lock().unwrap();

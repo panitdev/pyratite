@@ -153,6 +153,9 @@ struct EmbeddedState {
     allow_inline: bool,
     engine: Arc<Engine>,
     provider: Arc<dyn AuthProvider>,
+    /// Names the app that a login flow continues to.
+    #[cfg(feature = "oauth-as")]
+    oauth_as: Option<Arc<super::oauth_as::AsState>>,
 }
 
 /// Builds the embedded browser router at `/v1`. Handlers run locally
@@ -162,15 +165,28 @@ pub(crate) fn embedded_browser_router(
     provider: Arc<dyn AuthProvider>,
     config: BrowserRouterConfig,
 ) -> Router {
+    let rate_limiter = config
+        .rate_limiter
+        .expect("embedded mode requires rate_limiter");
+    #[cfg(feature = "oauth-as")]
+    let as_state = config.oauth_as.as_ref().map(|as_config| {
+        Arc::new(super::oauth_as::AsState {
+            engine: Arc::clone(&engine),
+            provider: Arc::clone(&provider),
+            rate_limiter: Arc::clone(&rate_limiter),
+            config: as_config.clone(),
+            multi_account: config.multi_account,
+            cookie_domain: config.cookie_domain.clone(),
+            cimd: super::oauth_as::cimd_resolver(as_config),
+        })
+    });
     let state = Arc::new(EmbeddedState {
         auth_ui_origin: config.auth_ui_origin.clone(),
         session_cors_origins: config.session_cors_origins,
         browser_public_origin: config.browser_public_origin,
         cookie_domain: config.cookie_domain,
         session_ttl: config.session_ttl,
-        rate_limiter: config
-            .rate_limiter
-            .expect("embedded mode requires rate_limiter"),
+        rate_limiter,
         return_origins: config.return_origins,
         bare_identifier_directory: config.bare_identifier_directory,
         factor_policy: config.factor_policy.unwrap_or(FactorPolicy::None),
@@ -178,6 +194,8 @@ pub(crate) fn embedded_browser_router(
         allow_inline: config.allow_inline.unwrap_or(false),
         engine,
         provider: Arc::clone(&provider),
+        #[cfg(feature = "oauth-as")]
+        oauth_as: as_state.clone(),
     });
     let v1 = V1Router::new(Arc::clone(&state)).into_router();
 
@@ -191,21 +209,12 @@ pub(crate) fn embedded_browser_router(
     // The AS mounts two halves: its own browser API under `/v1`, and the
     // OAuth wire protocol at the origin root (see `router::oauth_as`).
     #[cfg(feature = "oauth-as")]
-    let (v1, oauth_as_root) = if let Some(as_config) = config.oauth_as.as_ref() {
-        let as_state = Arc::new(super::oauth_as::AsState {
-            engine: Arc::clone(&state.engine),
-            provider: Arc::clone(&provider),
-            rate_limiter: Arc::clone(&state.rate_limiter),
-            config: as_config.clone(),
-            multi_account: state.multi_account,
-            cookie_domain: state.cookie_domain.clone(),
-            cimd: super::oauth_as::cimd_resolver(as_config),
-        });
+    let (v1, oauth_as_root) = if let Some(as_state) = as_state {
         // The kill switch the eligibility rule consults, from the same
         // setting that mounts `/oauth2/register`.
         state
             .engine
-            .set_dynamic_clients_enabled(as_config.allow_dynamic_registration);
+            .set_dynamic_clients_enabled(as_state.config.allow_dynamic_registration);
         let session_cors = if state.session_cors_origins.is_empty() {
             cors::narrow(&state.auth_ui_origin)
         } else {
@@ -526,14 +535,23 @@ async fn get_flow(
         )
         .await?;
 
-    Ok(Json(json!({
+    #[cfg_attr(not(feature = "oauth-as"), allow(unused_mut))]
+    let mut body = json!({
         "id": flow.id,
         "state": flow.state,
         "csrf_token": flow.csrf_token,
         "error": flow.error,
         "return_to": flow.return_to,
         "registration_enabled": registration_open(signup_directory(&state).await?.as_ref()),
-    })))
+    });
+    // Absent, not null, when no OAuth client is involved.
+    #[cfg(feature = "oauth-as")]
+    if let (Some(oauth_as), Some(return_to)) = (&state.oauth_as, &flow.return_to)
+        && let Some(oauth) = super::oauth_as::login_oauth(oauth_as, &flow.id, return_to).await?
+    {
+        body["oauth"] = json!(oauth);
+    }
+    Ok(Json(body))
 }
 
 #[derive(Deserialize)]

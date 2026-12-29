@@ -109,7 +109,36 @@ export interface Flow {
   return_to: string | null;
   /** Whether the deployment allows self-service registration. */
   registration_enabled: boolean;
+  /**
+   * The app this sign-in continues to. Absent when no OAuth client is
+   * involved, and from older servers.
+   */
+  oauth?: FlowOAuth;
 }
+
+/**
+ * The OAuth client behind a login flow. Both fields are `null` when the flow
+ * continues an authorization request whose client Pyratite could not confirm:
+ * say so, and do not name an app taken from `return_to`.
+ */
+export type FlowOAuth =
+  | {
+      client: {
+        client_id: string;
+        client_name: string;
+        first_party: boolean;
+        /** Show users when the client's name is untrusted. */
+        dynamically_registered: boolean;
+        /** Who publishes the client's metadata document, if it has one. */
+        publisher_host: string | null;
+      };
+      /**
+       * Where the browser goes afterwards: the redirect URI's origin, and
+       * whether that is the user's own device.
+       */
+      redirect: { origin: string; loopback: boolean };
+    }
+  | { client: null; redirect: null };
 
 /** Response of a successful flow completion (password login or registration). */
 export interface FlowResult {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { PyratiteClient, PyratiteError } from "../src/index.js";
-import type { ConsentFlow, FlowResult, IdentifyResult, PolicyBlock, Session } from "../src/index.js";
+import type { ConsentFlow, FlowOAuth, FlowResult, IdentifyResult, PolicyBlock, Session } from "../src/index.js";
 
 const session: Session = {
   id: "018f9a1b-c2d3-4b5e-a6f7-d8e9f0a1b2c3",
@@ -175,6 +175,22 @@ describe("getFlow", () => {
     expect(flow.state).toBe("created");
     expect(flow.return_to).toBe("https://app.example.com/after");
     expect(requests[0]!.url).toBe("https://auth.example.com/v1/flows/aeg_f_x");
+    expect(flow.oauth).toBeUndefined();
+  });
+
+  test("passes on the OAuth client the sign-in continues to", async () => {
+    const oauth: FlowOAuth = {
+      client: {
+        client_id: "aeg_cid_x",
+        client_name: "Example",
+        first_party: false,
+        dynamically_registered: true,
+        publisher_host: null,
+      },
+      redirect: { origin: "https://app.example.com", loopback: false },
+    };
+    const { client } = mockClient(json({ id: "aeg_f_x", oauth }));
+    expect((await client.getFlow("aeg_f_x")).oauth).toEqual(oauth);
   });
 });
 
