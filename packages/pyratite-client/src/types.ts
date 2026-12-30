@@ -135,6 +135,8 @@ export type FlowOAuth =
       client: OAuthClientRegistration & {
         client_id: string;
         client_name: string;
+        /** Use an image cache to avoid disclosing visits to the logo host. */
+        logo_uri?: string | null;
         first_party: boolean;
         /** Who publishes the client's metadata document, if it has one. */
         publisher_host: string | null;

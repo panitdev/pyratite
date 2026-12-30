@@ -28,13 +28,13 @@ pub(crate) struct LoginOauth {
     redirect: Option<RedirectDestination>,
 }
 
-/// The consent response's `client`, without `logo_uri` and `client_uri`: the
-/// logo of an unverified client is an image of its own choosing, and loading
-/// it would tell the client's host about a visitor who has not signed in.
+/// Logo URLs are metadata only. Loading an image directly would reveal a
+/// visit to its host before sign-in. The UI should use its own image cache.
 #[derive(Debug, Serialize)]
 struct LoginClient {
     client_id: String,
     client_name: String,
+    logo_uri: Option<String>,
     first_party: bool,
     registration_source: &'static str,
     /// The UI must not present a self-declared name as verified.
@@ -124,6 +124,7 @@ async fn find_client(
             publisher_host: metadata.publisher_host(),
             client_id: metadata.client_id,
             client_name: metadata.client_name,
+            logo_uri: metadata.logo_uri,
             first_party: false,
             registration_source: RegistrationSource::Cimd.as_str(),
             metadata_untrusted: RegistrationSource::Cimd.metadata_is_untrusted(),
@@ -141,6 +142,7 @@ async fn find_client(
             publisher_host: client.cimd_publisher_host(),
             client_id: client.client_id,
             client_name: client.client_name,
+            logo_uri: client.logo_uri,
             first_party: client.first_party,
             registration_source: client.registration_source.as_str(),
             metadata_untrusted: client.registration_source.metadata_is_untrusted(),

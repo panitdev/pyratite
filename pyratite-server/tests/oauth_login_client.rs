@@ -61,6 +61,7 @@ async fn the_flow_names_the_client_that_asked_for_the_sign_in() {
                 "client": {
                     "client_id": id,
                     "client_name": format!("Test client {}", h.suffix),
+                    "logo_uri": null,
                     "first_party": first_party,
                     "registration_source": "admin",
                     "metadata_untrusted": false,
@@ -134,7 +135,9 @@ async fn a_metadata_document_client_is_marked_and_never_fetched_for() {
     let docs = CimdDocs::new();
     let h = harness_cimd(&docs).await;
     let id = format!("https://app.cimd.test/client-{}.json", h.suffix);
-    docs.publish_default(&id);
+    let mut doc = CimdDocs::default_doc(&id);
+    doc["logo_uri"] = json!("https://app.cimd.test/logo.png");
+    docs.publish(&id, doc);
     let request = Request::patch(format!("/v1/oauth/resources/{}", percent_encode(&h.resource_uri)))
         .header("authorization", format!("Bearer {}", h.service_token))
         .header("content-type", "application/json")
@@ -154,6 +157,7 @@ async fn a_metadata_document_client_is_marked_and_never_fetched_for() {
         json!({
             "client_id": id,
             "client_name": "CIMD app",
+            "logo_uri": "https://app.cimd.test/logo.png",
             "first_party": false,
             "registration_source": "cimd",
             "metadata_untrusted": true,
